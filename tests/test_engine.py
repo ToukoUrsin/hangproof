@@ -131,7 +131,7 @@ class PolynomialTest(EngineCase):
     def test_trailing_whitespace_is_quadratic_under_search(self):
         result = self.assertPolynomial(r"\s+$", 2)
         self.assertEqual(result.pumps[0].pump, " ")
-        self.assertIn("search scan", result.pumps[0].where)
+        self.assertEqual(result.pumps[0].where, r"re.search retrying at every start position, then \s+")
 
     def test_three_dot_stars_are_cubic_under_match(self):
         self.assertPolynomial(r".*a.*b.*c", 3, mode="match")

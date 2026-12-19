@@ -14,6 +14,7 @@ from hangproof import ambiguity, syntax
 from hangproof import fix as fixing
 from hangproof import prove as proving
 from hangproof.model import Pump, Proof, Result, Verdict
+from hangproof.notation import notation_hint
 
 MODES = ("search", "match", "fullmatch")
 
@@ -45,6 +46,15 @@ def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True
     any) is moved to the front, so pumps[0] is always the attack to show.
     """
     validate_arguments(pattern, mode, budget_s)
+    result = _check(pattern, flags, mode, prove, fix, budget_s)
+    # The pattern as given is always what was analysed; a pasted literal only earns
+    # a note pointing at the regex it probably wraps, first so it is not missed.
+    hint = notation_hint(pattern)
+    return replace(result, notes=(hint, *result.notes)) if hint else result
+
+
+def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
+           budget_s: float) -> Result:
     base = Result(pattern=pattern, flags=flags, mode=mode, verdict=Verdict.SAFE)
 
     compile_error = _compile_error(pattern, flags)

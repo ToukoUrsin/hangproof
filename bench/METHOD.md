@@ -70,6 +70,14 @@ bench/datasets.py maps it explicitly: flags from a table of the spellings the no
 "search" for every row (the worst case of the three calls), and rows whose note describes a bytes
 pattern are run as str patterns and listed under flags_not_expressed in numbers.json.
 
+The held-out rows record only the regex the engine sees, not the text as written, so
+bench/verify_sources.py checks them in steps and counts each step on its own: verbatim, then
+unescaped (HTML entities and syntax-highlighting tags removed from advisory pages, or the regex
+written as a non-raw string literal with doubled backslashes), then joined (both sides reduced
+to a skeleton without the seams of adjacent string pieces: quotes, +, whitespace, r/b prefixes,
+\t \n \r escapes, trailing comments, diff markers). Committed check (2026-12-19T09:06:05Z): of
+80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
+
 ## Two kinds of truth
 
 1. **Advisory label**: vulnerable or safe as published. This is what an advisory database says,
@@ -215,15 +223,19 @@ rows; and hangproof_claims.unconfirmed_ids.
 - **Abstains (6).** Two cases:
   - Backreferences, where what a group matches depends on the input: platform os-release and
     cross-spawn's fix.
-  - The analysis budget: the three dd-trace obfuscation regexes, a few hundred alternatives each,
-    and setuptools' wheel-name regex.
+  - The analysis budget (units of work, see the next point): the three dd-trace obfuscation
+    regexes, a few hundred alternatives each, and setuptools' wheel-name regex.
 
   An abstention counts as a miss in recall, never as safe.
 - **Its own proof claims.** 229 of 230 HANGS_PROVEN claims were confirmed by the bench. The
-  remaining one is ddtrace-query-string-obfuscation-cve-2026-116588. For that regex the
-  static-only check hit hangproof's wall-clock analysis budget and abstained, so the bench had no
-  attack to time, while the run with proof finished and proved the hang. Because the budget is
-  wall-clock, a verdict near it can depend on how busy the machine is.
+  remaining one is ddtrace-query-string-obfuscation-cve-2026-116588. On it, the bench's static-only
+  call stopped at hangproof's analysis budget and abstained, so the bench had no attack to replay,
+  while the call with proof finished and proved the hang. The committed run predates the current
+  budget: it was then measured in seconds, so two calls on one regex could stop at different
+  points. It now counts units of work (states explored, characters simulated), so every call stops
+  at the same point on any machine; a separate 10-second wall-clock safety net remains, and when
+  it fires the verdict says so ("analysis stopped by the time safety net") instead of "analysis
+  budget exceeded".
 
 **Held-out set (80 regexes, aggregate counts only):**
 
@@ -273,16 +285,20 @@ hang (1 s budget, as the CLI) and looks for a verified fix. In the patched relea
 whether any scan site still holds the advisory regex. Two releases are pinned by hand, with the
 reason in the case table: transformers 4.52.0 and wheel 0.38.0 already carry the change.
 
-Run of 2026-12-19 (E2B, 4 vCPU, Python 3.12, 267 s for everything):
+Committed run (bench/scan_known.json, CPython 3.12.3, proof budget 1 s):
 
 | | count |
 |---|---|
 | advisory rows | 31 |
+| advisory regex present in the vulnerable release's files | 31 |
 | regex found at its file and line | 24 |
 | ...whose real call mode is among the modes the scan inferred | 24 |
-| ...flagged can-hang, then proven by a measured run of 1 s or more | 24 |
-| ...with a verified fix | 11 |
+| ...flagged can-hang | 24 |
+| ...proven by a measured run of 1 s or more | 23 |
+| ...with a verified fix | 16 |
 | patched releases where the advisory regex is gone | 30 |
+
+The found regex not proven: nltk-comparative-keyword-cve-2021-3828 (can-hang, 0.794 s at 100,000 characters); it stays can-hang.
 
 The 7 misses are all regexes that no `re` call takes as a literal: lexer and tagger token tables
 (pygments, sqlparse, nltk's RegexpTagger and TweetTokenizer tuples), wrappers around `re`

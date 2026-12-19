@@ -40,7 +40,7 @@ REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
 MAX_POSITIONS = 20_000
 MAX_EDGES = 200_000
 LOOKAROUND_KINDS = ("lookahead", "lookbehind")
-SEARCH_SCAN = "the search scan (re.search tries every start: an implicit (?s:.)*? in front)"
+SEARCH_SCAN = "re.search retrying at every start position"
 
 class BudgetExceeded(Exception):
     """The analysis ran out of work, size or time; nothing may be claimed safe.

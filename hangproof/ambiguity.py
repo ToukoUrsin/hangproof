@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from . import syntax
 from .attacks import AttackBuilder
 from .model import Pump
-from .nfa import NFA, START, TOP_SCOPE, Budget, BudgetExceeded, build
+from .nfa import NFA, SEARCH_SCAN, START, TOP_SCOPE, Budget, BudgetExceeded, build
 from .views import View, components, shortest_path
 
 __all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
@@ -115,6 +115,15 @@ def _unfinished(pumps, unsupported, notes, reason: str) -> Analysis:
                        f"called safe")
     return Analysis(_steepest_first(pumps), _unique(tuple(unsupported) + (reason,)),
                     _unique(tuple(notes) + (explanation,)))
+
+
+def _chain_text(loops: list[str]) -> str:
+    r"""Where a polynomial pump bites, for a reader: "re.search retrying at
+    every start position, then \s+" rather than a list of loop states."""
+    text = " then ".join(loops)
+    if loops[0] == SEARCH_SCAN:
+        text = text.replace(f"{SEARCH_SCAN} then ", f"{SEARCH_SCAN}, then ", 1)
+    return text
 
 
 def _unique(items) -> tuple:
@@ -263,7 +272,7 @@ class _PumpFinder:
             if len(chain) < 2:
                 continue
             start = holding[chain[0], chain[1]]
-            where = " then ".join(self._innermost_loop(min(loops[i])) for i in chain)
+            where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
             pump = self.attacks.confirm(view, "polynomial", len(chain), start, word,
                                  self._scoped(view, where))
             if pump is not None:

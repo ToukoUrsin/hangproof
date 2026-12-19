@@ -2,9 +2,9 @@
 
     python3 -m bench.readme_numbers
 
-Nothing here measures or recomputes a rate: it only reads the committed bench/numbers.json (and
-data/regexes.json, to split the "safe as published" rows into published fixes and project
-regexes), so each README number can be checked against the run that produced it.
+Nothing here measures or recomputes a rate: it only reads the committed bench/numbers.json,
+bench/scan_known.json and data/regexes.json (to split the "safe as published" rows into published
+fixes and project regexes), so each README number can be checked against the run behind it.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
 DEV_SET = ROOT / "data" / "regexes.json"
+SCAN_KNOWN = ROOT / "bench" / "scan_known.json"
 
 
 def print_dataset_size(name: str, summary: dict) -> None:
@@ -34,16 +35,19 @@ def print_safe_rows_that_hang(results: list[dict]) -> None:
                       and r["measured"]["hangs"])
     totals = Counter(label_source[r["id"]] for r in results
                      if r["dataset"] == "dev" and r["compiles"] and r["label"] == "safe")
-    for source in sorted(totals):
-        print(f"dev: safe as published ({source}) that hang: {hanging[source]} of {totals[source]}")
+    parts = " + ".join(f"{hanging[source]} of {totals[source]} {source}" for source in sorted(totals))
+    print(f"dev: safe as published that hang: {sum(hanging.values())} = {parts}")
 
 
 def print_tool_table(name: str, tools: dict) -> None:
-    print(f"{name}: {'tool':11} {'recall':>7} {'precision':>9} {'proven':>7} {'proven recall':>13} "
-          f"{'valid':>6} {'median chars':>12} {'median s':>9} {'clear but hangs':>15}")
+    """Per tool: against the published labels, then against measured hangs, then the evidence."""
+    print(f"{name}: {'tool':11} {'recall':>7} {'precision':>9} {'meas.recall':>11} {'meas.prec':>9} "
+          f"{'proven':>7} {'proven recall':>13} {'valid':>6} {'median chars':>12} {'median s':>9} "
+          f"{'clear but hangs':>15}")
     for tool, t in tools.items():
-        static = t["static_vs_advisory"]
+        static, measured = t["static_vs_advisory"], t["static_vs_measured"]
         print(f"{name}: {tool:11} {static['recall']!s:>7} {static['precision']!s:>9} "
+              f"{measured['recall']!s:>11} {measured['precision']!s:>9} "
               f"{t['proven']['on_advisory_vulnerable']:>7} {t['proven']['recall_vs_advisory']!s:>13} "
               f"{t['witness_validity']['rate']!s:>6} {t['median_attack_chars']!s:>12} "
               f"{t['seconds_per_regex']['median']!s:>9} {len(t['clear_but_measured_hang']):>15}")
@@ -52,15 +56,36 @@ def print_tool_table(name: str, tools: dict) -> None:
 def print_recall_differences(name: str, summary: dict) -> None:
     for kind in ("static", "proven"):
         d = summary[f"recall_difference_{kind}"]
+        includes_zero = "includes 0" if d["low"] <= 0 <= d["high"] else "excludes 0"
         print(f"{name}: {kind} recall, hangproof minus {d['best_baseline']}: {d['difference']} "
-              f"(95% CI {d['low']} to {d['high']}, {d['n']} vulnerable regexes, "
+              f"(95% CI {d['low']} to {d['high']}, {includes_zero}; {d['n']} vulnerable regexes, "
               f"{d['resamples']} paired bootstrap resamples, seed {d['seed']})")
 
 
-def print_claims(name: str, summary: dict) -> None:
-    claims = summary["hangproof_claims"]
+def print_claims(name: str, claims: dict) -> None:
     print(f"{name}: hangproof HANGS_PROVEN claims {claims['hangs_proven_claims']}, "
-          f"confirmed by the bench's own measurement {claims['confirmed_by_bench']}")
+          f"confirmed by the bench's own measurement {claims['confirmed_by_bench']}; "
+          f"unconfirmed: {', '.join(claims['unconfirmed_ids']) or 'none'}")
+
+
+def print_combined_claims(summaries: list[dict]) -> None:
+    claimed = sum(s["hangproof_claims"]["hangs_proven_claims"] for s in summaries)
+    confirmed = sum(s["hangproof_claims"]["confirmed_by_bench"] for s in summaries)
+    print(f"all datasets: hangproof HANGS_PROVEN claims {claimed}, confirmed by the bench {confirmed}")
+
+
+def print_scan_known() -> None:
+    """The real-release scan: its summary, and the found regexes it did not prove."""
+    scan = json.loads(SCAN_KNOWN.read_text(encoding="utf-8"))
+    summary = scan["summary"]
+    print("scan_known: " + ", ".join(f"{key} {value}" for key, value in summary.items()))
+    print(f"scan_known: misses (not found at file and line): "
+          f"{summary['cases'] - summary['found_at_right_file_and_line']}")
+    for case in scan["cases"]:
+        found = case["vulnerable"]
+        if found.get("found") and not found.get("proven"):
+            print(f"scan_known: found, not proven: {case['id']} ({found['verdict']}, "
+                  f"{found['longest_seconds']} s at {found['longest_input']} chars)")
 
 
 def main() -> int:
@@ -68,17 +93,23 @@ def main() -> int:
     env = numbers["environment"]
     print(f"run: CPython {env['python']}, {env['cpu_count']} CPUs, hangproof {env['hangproof']}, "
           f"regexploit {env['regexploit']}, recheck {', '.join(env['recheck'])}, finished {env['finished_utc']}")
+    present = []
     for name, summary in numbers["datasets"].items():
         if "missing" in summary:
             print(f"{name}: not in this run ({summary['missing']})")
             continue
+        present.append(summary)
         print()
         print_dataset_size(name, summary)
         if name == "dev":
             print_safe_rows_that_hang(numbers["regexes"])
         print_tool_table(name, summary["tools"])
         print_recall_differences(name, summary)
-        print_claims(name, summary)
+        print_claims(name, summary["hangproof_claims"])
+    print()
+    print_combined_claims(present)
+    print()
+    print_scan_known()
     return 0
 
 

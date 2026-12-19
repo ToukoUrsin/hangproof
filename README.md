@@ -162,7 +162,7 @@ pattern ─► syntax ─► nfa ─► ambiguity ─► prove ─► fix/ ─�
 
 ## How AI tools were used
 
-Built by AI agents (Claude) run by Touko Ursin, during the event window (18 to 21 December 2026). Agents wrote the code, the tests and the dataset collection under a written design contract (module boundaries, the result model, and the rule that no verdict is printed without a measurement), and separate agents fact-checked this README against the code, the tests and the cited sources before submission. Every regex in `data/regexes.json` was copied from its cited source and is checked against it by `python3 -m bench.verify_sources`; the held-out set was collected the same way by a separate agent before hangproof first ran on it.
+Built by AI agents (Claude) run by Touko Ursin, during the event window (18 to 21 December 2026). Agents wrote the code, the tests and the dataset collection under a written design contract (module boundaries, the result model, and the rule that no verdict is printed without a measurement), and separate agents fact-checked this README against the code, the tests and the cited sources before submission. Every regex in `data/` was copied from its cited source, and `python3 -m bench.verify_sources` re-fetches every source and finds it there (all 423 development rows verbatim; 71 of the 80 held-out rows verbatim and the other 9 after undoing string-literal escaping or joining adjacent string pieces, as documented in `bench/METHOD.md`). The held-out set was collected by a separate agent before hangproof first ran on it.
 
 ## Layout
 

@@ -161,6 +161,58 @@ class RankPumpsTest(unittest.TestCase):
                          (EXPONENTIAL, CUBIC, QUADRATIC_SHORTER_PUMP, QUADRATIC_LONGER_PUMP))
 
 
+class SourceNotationTest(unittest.TestCase):
+    """A regex pasted with its source notation gets a note, never a silent rewrite."""
+
+    def notes_for(self, pattern: str) -> tuple[str, ...]:
+        with ExitStack() as stack:
+            stub_pipeline(stack)
+            result = api.check(pattern)
+        self.assertEqual(result.pattern, pattern)
+        return result.notes
+
+    def test_a_javascript_literal_with_anchors(self):
+        self.assertEqual(self.notes_for("/^(a+)+$/"), (
+            "this looks like a JavaScript regex literal; did you mean ^(a+)+$ ? "
+            "(check it with: python3 -m hangproof check '^(a+)+$')",))
+
+    def test_a_javascript_literal_with_flags_keeps_the_flags_python_has(self):
+        note = self.notes_for("/(\\w+\\s?)*/gi")[0]
+        self.assertIn("did you mean (\\w+\\s?)* ?", note)
+        self.assertIn("python3 -m hangproof check --flags I '(\\w+\\s?)*'", note)
+
+    def test_a_url_path_between_slashes_is_not_mistaken_for_a_literal(self):
+        for pattern in ("/users/", "/a/b/", "/"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.notes_for(pattern), ())
+
+    def test_a_python_raw_string_with_its_quotes(self):
+        note = self.notes_for("r'^(a+)+$'")[0]
+        self.assertTrue(note.startswith("this looks like a Python raw string"))
+        self.assertIn("did you mean ^(a+)+$ ?", note)
+
+    def test_a_quoted_text_regex_is_not_mistaken_for_a_string(self):
+        self.assertEqual(self.notes_for("'[^']*'"), ())
+
+    def test_doubled_backslashes(self):
+        note = self.notes_for("^(\\\\w+\\\\s?)*$")[0]
+        self.assertIn("every backslash doubled", note)
+        self.assertIn("did you mean ^(\\w+\\s?)*$ ?", note)
+
+    def test_a_single_backslash_or_a_doubled_one_before_a_plain_letter_is_left_alone(self):
+        for pattern in ("\\\\\\w", "C:\\\\Users", "\\d+\\\\s"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.notes_for(pattern), ())
+
+    def test_no_hint_when_the_unwrapped_text_is_not_a_regex(self):
+        notes = self.notes_for("/(/i")
+        self.assertFalse(any("looks like" in note for note in notes), notes)
+
+    def test_the_suggested_command_survives_a_leading_dash_and_quotes(self):
+        note = self.notes_for("/-'a$/")[0]
+        self.assertIn("check -- '-'\"'\"'a$'", note)
+
+
 class CheckWorstTest(unittest.TestCase):
     def test_the_most_dangerous_mode_wins_and_only_it_is_proved(self):
         # (a|a)* is the textbook case: instant under search, exponential under fullmatch.
@@ -485,6 +537,11 @@ class CommandLineVerdictTest(CommandLineTestCase):
         completed = run_cli("check", "^(a+)+$", "--budget", "0.2", "--no-fix")
         self.assertEqual(completed.returncode, 1, completed.stderr)
         self.assertTrue(self.first_line(completed).startswith("HANGS"))
+
+    def test_a_pasted_javascript_literal_gets_a_hint_in_the_report(self):
+        completed = run_cli("check", "/^(a+)+$/", "--no-prove", "--no-fix")
+        self.assertIn("note     this looks like a JavaScript regex literal; did you mean ^(a+)+$ ?",
+                      completed.stdout.decode())
 
     def test_a_backreference_is_unsupported_not_safe(self):
         completed = run_cli("check", r"(a)\1", "--no-prove")
