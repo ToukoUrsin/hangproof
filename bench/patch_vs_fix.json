@@ -6,14 +6,14 @@
   "patch_still_hangs_not_named": 3,
   "patch_changes_results": 14,
   "patch_changes_results_share": 0.824,
-  "patch_fast_on_original_attack": 15,
-  "original_attack_measured": 15,
-  "hangproof_fix_found": 12,
-  "hangproof_fix_verified": 10,
+  "patch_fast_on_original_attack": 17,
+  "original_attack_measured": 17,
+  "hangproof_fix_found": 13,
+  "hangproof_fix_verified": 11,
   "hangproof_fix_changes_results_on_these_strings": 2,
   "hangproof_verified_fix_changes_results_on_these_strings": 0,
-  "hangproof_fix_fast_on_original_attack": 12,
-  "hangproof_fix_attack_measured": 12
+  "hangproof_fix_fast_on_original_attack": 13,
+  "hangproof_fix_attack_measured": 13
  },
  "fast_seconds": 0.01,
  "seed": "patch-vs-fix",
@@ -24,12 +24,12 @@
    "mode": "match",
    "original": "(.+?)\\((.*)\\)",
    "original_verdict": "hangs-proven",
-   "attack_chars": 32769,
+   "attack_chars": 32770,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "([^\\(\\)]+?)\\((.*)\\)",
-    "strings": 2940,
-    "differ": 249,
+    "strings": 2936,
+    "differ": 217,
     "example": "(()",
     "original_gives": [
      0,
@@ -37,20 +37,20 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.000213,
+     "seconds": 0.00022,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2940,
+    "strings": 2936,
     "differ": 0,
     "pattern": "(.[^\\(]*+)\\((.*)\\)",
     "how": "lazy .+? stops at the first \\(: -> .[^\\(]*+",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000166,
+     "seconds": 0.000202,
      "killed": false,
      "fast": true
     }
@@ -75,7 +75,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.000418,
+     "seconds": 0.000481,
      "killed": false,
      "fast": true
     }
@@ -87,19 +87,24 @@
    "advisory_url": "https://github.com/advisories/GHSA-2ww3-fxvq-293j",
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
-   "original_verdict": "can-hang",
-   "attack_chars": null,
+   "original_verdict": "hangs-proven",
+   "attack_chars": 99999,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
-    "strings": 2162,
-    "differ": 28,
+    "strings": 2286,
+    "differ": 35,
     "example": "(\n)",
     "original_gives": null,
     "other_gives": [
      0,
      3
-    ]
+    ],
+    "on_attack": {
+     "seconds": 0.001378,
+     "killed": false,
+     "fast": true
+    }
    },
    "hangproof_fix": null
   },
@@ -122,7 +127,7 @@
      3
     ],
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -147,33 +152,33 @@
    "mode": "match",
    "original": "^(\\^)?([1-9][0-9]*(?:.[1-9][0-9]*)*)(?= |$)",
    "original_verdict": "hangs-proven",
-   "attack_chars": 90,
+   "attack_chars": 91,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "^(\\^)?([1-9][0-9]*(?:\\.[1-9][0-9]*)*)(?= |$)",
-    "strings": 2451,
-    "differ": 1196,
-    "example": "1-8",
+    "strings": 2805,
+    "differ": 1376,
+    "example": "1é9",
     "original_gives": [
      0,
      3
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 2e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2451,
+    "strings": 2805,
     "differ": 0,
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)*",
     "verified": true,
     "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 8e-06,
      "killed": false,
      "fast": true
     }
@@ -185,11 +190,11 @@
    "mode": "match",
    "original": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*)*\\])*$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 27,
+   "attack_chars": 28,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*\\b)*\\])*$",
-    "strings": 2001,
+    "strings": 2210,
     "differ": 0,
     "on_attack": {
      "seconds": 3e-06,
@@ -198,14 +203,14 @@
     }
    },
    "hangproof_fix": {
-    "strings": 2001,
+    "strings": 2210,
     "differ": 0,
     "pattern": "^[a-zA-Z_\\$][a-zA-Z_\\$0-9]*(\\[(?>([1-9]\\d*))*\\])*$",
     "how": "atomic group: ([1-9]\\d*)* -> (?>([1-9]\\d*))*",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -217,12 +222,12 @@
    "mode": "search",
    "original": "-\\*-\\s*([^\\r\\n]*?)\\s*-\\*-",
    "original_verdict": "hangs-proven",
-   "attack_chars": 2052,
+   "attack_chars": 1541,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "-\\*-\\s*(?:(\\S[^\\r\\n]*?)([\\r\\n]\\s*)?)?-\\*-",
-    "strings": 2448,
-    "differ": 2,
+    "strings": 2622,
+    "differ": 3,
     "example": "-*--*-*-",
     "original_gives": [
      0,
@@ -233,20 +238,20 @@
      8
     ],
     "on_attack": {
-     "seconds": 5.3e-05,
+     "seconds": 6.7e-05,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2448,
+    "strings": 2622,
     "differ": 0,
     "pattern": "\\-\\*\\-\\s*+([^\\x0d\\x0a]*?)\\s*+\\-\\*\\-",
     "how": "possessive \\s* -> \\s*+ (what follows still matches from the end of the full run); \\s* -> \\s*+ (nothing after it can start with a character it matches)",
     "verified": true,
     "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 5e-06,
+     "seconds": 8e-06,
      "killed": false,
      "fast": true
     }
@@ -258,12 +263,12 @@
    "mode": "search",
    "original": "(?:.*,)*[ \t]*([^ \t]+)[ \t]+realm=([\"'])(.*?)\\2",
    "original_verdict": "hangs-proven",
-   "attack_chars": 45,
+   "attack_chars": 44,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\\2",
-    "strings": 2499,
-    "differ": 1442,
+    "strings": 2839,
+    "differ": 1645,
     "example": "\b\tReALm=",
     "original_gives": null,
     "other_gives": [
@@ -277,23 +282,23 @@
     }
    },
    "hangproof_fix": {
-    "strings": 2499,
-    "differ": 41,
-    "example": "f,\tS  rEaLM='\f\u000b,'",
+    "strings": 2839,
+    "differ": 44,
+    "example": "\u001f\u0000m,  é,\tReaLm=''",
     "original_gives": [
      0,
      17
     ],
     "other_gives": [
-     2,
+     4,
      17
     ],
     "pattern": "(?>.*,)*[\\ \\x09]*([^\\ \\x09]+)[\\ \\x09]+realm=([\"'])(.*?)(?:\\2)",
-    "how": "atomic group: (?:.*,)* -> (?>.*,)*; NOT equivalent: on the counterexample the original gives span (0, 13), groups [(1, 2), (10, 11), (11, 12)], the rewrite gives span (0, 13), groups [(0, 2), (10, 11), (11, 12)]",
+    "how": "atomic group: (?:.*,)* -> (?>.*,)*; NOT equivalent: on the counterexample the original gives span (0, 14), groups [(2, 3), (10, 11), (11, 13)], the rewrite gives span (0, 14), groups [(0, 3), (10, 11), (11, 13)]",
     "verified": false,
     "residual": "exponential (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 3.6e-05,
+     "seconds": 4e-05,
      "killed": false,
      "fast": true
     }
@@ -305,12 +310,12 @@
    "mode": "match",
    "original": "^<(\\w+|(\\w+=[\\w,]+;?)*)>.+</(\\w+|(\\w+=\\w+;?)*)?>$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 95,
+   "attack_chars": 92,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "^<(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)>.+<\\/(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)?>$",
-    "strings": 2498,
-    "differ": 803,
+    "strings": 2497,
+    "differ": 786,
     "example": "<>\u0000</>",
     "original_gives": [
      0,
@@ -344,7 +349,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 8e-06,
      "killed": false,
      "fast": true
     }
@@ -355,9 +360,9 @@
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)*",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite runs its attack in 198 ms at 50,000 chars)",
+    "residual": "polynomial, degree 2 (the rewrite runs its attack in 337 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 1.1e-05,
      "killed": false,
      "fast": true
     }
@@ -368,21 +373,38 @@
    "advisory_url": "https://github.com/advisories/GHSA-qwmp-2cf2-g9g6",
    "mode": "match",
    "original": "^(?P<namever>(?P<name>.+?)-(?P<ver>.+?))(-(?P<build>\\d[^-]*))?\n     -(?P<pyver>.+?)-(?P<abi>.+?)-(?P<plat>.+?)\\.whl$",
-   "original_verdict": "unsupported",
-   "attack_chars": null,
+   "original_verdict": "hangs-proven",
+   "attack_chars": 194,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "^(?P<namever>(?P<name>[^-]+?)-(?P<ver>[^-]+?))(-(?P<build>\\d[^-]*))?\n     -(?P<pyver>[^-]+?)-(?P<abi>[^-]+?)-(?P<plat>[^.]+?)\\.whl$",
-    "strings": 2434,
-    "differ": 364,
+    "strings": 2955,
+    "differ": 442,
     "example": "I---K-Gz-a.whl",
     "original_gives": [
      0,
      14
     ],
-    "other_gives": null
+    "other_gives": null,
+    "on_attack": {
+     "seconds": 5e-06,
+     "killed": false,
+     "fast": true
+    }
    },
-   "hangproof_fix": null
+   "hangproof_fix": {
+    "strings": 2955,
+    "differ": 0,
+    "pattern": "^(?P<namever>(?P<name>.[^\\-\\x0a]*+)\\-(?P<ver>.+?))(\\-(?P<build>\\d[^\\-]*))?\\-(?P<pyver>.[^\\-\\x0a]*+)\\-(?P<abi>.[^\\-\\x0a]*+)\\-(?P<plat>.+?)\\.whl$",
+    "how": "lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+; lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+; lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+",
+    "verified": true,
+    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "on_attack": {
+     "seconds": 9.9e-05,
+     "killed": false,
+     "fast": true
+    }
+   }
   },
   {
    "id": "wagtail-cve-2024-39317",
@@ -390,27 +412,27 @@
    "mode": "search",
    "original": "(\\w+):(\\w+|\"[^\"]+\"|\\'[^\\']+\\')",
    "original_verdict": "hangs-proven",
-   "attack_chars": 16384,
+   "attack_chars": 16385,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "\\b(\\w+):(\\w+|\"[^\"]+\"|\\'[^\\']+\\')",
-    "strings": 2001,
+    "strings": 2357,
     "differ": 0,
     "on_attack": {
-     "seconds": 0.000221,
+     "seconds": 0.000495,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2001,
+    "strings": 2357,
     "differ": 0,
     "pattern": "((?<!\\w)\\w+):((?:\\w+|\"[^\"]+\"|'[^']+'))",
     "how": "search starts only where a run of the leading repeat begins: (?<!\\w) before \\w+",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000347,
+     "seconds": 0.001422,
      "killed": false,
      "fast": true
     }
@@ -422,12 +444,12 @@
    "mode": "search",
    "original": "(?:[^\\d]*(\\d+)[^\\d]*)+",
    "original_verdict": "hangs-proven",
-   "attack_chars": 16384,
+   "attack_chars": 16385,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "(\\d+)",
-    "strings": 2941,
-    "differ": 2765,
+    "strings": 2938,
+    "differ": 2763,
     "example": "\u00009",
     "original_gives": [
      0,
@@ -438,20 +460,20 @@
      2
     ],
     "on_attack": {
-     "seconds": 0.000177,
+     "seconds": 0.000202,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2941,
+    "strings": 2938,
     "differ": 0,
     "pattern": "(?<![^\\d])[^\\d]*+(?:(\\d+)[^\\d]*+)+",
     "how": "collapsed (?:[^\\d]*(\\d+)[^\\d]*)+ -> [^\\d]*(?:(\\d+)[^\\d]*)+; then search starts only where a run of the leading repeat begins: (?<![^\\d]) before [^\\d]*; then possessive [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches)",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000294,
+     "seconds": 0.000674,
      "killed": false,
      "fast": true
     }
@@ -463,12 +485,12 @@
    "mode": "match",
    "original": "^https:\\/\\/[0-9A-z.]+.[0-9A-z.]+.[a-z]+\\/.*\\.json$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 2057,
+   "attack_chars": 2058,
    "patch_hangs": false,
    "published_patch": {
     "pattern": "^https:\\/\\/[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*\\/[0-9A-Za-z_\\/]*\\.json$",
-    "strings": 2491,
-    "differ": 1230,
+    "strings": 2492,
+    "differ": 1254,
     "example": "https://B/.json",
     "original_gives": null,
     "other_gives": [
@@ -476,7 +498,7 @@
      15
     ],
     "on_attack": {
-     "seconds": 4.8e-05,
+     "seconds": 6e-05,
      "killed": false,
      "fast": true
     }
