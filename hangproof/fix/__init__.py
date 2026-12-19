@@ -15,7 +15,6 @@ construction are tried before the atomic group, which does not.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 
 from ..generate import parse_tree
@@ -31,8 +30,6 @@ __all__ = ["DEFAULT_ATTACK_CHARS", "FAST_S", "suggest"]
 # long enough that a rewrite which is merely quadratic instead of exponential
 # (5,000 squared steps) still misses the 10 ms bar.
 DEFAULT_ATTACK_CHARS = 5_000
-# Residual times under a millisecond are noise when ranking rewrites.
-RESIDUAL_FLOOR_S = 0.001
 
 
 def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed: int = 0,
@@ -41,9 +38,10 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
 
     attack_chars is the attack length the rewrite must survive in under
     FAST_S; pass the length at which the proof hung. Returns the first
-    verified rewrite that a fresh analysis finds safe; else the verified
-    rewrite that runs the attacks still found in it fastest (its residual
-    says how fast, even when that is still slow); else the fast
+    verified rewrite that a fresh analysis finds safe; else, of all verified
+    rewrites, the one whose residual ranks best (Residual.outranks: measured
+    time at one length, then static degree; its residual says how fast, even
+    when that is still slow); else the fast
     candidate with the fewest disagreements (verified False, with a
     counterexample); None when no candidate even defuses the attacks.
     """
@@ -57,7 +55,7 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
     tree = parse_tree(pattern, flags)
     tried = {pattern}
     best = closest = None
-    best_seconds = math.inf
+    best_residual = None
     with ChildMatcher() as child:
         verifier = Verifier(pattern, flags, mode, pumps, samples, seed, attack_chars, child)
         for rewrite in candidates(tree, mode):
@@ -72,13 +70,11 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
                 if closest is None or fix.disagreed < closest.disagreed:
                     closest = fix
                 continue
-            remaining, seconds = verifier.residual(candidate)
-            if remaining == "safe":
-                return replace(fix, residual=remaining)
-            # Times under a millisecond are noise; only a clear speed-up replaces an earlier pick,
-            # so the rewrite with the lowest measured residual wins.
-            if best is None or (best_seconds > RESIDUAL_FLOOR_S and seconds < best_seconds / 2):
-                best, best_seconds = replace(fix, residual=remaining), seconds
+            remaining = verifier.residual(candidate)
+            if remaining.text == "safe":
+                return replace(fix, residual=remaining.text)
+            if best_residual is None or remaining.outranks(best_residual):
+                best, best_residual = replace(fix, residual=remaining.text), remaining
         if best is None and closest is not None:
-            best = replace(closest, residual=verifier.residual(closest.pattern)[0])
+            best = replace(closest, residual=verifier.residual(closest.pattern).text)
     return best

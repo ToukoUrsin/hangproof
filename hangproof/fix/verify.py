@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 
 from .. import ambiguity
 from ..generate import sample
@@ -33,9 +34,45 @@ SAMPLE_TIMEOUT_S = 0.5
 RESIDUAL_ATTACK_CHARS = 50_000
 # A run this slow is not noise, so it is not repeated.
 CLEARLY_SLOW_S = 0.1
+# Residual times under a millisecond, or within a factor of two of each
+# other, are noise when two rewrites are ranked.
+RESIDUAL_FLOOR_S = 0.001
+NOISE_FACTOR = 2.0
 # Besides the strings shaped by the original pattern, one in this many comes
 # from the rewrite's own tree, to catch strings only the rewrite matches.
 OWN_SAMPLES_SHARE = 5
+
+
+@dataclass(frozen=True)
+class Residual:
+    """What a fresh analysis still finds in a rewrite, and what it costs.
+
+    text: "safe", "not fully analysed: ...", or the steepest pump left with
+    its measured time. seconds: the slowest measured attack (infinite when
+    the analysis could not finish). degree: 0 when safe, k for a polynomial
+    pump, infinite for an exponential one or an unfinished analysis.
+    """
+
+    text: str
+    seconds: float
+    degree: float
+
+    def outranks(self, other: Residual) -> bool:
+        """Whether this residual makes a better fix than other's.
+
+        Measured time decides when it differs clearly; within noise (both
+        under a millisecond, within a factor of two, or both stopped at the
+        time limit) the lower static degree decides, since it says how the
+        time grows beyond the length we measured.
+        """
+        if self._clearly_faster(other):
+            return True
+        if other._clearly_faster(self):
+            return False
+        return self.degree < other.degree
+
+    def _clearly_faster(self, other: Residual) -> bool:
+        return other.seconds > RESIDUAL_FLOOR_S and self.seconds * NOISE_FACTOR < other.seconds
 
 
 class Verifier:
@@ -70,31 +107,33 @@ class Verifier:
             how += "; not verified: the original timed out on every test string"
         return Fix(candidate, how, attack_seconds, agreed, disagreed, counterexample=counterexample)
 
-    def residual(self, candidate: str) -> tuple[str, float]:
-        """What a fresh static analysis of the rewrite still finds, and the
-        slowest best time the rewrite takes on the attacks it names
-        (infinite when the analysis could not finish).
+    def residual(self, candidate: str) -> Residual:
+        """What a fresh static analysis of the rewrite still finds, with the
+        slowest best time the rewrite takes on the attacks it names, all
+        timed at one length so that rewrites can be compared.
 
-        The text is "safe", what could not be analysed, or the steepest pump
-        left, e.g. "polynomial, degree 2", with the measured time beside it:
-        a static pump can be steep on paper and still cheap in the real
-        engine, so the measurement is what ranks rewrites.
+        A static pump can be steep on paper and still cheap in the real
+        engine, so the measurement ranks rewrites first (Residual.outranks).
         """
         analysis = ambiguity.analyse(candidate, self._flags, self._mode)
         if not analysis.pumps:
             if analysis.unsupported:
                 # Nothing measured, so it must not outrank a measured residual.
-                return "not fully analysed: " + "; ".join(analysis.unsupported), math.inf
-            return "safe", 0.0
+                text = "not fully analysed: " + "; ".join(analysis.unsupported)
+                return Residual(text, math.inf, math.inf)
+            return Residual("safe", 0.0, 0)
         chars = max(self._attack_chars, RESIDUAL_ATTACK_CHARS)
         seconds = max(self._best_time(candidate, self._attack(pump, chars)) for pump in analysis.pumps)
         worst = analysis.pumps[0]
-        found = "exponential" if worst.kind == "exponential" else f"polynomial, degree {worst.degree}"
+        if worst.kind == "exponential":
+            found, degree = "exponential", math.inf
+        else:
+            found, degree = f"polynomial, degree {worst.degree}", worst.degree
         if seconds >= ATTACK_TIMEOUT_S:
             measured = f"the rewrite still runs its attack for over {ATTACK_TIMEOUT_S:g} s"
         else:
             measured = f"the rewrite runs its attack in {seconds * 1000:.2g} ms"
-        return f"{found} ({measured} at {chars:,} chars)", seconds
+        return Residual(f"{found} ({measured} at {chars:,} chars)", seconds, degree)
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""

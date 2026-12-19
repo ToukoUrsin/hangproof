@@ -5,6 +5,7 @@ the attack and agrees with the original on every generated string; a rewrite
 that changes meaning is never called verified, and names a string where the
 two really differ; and when no rewrite works it says so.
 """
+import math
 import re
 import unittest
 
@@ -12,6 +13,7 @@ from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.fix import FAST_S, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
+from hangproof.fix.verify import Residual
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
@@ -311,6 +313,25 @@ DISAGREEING = [
 ]
 
 
+class ResidualRankingTest(unittest.TestCase):
+    """How suggest chooses among verified rewrites that still have a residual."""
+
+    def test_clearly_faster_wins_whatever_the_static_degree(self):
+        self.assertTrue(Residual("fast", 0.01, 3).outranks(Residual("slow", 0.1, 2)))
+        self.assertFalse(Residual("slow", 0.1, 2).outranks(Residual("fast", 0.01, 3)))
+
+    def test_within_noise_the_lower_degree_wins(self):
+        # Both stopped at the time limit, or both under a millisecond.
+        self.assertTrue(Residual("n^2", 0.5, 2).outranks(Residual("n^3", 0.5, 3)))
+        self.assertTrue(Residual("n^2", 0.0008, 2).outranks(Residual("n^3", 0.0002, 3)))
+        self.assertFalse(Residual("n^3", 0.5, 3).outranks(Residual("n^2", 0.5, 2)))
+
+    def test_an_unfinished_analysis_never_outranks_a_measured_one(self):
+        unfinished = Residual("not fully analysed", math.inf, math.inf)
+        self.assertFalse(unfinished.outranks(Residual("n^3", 0.4, 3)))
+        self.assertTrue(Residual("n^3", 0.4, 3).outranks(unfinished))
+
+
 # Stack Overflow's outage of 20 July 2016: a 20,000-space line in a post.
 STACK_OVERFLOW_2016 = r"^[\s\u200c]+|[\s\u200c]+$"
 
@@ -322,6 +343,10 @@ class FlagshipTest(unittest.TestCase):
         attack = Pump("polynomial", 4, '""', '"', "\n", "test")
         fix = suggest(CLOUDFLARE_2019, 0, "search", [attack], samples=TEST_SAMPLES, attack_chars=515)
         self.assert_honest_fix(fix)
+        # Of the verified rewrites, the pick is the one with the least left:
+        # the possessive-only one keeps .*.*= and its cubic attack.
+        degree = re.search(r"degree (\d+)", fix.residual)
+        self.assertTrue(fix.residual == "safe" or (degree and int(degree.group(1)) <= 2), fix.residual)
 
     def test_stack_overflow_2016(self):
         attack = Pump("polynomial", 2, "x", " ", "x", "test")
