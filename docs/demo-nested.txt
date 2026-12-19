@@ -1,0 +1,19 @@
+HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
+pattern  P = r'^(\w+\s?)*$'
+attack   re.fullmatch(P, 'a' + 'a' * 23 + '!')
+where    (\w+\s?)*
+curve        chars        time
+               ...  (15 shorter inputs not shown)
+                18        9 ms
+                19       19 ms
+                20       35 ms
+                21       68 ms
+                22      137 ms
+                23      279 ms
+                24      569 ms
+                25      1.16 s  <- hang
+growth   x2.0 per +1 chars
+fix      P = r'^(?>(\w+\s?))*$'
+         1. atomic group: (\w+\s?)*
+         evidence: the attack now runs in < 0.01 ms; same result as the original on all 5,000 test strings
+         residual worst case: safe
