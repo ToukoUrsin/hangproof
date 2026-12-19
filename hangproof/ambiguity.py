@@ -15,10 +15,18 @@ NFA" (CIAA 2016), applied to the automaton of nfa.py:
   be split between the k loops in ~n^(k-1) ways, each tried at cost ~n.
 
 Dead ends follow the matcher: re.match and re.search stop at the first
-success, so a run that reaches a position where the match may end is not a
-backtracking path (the spike's finding 3); re.fullmatch succeeds only at the
-end of the string. re.search also tries every start position, which the
-automaton models as a scan loop in front of the pattern.
+success, so a pump may not cycle through a position where the match may end
+(the spike's finding 3): there, the next failure backtracks into ending.
+Paths may cross such positions on the way to a pump, though, since the
+matcher tries its other options first (a(?:a+a+b|) explores a+a+b before the
+empty branch). re.fullmatch succeeds only at the end of the string. re.search
+also tries every start position, which the automaton models as a scan loop in
+front of the pattern; a loop in an atomic group or lookahead that reads the
+rest of a run costs n at each start too, even when its body then succeeds.
+
+The search for exponential pumps gets half of the work limit, so that a
+pattern whose pair product is huge (a*a*...a* x 300) still gets its
+polynomial verdict.
 
 The product search (views.py) assumes every assertion passes. So each
 candidate goes to attacks.py, which spells it, finds a prefix and suffix that
@@ -45,8 +53,8 @@ MODES = ("search", "match", "fullmatch")
 # A unit is about a microsecond of work on a 2.6 GHz core: one edge looked
 # at, a few for one successor tuple built (views.py, attacks.py). Calibrated on
 # the development set (data/regexes.json), 413 regexes in all three modes: the
-# heaviest (ddtrace's query-string obfuscation rule) needs 2,956,001 units
-# (0.9 s); at the limit an analysis stops after about 2 s on such a core.
+# heaviest (ddtrace's query-string obfuscation rule) needs 2,158,610 units
+# (0.8 s); at the limit an analysis stops after about 2 s on such a core.
 DEFAULT_WORK_LIMIT = 3_500_000
 TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"

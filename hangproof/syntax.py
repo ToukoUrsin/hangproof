@@ -272,8 +272,10 @@ class _Converter:
             return Backref(av)
         if op is sre.GROUPREF_EXISTS:
             group, yes, no = av
-            self._unsupported(f"conditional (?({group})...): which branch runs depends on the input")
-            return Conditional(group, self.sequence(yes, flags), self.sequence(no, flags) if no else None)
+            self._unsupported(f"conditional (?({group})...): "
+                              f"which branch runs depends on the input")
+            no_branch = self.sequence(no, flags) if no else None
+            return Conditional(group, self.sequence(yes, flags), no_branch)
         self._unsupported(f"construct {op} is not analysed")
         return Assertion(UNKNOWN, str(op))
 
