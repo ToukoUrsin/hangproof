@@ -1,0 +1,1025 @@
+{
+ "constructs": {
+  "cases": [
+   {
+    "id": "class-merge-digit-word",
+    "pattern": "^(\\d|\\w)+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "single-character alternatives",
+    "difference": "sre_parse turns a branch whose arms are all single characters or classes into one class, so (\\d|\\w)+ runs as [\\d\\w]+ with nothing to backtrack into; JavaScript keeps the two arms, and a digit matches both",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_parser.py#L491-L506"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0072,
+      "attack_hangs": false
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": true
+   },
+   {
+    "id": "class-merge-literal-range",
+    "pattern": "^(?:a|[a-c])+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "single-character alternatives",
+    "difference": "a literal and a class are merged into one class the same way",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_parser.py#L491-L506"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0007,
+      "attack_hangs": false
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": true
+   },
+   {
+    "id": "class-merge-ignorecase",
+    "pattern": "^(a|A)+$",
+    "flags": "i",
+    "mode": "match",
+    "construct": "single-character alternatives under IGNORECASE",
+    "difference": "merged into one case-insensitive class in CPython; under JavaScript's /i both arms match every a or A",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_parser.py#L491-L506"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0083,
+      "attack_hangs": false
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": true
+   },
+   {
+    "id": "scoped-flag-merge",
+    "pattern": "^(?i:a|A)+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "scoped inline flag",
+    "difference": "(?i:...) is Python syntax (JavaScript added modifiers only in ES2025); inside it the arms merge into one class as above",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L358-L375",
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_parser.py#L491-L506"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 8)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": null,
+    "regexploit_right": true
+   },
+   {
+    "id": "kelvin-sign-folding",
+    "pattern": "^(?:\\u212ab|kb)+$",
+    "flags": "i",
+    "mode": "match",
+    "construct": "case folding of the Kelvin sign",
+    "difference": "with IGNORECASE CPython folds K (U+212A, Kelvin sign) to k, so both arms match \"kb\"; JavaScript /i without the u flag canonicalizes with toUpperCase, which leaves U+212A alone, so the arms never overlap",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L772-L776",
+     "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 67,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "linear",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": false
+   },
+   {
+    "id": "long-s-folding",
+    "pattern": "^(?:\\u017ft|st)+$",
+    "flags": "i",
+    "mode": "match",
+    "construct": "case folding of the long s",
+    "difference": "CPython's case-fix table makes ſ (U+017F) and s equal under IGNORECASE; JavaScript /i without u does not",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_casefix.py",
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L772-L776",
+     "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 67,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "linear",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": false
+   },
+   {
+    "id": "dotted-capital-i-folding",
+    "pattern": "^(?:\\u0130x|ix)+$",
+    "flags": "i",
+    "mode": "match",
+    "construct": "case folding of the dotted capital I",
+    "difference": "CPython's IGNORECASE lowers U+0130 to i one character at a time; JavaScript /i without u compares upper-case forms, and i upper-cases to I, not U+0130",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L772-L776",
+     "https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 67,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "linear",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": false,
+    "regexploit_right": false
+   },
+   {
+    "id": "possessive-nested",
+    "pattern": "^(a++)+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "possessive quantifier (Python 3.11+)",
+    "difference": "a++ never gives characters back, so the outer + has one way to split a run; JavaScript has no possessive quantifiers, so a++ is a syntax error there",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L162-L177",
+     "https://tc39.es/ecma262/#sec-patterns"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "abstain",
+      "detail": "AttributeError: 'SreOpParser' object has no attribute 'from_POSSESSIVE_REPEAT'",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 5)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": null,
+    "regexploit_right": null
+   },
+   {
+    "id": "atomic-group-nested",
+    "pattern": "^(?>a+)+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "atomic group (Python 3.11+)",
+    "difference": "(?>...) never gives characters back; JavaScript has no atomic groups",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L390-L405",
+     "https://tc39.es/ecma262/#sec-patterns"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "abstain",
+      "detail": "AttributeError: 'SreOpParser' object has no attribute 'from_ATOMIC_GROUP'",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 6)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": null,
+    "regexploit_right": null
+   },
+   {
+    "id": "possessive-search-restart",
+    "pattern": "\\s++$",
+    "flags": "",
+    "mode": "search",
+    "construct": "possessive quantifier under re.search",
+    "difference": "a possessive repeat removes backtracking inside one attempt, not re.search's restart at every later position, so a run of spaces before a non-space stays quadratic",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L162-L177"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 32769,
+      "attack_seconds": 1.3467,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "abstain",
+      "detail": "AttributeError: 'SreOpParser' object has no attribute 'from_POSSESSIVE_REPEAT'",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 4)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": null,
+    "regexploit_right": null
+   },
+   {
+    "id": "prefix-factoring-keeps-ambiguity",
+    "pattern": "^(a|a)*$",
+    "flags": "",
+    "mode": "match",
+    "construct": "common prefix factored out of a branch",
+    "difference": "sre_parse moves a shared first item out of the branch, so (a|a)* runs as (a(?:|))*: the two ways to match one a survive as two empty arms (exponential in both languages; a tool reading the pattern text sees (a|a), a tool reading sre's tree must count the empty arms)",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Lib/re/_parser.py#L472-L489"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 34,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 33,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": true,
+    "regexploit_right": false
+   },
+   {
+    "id": "call-mode-search",
+    "pattern": "\\s+$",
+    "flags": "",
+    "mode": "search",
+    "construct": "the call: re.search",
+    "difference": "re.search retries at every start, which makes \\s+$ quadratic on spaces followed by a non-space (the Stack Overflow outage of 2016)",
+    "sources": [
+     "https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016"
+    ],
+    "cpython_hangs": true,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 16385,
+      "attack_seconds": 1.0273,
+      "attack_hangs": true
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 16386,
+      "attack_seconds": 1.0442,
+      "attack_hangs": true
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": true,
+    "regexploit_right": false
+   },
+   {
+    "id": "call-mode-match",
+    "pattern": "\\s+$",
+    "flags": "",
+    "mode": "match",
+    "construct": "the call: re.match",
+    "difference": "the same regex under re.match is tried once, at position 0, and is linear; recheck gets the sticky flag y, its equivalent",
+    "sources": [
+     "https://github.com/python/cpython/blob/v3.12.8/Doc/library/re.rst#L1677"
+    ],
+    "cpython_hangs": false,
+    "tools": {
+     "hangproof": {
+      "status": "clear",
+      "detail": "",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "regexploit": {
+      "status": "clear",
+      "detail": "no starriness above 2",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "linear",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    },
+    "hangproof_right": true,
+    "recheck_right": true,
+    "regexploit_right": true
+   }
+  ],
+  "tally": {
+   "hangproof_right_recheck_wrong": 6,
+   "recheck_right_hangproof_wrong": 0,
+   "both_right": 3,
+   "both_wrong": 0,
+   "recheck_no_verdict": 4,
+   "hangproof_no_verdict": 0
+  }
+ },
+ "dataset_rows": {
+  "rows": [
+   {
+    "id": "brace-expansion-is-options-cve-2017-18077",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 67,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "ddtrace-query-string-obfuscation-cve-2026-116588",
+    "dataset": "dev",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 16385,
+      "attack_seconds": 1.0046,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 4)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "gitpython-actor-epoch",
+    "dataset": "dev",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 3",
+      "attack_chars": 3075,
+      "attack_seconds": 1.5526,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "3rd degree polynomial",
+      "attack_chars": 99999,
+      "attack_seconds": 0.0005,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "hapi-content-content-type-cve-2026-35213",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 16389,
+      "attack_seconds": 1.9464,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0007,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "hapi-content-disposition-cve-2026-35213",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 16398,
+      "attack_seconds": 1.9404,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0002,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "lambda-middleware-json-mime-cve-2021-4437",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 57359,
+      "attack_seconds": 3.4094,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 99998,
+      "attack_seconds": 0.0,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "normalize-url-cve-2021-33502",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 3",
+      "attack_chars": 3080,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "3rd degree polynomial",
+      "attack_chars": 100000,
+      "attack_seconds": 0.002,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "pymdown-fig-num-cve-2025-68142",
+    "dataset": "dev",
+    "lang": "python",
+    "mode": "match",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 131,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential (fuzz)",
+      "attack_chars": 99998,
+      "attack_seconds": 0.0002,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "sshpk-sshkey-re2-cve-2018-3737",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 3",
+      "attack_chars": 1029,
+      "attack_seconds": 1.4327,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "3rd degree polynomial",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0002,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "ssri-cve-2021-27290",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "clear, but another tool's attack hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 80,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "safe (fuzz)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "string-kit-natural-sort-date-cve-2021-4299",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 5",
+      "attack_chars": 130,
+      "attack_seconds": 1.4566,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "timeout:",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "ua-parser-js-barnes-cve-2021-27292",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 3",
+      "attack_chars": 1048,
+      "attack_seconds": 1.4879,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "timeout:",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "vue-cli-plugin-pwa-link-icon-cve-2025-5897",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": false,
+    "recheck_wrong": "flagged, but no tool's attack hangs CPython",
+    "hangproof_wrong": "flagged, but no tool's attack hangs CPython",
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 99995,
+      "attack_seconds": 0.3287,
+      "attack_hangs": false
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 99994,
+      "attack_seconds": 0.3247,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "xhtml2pdf-getcolor-rgb-cve-2024-25885",
+    "dataset": "dev",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 6",
+      "attack_chars": 70,
+      "attack_seconds": 2.0683,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "8th degree polynomial",
+      "attack_chars": 99996,
+      "attack_seconds": 0.0009,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "fastapi-guard-sql-select",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 3",
+      "attack_chars": 1032,
+      "attack_seconds": 1.4997,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 3)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "giskard-url-regex",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 40,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 3)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "opentelemetry-traceparent",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "clear, but another tool's attack hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 32827,
+      "attack_seconds": 3.7588,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "safe (fuzz)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "phalcon-default-route",
+    "dataset": "heldout",
+    "lang": "other",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "its own attack does not hang CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 72,
+      "attack_seconds": 5.0,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 100000,
+      "attack_seconds": 0.0,
+      "attack_hangs": false
+     }
+    }
+   },
+   {
+    "id": "pydantic-ai-title-re",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": null,
+    "hangproof_wrong": "its own attack does not hang CPython",
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 99996,
+      "attack_seconds": 0.8498,
+      "attack_hangs": false
+     },
+     "recheck": {
+      "status": "flagged",
+      "detail": "2nd degree polynomial",
+      "attack_chars": 57344,
+      "attack_seconds": 2.2043,
+      "attack_hangs": true
+     }
+    }
+   },
+   {
+    "id": "sqlparse-dollar-quoted",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": false,
+    "recheck_wrong": null,
+    "hangproof_wrong": "flagged, but no tool's attack hangs CPython",
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2; unsupported: backreference \\1: what it matches depends on the input",
+      "attack_chars": 99999,
+      "attack_seconds": 0.0,
+      "attack_hangs": false
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "safe (fuzz)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   }
+  ],
+  "tally": {
+   "rows": 20,
+   "hangproof_right_recheck_wrong": 17,
+   "recheck_right_hangproof_wrong": 2,
+   "both_wrong": 1
+  }
+ }
+}
