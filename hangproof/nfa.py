@@ -430,6 +430,9 @@ class _Builder:
         return self._sequence(fragments)
 
     def _atomic(self, body, text: str) -> _Fragment:
+        # Simulation does not know that the group keeps its first parse, so it
+        # may find a match the matcher never reaches: it is not exact.
+        self.exact = False
         scope = self._open_scope("atomic", text)
         fragment = self.fragment(body)
         self._close_scope(scope, fragment)

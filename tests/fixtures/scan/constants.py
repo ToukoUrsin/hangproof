@@ -21,3 +21,27 @@ def rebound(text):
 
 def parameter(pattern, text):
     return re.match(pattern, text)
+
+
+def binds_hidden():
+    hidden = r"(x+)+$"
+    return hidden
+
+
+def uses_hidden(text):
+    return re.search(hidden, text)
+
+
+class Holder:
+    CLASS_PATTERN = r"(y+)+$"
+
+    def method(self, text):
+        return re.search(CLASS_PATTERN, text)
+
+
+def outer(text):
+    enclosing = r"(z+)+$"
+
+    def inner():
+        return re.search(enclosing, text)
+    return inner

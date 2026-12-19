@@ -15,10 +15,11 @@ from hangproof.api import check
 from hangproof.fix import FAST_S, search, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
-from hangproof.fix.verify import Residual, describe_residual
+from hangproof.fix.verify import Residual, Verifier, describe_residual
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
+from hangproof.prove import MatchRun
 
 # Enough strings to find the disagreements below every time, few enough to
 # keep the file fast; suggest() itself defaults to 5000.
@@ -120,6 +121,9 @@ class WritePatternTest(unittest.TestCase):
         self.assertEqual(write_pattern(tree.items, tree), r"\xe9\x00")
         tree = parse_tree("é\x00 #", 0)
         self.assertEqual(write_pattern(tree.items, tree), r"\xe9\x00\ \#")
+        # The last four-digit and the first eight-digit escape.
+        tree = parse_tree("\uffff\U00010000", 0)
+        self.assertEqual(write_pattern(tree.items, tree), r"\uffff\U00010000")
 
 
 class PossessiveRewriteTest(unittest.TestCase):
@@ -257,6 +261,11 @@ class SearchStartRewriteTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertEqual(rewritten(search_start_rewrite, pattern, "search"), expected)
 
+    def test_one_character_rounds_join_into_one_class(self):
+        # [ab] and c are whole rounds on their own; xy is not.
+        self.assertEqual(rewritten(search_start_rewrite, r"(?:[ab]|c|xy)+z", "search"),
+                         r"(?<![abc])(?:[ab]|c|xy)+z")
+
     def test_backreferences_rule_out_the_guard(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"(a+)\1", "search"))
 
@@ -377,6 +386,30 @@ class TimeBoundTest(unittest.TestCase):
         says_what_fix_did = (result.fix is not None
                              or any("rewrite" in note for note in result.notes))
         self.assertTrue(says_what_fix_did, result.notes)
+
+
+class _ScriptedChild:
+    """Stands in for ChildMatcher: the attack takes the scripted times in turn,
+    and every test string gets "no match" at once."""
+
+    def __init__(self, attack, attack_times):
+        self._attack, self._times = attack, list(attack_times)
+
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+        if texts == [self._attack]:
+            return [MatchRun(self._times.pop(0), None)]
+        return [MatchRun(0.0, None) for _ in texts]
+
+
+class AttackTimingTest(unittest.TestCase):
+    def test_the_attack_counts_the_fastest_of_three_runs(self):
+        # One disturbed run must not reject a fast rewrite: here only the
+        # third run is undisturbed, and it is the one that counts.
+        child = _ScriptedChild("a" * 49 + "!", [0.05, 0.04, 0.002])
+        verifier = Verifier(r"^a+$", 0, "fullmatch", (pump("", "a", "!"),), 50, 0, 50, child)
+        fix = verifier.check(r"^a++$", "test")
+        self.assertIsNotNone(fix)
+        self.assertEqual(fix.attack_seconds_after, 0.002)
 
 
 class ResidualRankingTest(unittest.TestCase):

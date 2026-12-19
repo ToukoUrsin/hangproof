@@ -81,6 +81,11 @@ class ChildMatcherTest(unittest.TestCase):
         self.assertEqual(runs[0].regs, ((0, 1), (0, 1)))
         self.assertLess(len(runs), len(texts), "texts past the deadline are not run")
 
+    def test_a_batch_whose_deadline_has_passed_runs_nothing(self):
+        with ChildMatcher() as child:
+            runs = child.run("a", 0, "search", ["a", "b"], 1.0, deadline=time.monotonic() - 1.0)
+        self.assertEqual(runs, [])
+
     def test_stop_at_timeout_leaves_the_rest_unrun(self):
         with ChildMatcher() as child:
             runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", ["a", RUNAWAY_TEXT, "aa"], 0.3,
@@ -141,6 +146,7 @@ class ProveTest(unittest.TestCase):
         self.assertEqual(lengths[-1], 5000)
         self.assertTrue(all(chars <= 5000 for chars in lengths))
         self.assertTrue(all(seconds <= 0.1 for _, seconds in proof.curve))
+        self.assertNotIn("total limit", proof.growth, "a proof that finishes in time says nothing")
 
     def test_cap_respected_with_a_multi_character_pump(self):
         proof = prove(r"^(?:ab)+$", 0, "fullmatch", polynomial(1, prefix="<", pump="ab", suffix=">"),
@@ -163,6 +169,7 @@ class ProveTest(unittest.TestCase):
         self.assertEqual(proof.curve, ((49, 0.3),))
         # Nothing completed to bisect towards, so the proof rests on the kill and says so.
         self.assertIn("stopped at the 0.3 s limit", proof.growth)
+        self.assertNotIn("total limit", proof.growth, "the run's own limit killed it, not the deadline")
         self.assertTrue(proof.stopped)
 
     def test_a_jump_past_the_budget_is_bisected_to_a_measured_run(self):

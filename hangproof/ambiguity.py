@@ -418,7 +418,7 @@ class _PumpFinder:
         return None
 
     def _widened(self, view: View, p: int, r: int, word: str) -> tuple[int, ...]:
-        """word's letters, each widened to every character that keeps the link
+        r"""word's letters, each widened to every character that keeps the link
         with the others fixed: "<!" links like "<\n" in <[^>]+?>, and only the
         newline escapes the other alternative [^<>\s]+."""
         letters = []

@@ -78,14 +78,25 @@ class FixtureTreeTest(unittest.TestCase):
         sites = sites_in(self.found, "constants.py")
         summary = [(site.line, site.pattern_line, site.pattern, site.modes) for site in sites]
         self.assertEqual(summary, [(11, 10, r"\d+$", ("search",)),
-                                   (15, 4, "(a|b)+c", ("fullmatch",))])
+                                   (15, 4, "(a|b)+c", ("fullmatch",)),
+                                   (46, 43, "(z+)+$", ("search",))])
         self.assertEqual(sites[1].note, "pattern is MODULE_PATTERN, bound at line 4")
 
     def test_a_rebound_name_or_a_parameter_is_not_guessed(self):
         reasons = {item.line: item.reason for item in self.found.skipped
                    if item.file == "constants.py"}
         self.assertEqual(reasons, {19: "re.match: pattern is not a literal (REBOUND)",
-                                   23: "re.match: pattern is not a literal (pattern)"})
+                                   23: "re.match: pattern is not a literal (pattern)",
+                                   32: "re.search: pattern is not a literal (hidden)",
+                                   39: "re.search: pattern is not a literal (CLASS_PATTERN)"})
+
+    def test_scoping_decides_which_bindings_a_call_can_see(self):
+        # A sibling function's local and a class body's name are invisible to the
+        # call (lines 32 and 39); an enclosing function's local is visible (line 46).
+        skipped_lines = {item.line for item in self.found.skipped if item.file == "constants.py"}
+        site_lines = {site.line for site in sites_in(self.found, "constants.py")}
+        self.assertLessEqual({32, 39}, skipped_lines)
+        self.assertIn(46, site_lines)
 
     def test_an_inline_literal_starts_on_the_line_of_its_call(self):
         self.assertTrue(all(site.pattern_line == site.line

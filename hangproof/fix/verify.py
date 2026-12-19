@@ -119,7 +119,6 @@ class Verifier:
             return None
         own_count = max(1, self._samples // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
-        self._check_time()
         texts = list(dict.fromkeys(self._texts + own))
         agreed, disagreed, counterexample, difference = self._compare(candidate, texts, same_groups)
         unanswered = sum(self._old_runs[text].timed_out for text in texts)

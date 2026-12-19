@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -22,7 +22,7 @@ from hangproof import api, report, syntax
 from hangproof import prove as proving
 from hangproof.ambiguity import Analysis
 from hangproof.fix import FixSearch
-from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, python_version_problem
+from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, main, python_version_problem
 from hangproof.model import Fix, Proof, Pump, Result, Verdict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -101,7 +101,8 @@ class CheckPipelineTest(unittest.TestCase):
         self.assertEqual(result.pumps[0], EXPONENTIAL)
         self.assertIs(result.proof, UNPROVEN)
         self.assertIn("not proven", " ".join(result.notes))
-        self.assertEqual(self.stages["prove"].call_count, api.MAX_PUMPS_TO_PROVE)
+        # The three steepest pumps get a measured try; the rest only static evidence.
+        self.assertEqual(self.stages["prove"].call_count, 3)
 
     def test_the_budget_reaches_the_prover(self):
         self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], budget_s=0.25)
@@ -177,6 +178,35 @@ class RankPumpsTest(unittest.TestCase):
         ranked = api.rank_pumps([QUADRATIC_LONGER_PUMP, QUADRATIC_SHORTER_PUMP, CUBIC, EXPONENTIAL])
         self.assertEqual(ranked,
                          (EXPONENTIAL, CUBIC, QUADRATIC_SHORTER_PUMP, QUADRATIC_LONGER_PUMP))
+
+
+def run_main(*argv: str) -> tuple[int, str, str]:
+    """hangproof's main() in this process, its exit code and its output."""
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        code = main(list(argv))
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+class InProcessCommandTest(unittest.TestCase):
+    """Fast command-line checks with the analysis stubbed out."""
+
+    def test_the_largest_allowed_budget_is_accepted_and_one_past_it_refused(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack)
+            at_limit = run_main("check", "a", "--budget", f"{api.MAX_BUDGET_S:g}")
+            past_limit = run_main("check", "a", "--budget", f"{api.MAX_BUDGET_S + 0.5:g}")
+        self.assertEqual(at_limit[0], 0, at_limit[2])
+        self.assertEqual(past_limit[0], 2)
+        self.assertIn("at most 60 seconds", past_limit[2])
+
+    def test_the_demo_tells_its_story_and_checks_the_cloudflare_regex(self):
+        with ExitStack() as stack:
+            stages = stub_pipeline(stack)
+            code, stdout, stderr = run_main("demo", "cloudflare")
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(stdout.startswith("Cloudflare WAF rule, 2 July 2019"))
+        self.assertEqual(stages["analyse"].call_args.args[0], CLOUDFLARE_2019)
 
 
 class SourceNotationTest(unittest.TestCase):
@@ -386,6 +416,12 @@ class TextReportTest(unittest.TestCase):
                 if "1. possessive" in row][0]
         self.assertEqual(len(step), 60)
         self.assertTrue(step.endswith("..."))
+
+    def test_a_tiny_terminal_still_gets_a_readable_step(self):
+        rewrite = Fix("x", "possessive " + "a" * 60 + " -> y", 0.1, 9, 0)
+        step = [row for row in report.render_text(a_result(fix=rewrite), width=5).splitlines()
+                if "1. possessive" in row][0]
+        self.assertEqual(step, "         1. possessive: aa...")
 
     def test_the_verifiers_remark_is_not_repeated_as_a_step(self):
         rewrite = Fix("x", "collapsed a|a -> a; NOT equivalent: 'b' matches only one", 0.1, 5, 1)

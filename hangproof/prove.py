@@ -210,24 +210,48 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
         raise ValueError("deadline_s must be a positive number of seconds")
     re.compile(pattern, flags)  # raise re.error here, not as a dead child process
     largest_n = (cap_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
-    deadline = time.monotonic() + deadline_s
+    deadline = _Deadline(deadline_s)
     with ChildMatcher() as child:
         def time_at(n: int, timeout_s: float) -> Run | None:
             """The run at n pumps, cut short at the deadline; None once it has passed."""
-            left = deadline - time.monotonic()
-            if left <= 0:
+            allowed = deadline.allow(timeout_s)
+            if allowed is None:
                 return None
             text = pump.attack(n)
-            run = child.time(pattern, flags, mode, text, min(timeout_s, left))
+            run = child.time(pattern, flags, mode, text, allowed)
+            if run.timed_out:
+                deadline.note_kill(allowed, timeout_s)
             return Run(n, len(text), run.seconds, run.timed_out)
 
         runs = _grow(time_at, pump.kind, largest_n, budget_s, per_try_timeout_s)
         runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)
     proof = _proof(mode, pump, runs, budget_s)
-    if time.monotonic() >= deadline:
+    if deadline.reached:
         proof = replace(proof, growth=f"{proof.growth}; the proof stopped at its "
                                       f"{deadline_s:g} s total limit")
     return proof
+
+
+class _Deadline:
+    """The whole proof's time limit, which remembers whether it cut the proof short."""
+
+    def __init__(self, seconds: float):
+        self._end = time.monotonic() + seconds
+        self.reached = False
+
+    def allow(self, timeout_s: float) -> float | None:
+        """timeout_s, cut to the time left; None (and reached) once none is left."""
+        left = self._end - time.monotonic()
+        if left <= 0:
+            self.reached = True
+            return None
+        return min(timeout_s, left)
+
+    def note_kill(self, allowed: float, timeout_s: float) -> None:
+        """A run was killed after allowed seconds; it was the deadline's doing if
+        the run's own limit, timeout_s, was longer."""
+        if allowed < timeout_s:
+            self.reached = True
 
 
 @dataclass(frozen=True)
