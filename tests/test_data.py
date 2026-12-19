@@ -11,6 +11,8 @@ from pathlib import Path
 DATA = Path(__file__).resolve().parent.parent / "data"
 DEV_PATH = DATA / "regexes.json"
 HELDOUT_PATH = DATA / "heldout.json"
+NUMBERS_PATH = DATA.parent / "bench" / "numbers.json"
+METHOD_PATH = DATA.parent / "bench" / "METHOD.md"
 
 REQUIRED = {"id", "label", "label_source", "pattern", "flags", "mode", "mode_evidence", "lang",
             "package", "advisory_url", "ref", "source_url", "literal", "compiles"}
@@ -153,6 +155,39 @@ class HeldOutSchemaTest(unittest.TestCase):
     def test_ids_are_unique(self):
         ids = [row["id"] for row in self.rows]
         self.assertEqual(len(ids), len(set(ids)))
+
+
+class PublicNumbersTest(unittest.TestCase):
+    """Responsible disclosure: the committed results never name a regex that is not a published
+    vulnerability but measurably hangs (it may be an unreported problem in a current release)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not NUMBERS_PATH.exists():
+            raise unittest.SkipTest("bench/numbers.json not present")
+        cls.text = NUMBERS_PATH.read_text(encoding="utf-8")
+        cls.numbers = json.loads(cls.text)
+        rows = load(DEV_PATH) + (load(HELDOUT_PATH) if HELDOUT_PATH.exists() else [])
+        published = {row["id"] for row in cls.numbers["regexes"]}
+        cls.labels = {row["id"]: row["label"] for row in rows}
+        cls.withheld = set(cls.labels) - published
+
+    def test_no_listed_row_is_a_safe_regex_that_hangs(self):
+        for row in self.numbers["regexes"]:
+            with self.subTest(id=row["id"]):
+                self.assertFalse(row["label"] == "safe" and row.get("measured", {}).get("hangs"))
+
+    def test_only_safe_rows_are_withheld_and_all_are_counted(self):
+        self.assertEqual({self.labels[i] for i in self.withheld} - {"safe"}, set())
+        self.assertEqual(len(self.withheld), self.numbers["redacted"]["rows"])
+
+    def test_withheld_ids_appear_nowhere_in_the_public_files(self):
+        method = METHOD_PATH.read_text(encoding="utf-8")
+        for row_id in self.withheld:
+            with self.subTest(id=row_id):
+                self.assertNotIn(f'"{row_id}"', self.text)
+                self.assertNotIn(f'/{row_id}"', self.text)
+                self.assertIsNone(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", method))
 
 
 class DisjointSetsTest(unittest.TestCase):

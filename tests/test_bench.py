@@ -3,10 +3,11 @@
 Only standard-library parts are imported here, so the suite runs from a clean checkout without
 the baselines (regexploit, recheck) installed.
 """
+import json
 import re
 import unittest
 
-from bench import datasets, measure, stats
+from bench import datasets, measure, redact, stats
 from bench.baselines import recheck_tool, safe_regex
 from bench.verdict import ABSTAIN, CLEAR, FLAGGED
 
@@ -179,6 +180,33 @@ class RecheckFormTest(unittest.TestCase):
         raw = {"attack": {"pumps": [{"prefix": "x", "pump": "ab", "bias": 1}], "suffix": "!",
                           "base": 2, "string": "xababab!"}}
         self.assertTrue(recheck_tool.attack_matches_string(raw))
+
+
+class RedactTest(unittest.TestCase):
+    def full(self):
+        hanging_safe = {"id": "p", "key": "dev/p", "dataset": "dev", "label": "safe",
+                        "measured": {"hangs": True}, "tools": {"x": {"witness": {"length": 9}}}}
+        quiet_safe = {"id": "q", "key": "dev/q", "dataset": "dev", "label": "safe",
+                      "measured": {"hangs": False}}
+        vulnerable = {"id": "v", "key": "dev/v", "dataset": "dev", "label": "vulnerable",
+                      "measured": {"hangs": True}}
+        summary = {"measured_hang": {"total": 2, "advisory_safe_ids": ["p"]},
+                   "tools": {"x": {"clear_but_measured_hang": ["p", "v"]}}}
+        return {"datasets": {"dev": summary}, "selfcheck": ["dev/p"],
+                "regexes": [hanging_safe, quiet_safe, vulnerable]}
+
+    def test_hanging_safe_row_is_withheld_but_counted(self):
+        public = redact.public_numbers(self.full())
+        self.assertEqual([r["id"] for r in public["regexes"]], ["q", "v"])
+        self.assertEqual(public["redacted"]["rows"], 1)
+        self.assertEqual(public["datasets"]["dev"]["measured_hang"]["total"], 2)
+
+    def test_its_id_is_removed_from_every_list(self):
+        public = redact.public_numbers(self.full())
+        text = json.dumps(public)
+        self.assertNotIn('"p"', text)
+        self.assertNotIn('"dev/p"', text)
+        self.assertEqual(public["datasets"]["dev"]["tools"]["x"]["clear_but_measured_hang"], ["v"])
 
 
 class HeldOutFlagsTest(unittest.TestCase):

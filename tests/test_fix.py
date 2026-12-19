@@ -7,13 +7,15 @@ two really differ; and when no rewrite works it says so.
 """
 import math
 import re
+import time
 import unittest
 
 from hangproof.__main__ import CLOUDFLARE_2019
-from hangproof.fix import FAST_S, suggest
+from hangproof.api import check
+from hangproof.fix import FAST_S, search, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
-from hangproof.fix.verify import Residual
+from hangproof.fix.verify import Residual, describe_residual
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
@@ -311,6 +313,50 @@ DISAGREEING = [
     (r"^(\w+\s?)*\s$", 0, "fullmatch", ("", "a", "!")),
     (r"^(a+)+\1$", 0, "fullmatch", ("", "a", "!")),
 ]
+
+
+class ResidualTextTest(unittest.TestCase):
+    def test_a_static_label_whose_attack_runs_fast_is_marked_not_reproduced(self):
+        self.assertEqual(describe_residual("exponential", 0.0038, 50_000),
+                         "static: exponential; its attack measured 3.8 ms at 50,000 chars "
+                         "(not reproduced)")
+
+    def test_a_reproduced_residual_keeps_its_label(self):
+        self.assertEqual(describe_residual("polynomial, degree 2", 0.25, 50_000),
+                         "polynomial, degree 2 (the rewrite runs its attack in 250 ms at "
+                         "50,000 chars)")
+        self.assertEqual(describe_residual("polynomial, degree 3", 0.5, 50_000),
+                         "polynomial, degree 3 (the rewrite still runs its attack for over "
+                         "0.5 s at 50,000 chars)")
+
+
+# Russ Cox's example: a backtracking matcher takes 2**25 steps on the very
+# strings it should match, so the fixer's own test strings hang the original.
+RUSS_COX = r"(a?){25}a{25}"
+
+
+class TimeBoundTest(unittest.TestCase):
+    """hangproof must not hang itself on patterns that hang on their test strings."""
+
+    def test_fix_search_ends_at_its_deadline_and_says_so(self):
+        started = time.monotonic()
+        found = search(RUSS_COX, 0, "fullmatch", [pump("", "a", "")], deadline_s=2.0)
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 6.0)
+        if found.stopped_after is not None:
+            self.assertIn("fix search stopped after", found.note)
+        if found.fix is not None and not found.fix.verified:
+            self.assertTrue(found.fix.how)
+
+    def test_whole_check_of_the_russ_cox_case_is_bounded(self):
+        # Measured on a 2-vCPU sandbox; the bound leaves room for a slow machine.
+        started = time.monotonic()
+        result = check(RUSS_COX, 0, "fullmatch")
+        self.assertLess(time.monotonic() - started, 30.0)
+        self.assertIsNotNone(result.proof)
+        says_what_fix_did = (result.fix is not None
+                             or any("rewrite" in note for note in result.notes))
+        self.assertTrue(says_what_fix_did, result.notes)
 
 
 class ResidualRankingTest(unittest.TestCase):

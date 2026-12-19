@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass
 
 from .. import ambiguity
@@ -27,7 +28,14 @@ ATTACK_TIMEOUT_S = 0.5
 # The fastest of a few runs: the minimum is the run least disturbed by
 # whatever else the machine was doing.
 ATTACK_REPEATS = 3
-SAMPLE_TIMEOUT_S = 0.5
+# A test string is short, so an answer slower than this means heavy
+# backtracking: the original's answer is then unknown, and a rewrite that
+# slow is not a fix.
+SAMPLE_TIMEOUT_S = 0.1
+# Once the original has timed out on this many test strings, the rest are
+# left unanswered: each timeout costs SAMPLE_TIMEOUT_S, and the original is
+# known to be too slow on strings of this shape.
+ORIGINAL_TIMEOUTS_ALLOWED = 5
 # Attacks the analysis still finds in a rewrite are timed at least this long:
 # at the few hundred characters where an exponential original hangs, a
 # quadratic residual still looks instant.
@@ -75,16 +83,32 @@ class Residual:
         return other.seconds > RESIDUAL_FLOOR_S and self.seconds * NOISE_FACTOR < other.seconds
 
 
+class OutOfTime(Exception):
+    """The fix search reached its deadline; the evidence for the current candidate is incomplete."""
+
+
+# What an unrun test string looks like next to answered ones: no answer.
+_UNANSWERED = MatchRun(0.0, None, timed_out=True)
+
+
 class Verifier:
-    """Checks candidate rewrites of one pattern against the same evidence."""
+    """Checks candidate rewrites of one pattern against the same evidence.
+
+    Every measurement stops at deadline (a time.monotonic() value); a method
+    that cannot finish its evidence by then raises OutOfTime rather than
+    report a half-measured result.
+    """
 
     def __init__(self, pattern: str, flags: int, mode: str, pumps: tuple[Pump, ...],
-                 samples: int, seed: int, attack_chars: int, child: ChildMatcher):
-        self._pattern, self._flags, self._mode = pattern, flags, mode
+                 samples: int, seed: int, attack_chars: int, child: ChildMatcher,
+                 deadline: float = math.inf):
+        self.pattern, self._flags, self._mode = pattern, flags, mode
         self._pumps, self._samples, self._seed = pumps, samples, seed
         self._attack_chars = attack_chars
         self._child = child
+        self._deadline = deadline
         self._texts = sample(pattern, flags, samples, seed, pumps)
+        self._check_time()
         self._groups = re.compile(pattern, flags).groups
         self._old_runs: dict[str, MatchRun] = {}
 
@@ -99,6 +123,7 @@ class Verifier:
             return None
         own_count = max(1, self._samples // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
+        self._check_time()
         texts = list(dict.fromkeys(self._texts + own))
         agreed, disagreed, counterexample, difference = self._compare(candidate, texts, same_groups)
         if difference is not None:
@@ -115,7 +140,10 @@ class Verifier:
         A static pump can be steep on paper and still cheap in the real
         engine, so the measurement ranks rewrites first (Residual.outranks).
         """
-        analysis = ambiguity.analyse(candidate, self._flags, self._mode)
+        self._check_time()
+        time_cap = min(ambiguity.TIME_SAFETY_NET_S, self._deadline - time.monotonic())
+        analysis = ambiguity.analyse(candidate, self._flags, self._mode, time_cap_s=time_cap)
+        self._check_time()
         if not analysis.pumps:
             if analysis.unsupported:
                 # Nothing measured, so it must not outrank a measured residual.
@@ -129,11 +157,7 @@ class Verifier:
             found, degree = "exponential", math.inf
         else:
             found, degree = f"polynomial, degree {worst.degree}", worst.degree
-        if seconds >= ATTACK_TIMEOUT_S:
-            measured = f"the rewrite still runs its attack for over {ATTACK_TIMEOUT_S:g} s"
-        else:
-            measured = f"the rewrite runs its attack in {seconds * 1000:.2g} ms"
-        return Residual(f"{found} ({measured} at {chars:,} chars)", seconds, degree)
+        return Residual(describe_residual(found, seconds, chars), seconds, degree)
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""
@@ -153,7 +177,7 @@ class Verifier:
         that time."""
         best = math.inf
         for _ in range(ATTACK_REPEATS):
-            run = self._child.time(candidate, self._flags, self._mode, attack, ATTACK_TIMEOUT_S)
+            run = self._run(candidate, [attack], ATTACK_TIMEOUT_S)[0]
             best = min(best, run.seconds)
             if best < FAST_S or best > CLEARLY_SLOW_S:
                 break
@@ -162,7 +186,8 @@ class Verifier:
     def _compare(self, candidate: str, texts: list[str], same_groups: bool):
         """(agreed, disagreed, shortest differing text, how the answers differ) over texts."""
         old_runs = self._old(texts)
-        new_runs = self._child.run(candidate, self._flags, self._mode, texts, SAMPLE_TIMEOUT_S)
+        # A rewrite that takes too long on a test string is no fix: stop it there.
+        new_runs = self._run(candidate, texts, SAMPLE_TIMEOUT_S, stop_at_timeout=True)
         agreed = 0
         differing = []
         for text, old, new in zip(texts, old_runs, new_runs):
@@ -181,11 +206,48 @@ class Verifier:
         return agreed, len(differing), text, difference
 
     def _old(self, texts: list[str]) -> list[MatchRun]:
-        """The original's runs, made once per text and shared by all candidates."""
+        """The original's runs, made once per text and shared by all candidates;
+        after ORIGINAL_TIMEOUTS_ALLOWED timeouts the rest stay unanswered."""
         missing = [text for text in texts if text not in self._old_runs]
-        runs = self._child.run(self._pattern, self._flags, self._mode, missing, SAMPLE_TIMEOUT_S)
+        runs: list[MatchRun] = []
+        timeouts = sum(run.timed_out for run in self._old_runs.values())
+        while len(runs) < len(missing) and timeouts < ORIGINAL_TIMEOUTS_ALLOWED:
+            batch = self._run(self.pattern, missing[len(runs):], SAMPLE_TIMEOUT_S,
+                              stop_at_timeout=True)
+            runs += batch
+            timeouts += batch[-1].timed_out
+        runs += [_UNANSWERED] * (len(missing) - len(runs))
         self._old_runs.update(zip(missing, runs))
         return [self._old_runs[text] for text in texts]
+
+    def _run(self, pattern: str, texts: list[str], timeout_s: float,
+             stop_at_timeout: bool = False) -> list[MatchRun]:
+        """ChildMatcher.run under the deadline; OutOfTime if it was reached."""
+        runs = self._child.run(pattern, self._flags, self._mode, texts, timeout_s,
+                               stop_at_timeout=stop_at_timeout, deadline=self._deadline)
+        self._check_time()
+        return runs
+
+    def _check_time(self) -> None:
+        if time.monotonic() >= self._deadline:
+            raise OutOfTime
+
+
+def describe_residual(found: str, seconds: float, chars: int) -> str:
+    """The residual in words, never contradicting its own measurement.
+
+    The static label says how time could grow; the measurement says how it
+    did on the rewrite. When the label's attack runs fast (under
+    CLEARLY_SLOW_S at chars characters), the label is shown as static and
+    the growth as not reproduced.
+    """
+    if seconds >= ATTACK_TIMEOUT_S:
+        return (f"{found} (the rewrite still runs its attack for over {ATTACK_TIMEOUT_S:g} s "
+                f"at {chars:,} chars)")
+    measured = f"{seconds * 1000:.3g} ms at {chars:,} chars"
+    if seconds < CLEARLY_SLOW_S:
+        return f"static: {found}; its attack measured {measured} (not reproduced)"
+    return f"{found} (the rewrite runs its attack in {measured})"
 
 
 def _visible(run: MatchRun, with_groups: bool):

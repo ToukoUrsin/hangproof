@@ -107,7 +107,7 @@
     <p class="sub" id="sub"></p>
     <div id="attackBlock"><h2>Reproduce it</h2><div class="codebox"><pre id="attack"></pre><button type="button" class="copy" data-copy="attack">Copy</button></div></div>
     <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" role="img"></svg><div class="legend"><span><i style="background:#b42318"></i>original</span><span id="legendFix"><i style="background:#067647"></i>after the fix</span></div></div>
-    <div id="fixBlock"><h2>Fix</h2><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div>
+    <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div>
     <div id="notesBlock"><h2>Notes</h2><ul class="notes" id="notes"></ul></div>
     <p class="cached" id="cached" hidden></p>
   </section>
@@ -262,6 +262,8 @@ function render(r, cachedNote) {
   $("fixBlock").hidden = !fix;
   if (fix) {
     $("fix").textContent = fix.pattern;
+    $("fixTitle").textContent = verified ? "Fix" : "Rejected rewrite (not a fix, do not copy)";
+    $("fixCopy").hidden = !verified;
     const residual = fix.residual === "safe"
       ? " A fresh analysis of the fix finds no catastrophic backtracking left."
       : fix.residual ? " Still left in the fix: " + fix.residual.split(":")[0] + "." : "";

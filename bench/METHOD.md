@@ -198,6 +198,20 @@ bench/numbers.json; nothing in it re-measures.
   (numbers.json lists them under measured_hang.advisory_safe_ids). That is why both truths are
   reported.
 
+## Responsible disclosure
+
+Some regexes that are not published vulnerabilities still make CPython's re run for 1 s or more
+on a bench attack: published fixes that did not remove the problem in Python, and regexes in
+current releases of popular projects. They may be unreported problems, so the public files name
+none of them. bench/bench.py writes two files: the complete results to bench/_work/full.json
+(gitignored, never committed) and a redacted bench/numbers.json in which every row labelled
+safe as published that the bench measured hanging is dropped from the per-regex records, and its
+id removed from every list in the summaries (bench/redact.py; python3 -m bench.redact
+regenerates the public file from the full one). Those rows still count in every aggregate
+(recall, precision, measured hangs), and numbers.json records how many were withheld under
+"redacted". tests/test_data.py fails if numbers.json or this page names any of them.
+Published-vulnerable rows, whose advisories are public, keep their ids and attack strings.
+
 ## Where hangproof fails
 
 These come from the committed bench/numbers.json (2026-12-19, both datasets, the frozen tool).
@@ -212,11 +226,11 @@ rows; and hangproof_claims.unconfirmed_ids.
   hsl, es5-ext, mcp-sdk uri-template, terminal-kit, and the two Django CVE-2023-36053 validators.
   For these, the advisory label (vulnerable) and the measured label (no hang) disagree.
 - **Flagged, but its own attack is too weak (2).** hangproof found a pump, but not the steepest
-  one. On the moment CVE-2017-18214 fix and nltk's comparative keyword regex, recheck's attack
-  hung and hangproof's did not.
+  one. On nltk's comparative keyword regex (CVE-2021-3828) and on one regex labelled safe (not
+  named, see "Responsible disclosure" below), recheck's attack hung and hangproof's did not.
 - **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s (10).** Most are
   quadratic or cubic shapes in published fixes and project regexes whose growth needs longer
-  inputs. Examples: the clean-css, nodemailer, pygments archetype-uuid and uap-core fixes,
+  inputs. Examples: the clean-css, nodemailer, pygments archetype-uuid and uap-core CreativeCloud fixes,
   setuptools' pypi md5 regex, and both vue-cli-plugin-pwa link-icon regexes. One is an exponential
   finding that no measurement confirmed, the jsx-slack fix. These stay CAN_HANG and never become
   HANGS_PROVEN.
@@ -224,7 +238,8 @@ rows; and hangproof_claims.unconfirmed_ids.
   - Backreferences, where what a group matches depends on the input: platform os-release and
     cross-spawn's fix.
   - The analysis budget (units of work, see the next point): the three dd-trace obfuscation
-    regexes, a few hundred alternatives each, and setuptools' wheel-name regex.
+    regexes, a few hundred alternatives each, and one project regex labelled safe (not named, see
+    "Responsible disclosure").
 
   An abstention counts as a miss in recall, never as safe.
 - **Its own proof claims.** 229 of 230 HANGS_PROVEN claims were confirmed by the bench. The

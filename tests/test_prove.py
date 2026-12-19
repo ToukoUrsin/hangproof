@@ -70,6 +70,23 @@ class ChildMatcherTest(unittest.TestCase):
             run = child.time(r"(?s).+", 0, "fullmatch", text, 5.0)
         self.assertEqual(run.regs, ((0, len(text)),))
 
+    def test_a_batch_stops_at_its_deadline(self):
+        texts = ["a", RUNAWAY_TEXT, RUNAWAY_TEXT, RUNAWAY_TEXT]
+        with ChildMatcher() as child:
+            started = time.monotonic()
+            runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", texts, 5.0,
+                             deadline=started + 0.5)
+            elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(runs[0].regs, ((0, 1), (0, 1)))
+        self.assertLess(len(runs), len(texts), "texts past the deadline are not run")
+
+    def test_stop_at_timeout_leaves_the_rest_unrun(self):
+        with ChildMatcher() as child:
+            runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", ["a", RUNAWAY_TEXT, "aa"], 0.3,
+                             stop_at_timeout=True)
+        self.assertEqual([run.timed_out for run in runs], [False, True])
+
     def test_rejects_an_unknown_method(self):
         with ChildMatcher() as child, self.assertRaises(ValueError):
             child.run("a", 0, "findall", ["a"], 1.0)
@@ -164,6 +181,15 @@ class ProveTest(unittest.TestCase):
         lengths = [length for length, _ in proof.curve]
         self.assertEqual(lengths, sorted(set(lengths)), "one run per length, shortest first")
 
+    def test_the_whole_proof_stops_at_its_deadline_and_says_so(self):
+        # Every single run is allowed 10 s, but the proof as a whole only 0.5 s.
+        started = time.monotonic()
+        proof = prove(RUNAWAY_PATTERN, 0, "fullmatch", exponential(pump="a" * 48), budget_s=0.05,
+                      per_try_timeout_s=10.0, deadline_s=0.5)
+        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertTrue(proof.stopped, "the run cut at the deadline is only a lower bound")
+        self.assertIn("0.5 s total limit", proof.growth)
+
     def test_rejects_arguments_that_could_not_prove_anything(self):
         pump = exponential()
         bad_calls = [
@@ -174,6 +200,7 @@ class ProveTest(unittest.TestCase):
             dict(cap_chars=0),
             dict(pump=exponential(pump="")),
             dict(pump=Pump("linear", None, "", "a", "!", "test")),
+            dict(deadline_s=0.0),
         ]
         for overrides in bad_calls:
             arguments = {"pattern": "a+", "flags": 0, "mode": "search", "pump": pump, **overrides}

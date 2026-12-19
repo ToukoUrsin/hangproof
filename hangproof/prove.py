@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
+import queue
 import re
-import select
 import subprocess
 import sys
+import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import Proof, Pump
 
@@ -32,6 +32,11 @@ FIT_POINTS = 4
 # A proof run should take between the budget and this many times it: far
 # enough over to be unambiguous, close enough that the headline is honest.
 OVERSHOOT_FACTOR = 4.0
+# How long close() waits for the reader thread after the kill closed its pipe.
+READER_JOIN_S = 1.0
+# The whole proof, every run included, ends within this many seconds; past
+# it the proof reports what it measured so far.
+PROOF_DEADLINE_S = 60.0
 # Real exponential hangs pass a one-second budget within 20-40 pumps.
 EXPONENTIAL_SINGLE_STEPS = 64
 
@@ -70,13 +75,15 @@ class ChildMatcher:
 
     One process serves many calls, since starting one costs tens of
     milliseconds and a fast match microseconds; it is replaced only after a
-    kill. Waiting uses select() on a pipe, which works on Linux and macOS
-    (not on Windows).
+    kill. Answers are read by a thread that copies each line into a queue,
+    and the parent waits on the queue with a timeout: unlike select() on a
+    pipe, this works the same on Linux, macOS and Windows.
     """
 
     def __init__(self) -> None:
         self._process: subprocess.Popen | None = None
-        self._pending = bytearray()
+        self._answers: queue.Queue | None = None
+        self._reader: threading.Thread | None = None
 
     def __enter__(self) -> ChildMatcher:
         return self
@@ -90,23 +97,27 @@ class ChildMatcher:
             return
         self._process.kill()
         self._process.wait()
+        # The kill closes the pipe, so the reader sees the end of output and stops.
+        self._reader.join(READER_JOIN_S)
         self._process.stdin.close()
         self._process.stdout.close()
-        self._process = None
-        self._pending.clear()
+        self._process = self._answers = self._reader = None
 
     def time(self, pattern: str, flags: int, method: str, text: str, timeout_s: float) -> MatchRun:
         """One call of re.<method>(pattern, text); see run()."""
         return self.run(pattern, flags, method, [text], timeout_s)[0]
 
-    def run(self, pattern: str, flags: int, method: str, texts: list[str],
-            timeout_s: float) -> list[MatchRun]:
+    def run(self, pattern: str, flags: int, method: str, texts: list[str], timeout_s: float,
+            stop_at_timeout: bool = False, deadline: float | None = None) -> list[MatchRun]:
         """re.<method>(pattern, text, flags) for each text, in order.
 
         A call still running after timeout_s is killed with its process and
-        recorded as timed out; the texts after it go to a fresh process.
-        Its recorded time, timeout_s, is a lower bound, measured by the
-        parent from the moment it started waiting for that answer.
+        recorded as timed out; the texts after it go to a fresh process, or,
+        with stop_at_timeout, are not run at all (the list is then shorter).
+        A timed-out call's recorded time is a lower bound, measured by the
+        parent from the moment it started waiting. deadline (a
+        time.monotonic() value) bounds the whole batch: no wait runs past
+        it, and once it has passed the remaining texts are not run.
         """
         if method not in MODES:
             raise ValueError(f"method must be one of {', '.join(MODES)}, not {method!r}")
@@ -115,47 +126,61 @@ class ChildMatcher:
             remaining = texts[len(runs):]
             self._send([pattern, flags, method, remaining])
             for _ in remaining:
-                line = self._read_line(timeout_s)
+                wait = _wait_until(timeout_s, deadline)
+                line = self._read_line(wait) if wait > 0 else None
                 if line is None:
                     self.close()
-                    runs.append(MatchRun(timeout_s, None, timed_out=True))
+                    if wait > 0:
+                        runs.append(MatchRun(wait, None, timed_out=True))
                     break
                 runs.append(_parse_answer(line))
+            out_of_time = deadline is not None and time.monotonic() >= deadline
+            if out_of_time or (stop_at_timeout and runs and runs[-1].timed_out):
+                break
         return runs
 
     def _send(self, request: list) -> None:
         if self._process is None:
-            self._process = subprocess.Popen(
-                # -I: ignore PYTHON* variables, user site-packages and the
-                # current directory, so a stray re.py cannot replace the real one.
-                [sys.executable, "-I", "-W", "ignore", "-c", _CHILD_SOURCE],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self._start()
         self._process.stdin.write(json.dumps(request).encode("ascii") + b"\n")
         self._process.stdin.flush()
 
-    def _read_line(self, timeout_s: float) -> bytes | None:
-        """The next answer line, or None if none arrived within timeout_s.
+    def _start(self) -> None:
+        self._process = subprocess.Popen(
+            # -I: ignore PYTHON* variables, user site-packages and the
+            # current directory, so a stray re.py cannot replace the real one.
+            [sys.executable, "-I", "-W", "ignore", "-c", _CHILD_SOURCE],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self._answers = queue.Queue()
+        self._reader = threading.Thread(target=_copy_lines, daemon=True,
+                                        args=(self._process.stdout, self._answers))
+        self._reader.start()
 
-        Reads raw chunks into our own buffer: a buffered reader could hold
-        several answers already, while select() would report the pipe empty
-        and make us kill a child that had in fact finished.
-        """
-        deadline = time.monotonic() + timeout_s
-        stdout = self._process.stdout.fileno()
-        while b"\n" not in self._pending:
-            left = deadline - time.monotonic()
-            if left <= 0 or not select.select([stdout], [], [], left)[0]:
-                return None
-            chunk = os.read(stdout, 1 << 16)
-            if not chunk:
-                code = self._process.wait()
-                self.close()
-                raise ChildProcessError(f"the matcher process exited with code {code} mid-request")
-            self._pending += chunk
-        end = self._pending.index(b"\n")
-        line = bytes(self._pending[:end])
-        del self._pending[:end + 1]
+    def _read_line(self, timeout_s: float) -> bytes | None:
+        """The next answer line, or None if none arrived within timeout_s."""
+        try:
+            line = self._answers.get(timeout=max(timeout_s, 0.0))
+        except queue.Empty:
+            return None
+        if line is None:
+            code = self._process.wait()
+            self.close()
+            raise ChildProcessError(f"the matcher process exited with code {code} mid-request")
         return line
+
+
+def _wait_until(timeout_s: float, deadline: float | None) -> float:
+    """How long to wait for one answer: timeout_s, cut to what is left before deadline."""
+    if deadline is None:
+        return timeout_s
+    return min(timeout_s, deadline - time.monotonic())
+
+
+def _copy_lines(stream, answers: queue.Queue) -> None:
+    """Copy the child's answer lines into the queue, then None at the end of its output."""
+    for line in iter(stream.readline, b""):
+        answers.put(line.rstrip(b"\r\n"))
+    answers.put(None)
 
 
 def _parse_answer(line: bytes) -> MatchRun:
@@ -165,7 +190,8 @@ def _parse_answer(line: bytes) -> MatchRun:
 
 
 def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0,
-          cap_chars: int = 100_000, per_try_timeout_s: float = 10.0) -> Proof:
+          cap_chars: int = 100_000, per_try_timeout_s: float = 10.0,
+          deadline_s: float = PROOF_DEADLINE_S) -> Proof:
     """Grow pump.attack(n) until one run of re.<mode> takes longer than budget_s.
 
     Proof.proven is True only when a run passed the budget; that run is the
@@ -176,20 +202,32 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
     the proof rest on a killed run, and then the growth text says so. If no
     run passes the budget, n grows until the attack would exceed cap_chars
     and the last run is made at the largest n that fits, so "not proven"
-    always means "measured up to the cap".
+    always means "measured up to the cap" -- unless the whole proof reached
+    deadline_s first, which the growth text then says.
     """
     _check_arguments(mode, pump, budget_s, cap_chars, per_try_timeout_s)
+    if not (math.isfinite(deadline_s) and deadline_s > 0):
+        raise ValueError("deadline_s must be a positive number of seconds")
     re.compile(pattern, flags)  # raise re.error here, not as a dead child process
     largest_n = (cap_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
+    deadline = time.monotonic() + deadline_s
     with ChildMatcher() as child:
-        def time_at(n: int, timeout_s: float) -> Run:
+        def time_at(n: int, timeout_s: float) -> Run | None:
+            """The run at n pumps, cut short at the deadline; None once it has passed."""
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
             text = pump.attack(n)
-            run = child.time(pattern, flags, mode, text, timeout_s)
+            run = child.time(pattern, flags, mode, text, min(timeout_s, left))
             return Run(n, len(text), run.seconds, run.timed_out)
 
         runs = _grow(time_at, pump.kind, largest_n, budget_s, per_try_timeout_s)
         runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)
-    return _proof(mode, pump, runs, budget_s)
+    proof = _proof(mode, pump, runs, budget_s)
+    if time.monotonic() >= deadline:
+        proof = replace(proof, growth=f"{proof.growth}; the proof stopped at its "
+                                      f"{deadline_s:g} s total limit")
+    return proof
 
 
 @dataclass(frozen=True)
@@ -203,11 +241,14 @@ class Run:
 
 
 def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float) -> list[Run]:
-    """Runs along pump_counts, up to the first one over the budget."""
+    """Runs along pump_counts, up to the first one over the budget (or the deadline)."""
     runs = []
     for n in pump_counts(kind, largest_n):
-        runs.append(time_at(n, timeout_s))
-        if runs[-1].seconds > budget_s:
+        run = time_at(n, timeout_s)
+        if run is None:
+            break
+        runs.append(run)
+        if run.seconds > budget_s:
             break
     return runs
 
@@ -220,12 +261,16 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
     the proof anyway, so waiting for it would only cost time.
     """
     ceiling = OVERSHOOT_FACTOR * budget_s
-    if len(runs) < 2 or not (runs[-1].killed or runs[-1].seconds > ceiling):
+    if len(runs) < 2 or runs[-1].seconds <= budget_s:
+        return []
+    if not (runs[-1].killed or runs[-1].seconds > ceiling):
         return []
     low, high = runs[-2].n, runs[-1].n
     extra = []
     while high - low > 1:
         run = time_at((low + high) // 2, min(timeout_s, ceiling))
+        if run is None:
+            break
         extra.append(run)
         if run.seconds <= budget_s:
             low = run.n

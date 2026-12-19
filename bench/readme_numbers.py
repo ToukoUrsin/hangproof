@@ -27,16 +27,17 @@ def print_dataset_size(name: str, summary: dict) -> None:
           f"{hang['advisory_vulnerable']} vulnerable as published, {hang['advisory_safe']} safe as published")
 
 
-def print_safe_rows_that_hang(results: list[dict]) -> None:
-    """The dev set's "safe as published" rows that hang, by where the label came from."""
-    label_source = {row["id"]: row["label_source"] for row in json.loads(DEV_SET.read_text(encoding="utf-8"))}
-    hanging = Counter(label_source[r["id"]] for r in results
-                      if r["dataset"] == "dev" and r["compiles"] and r["label"] == "safe"
-                      and r["measured"]["hangs"])
-    totals = Counter(label_source[r["id"]] for r in results
-                     if r["dataset"] == "dev" and r["compiles"] and r["label"] == "safe")
-    parts = " + ".join(f"{hanging[source]} of {totals[source]} {source}" for source in sorted(totals))
-    print(f"dev: safe as published that hang: {sum(hanging.values())} = {parts}")
+def print_safe_rows_that_hang(redacted: dict) -> None:
+    """The dev set's "safe as published" rows that hang, by where the label came from.
+
+    These rows are withheld from numbers.json (responsible disclosure), so the counts come from
+    its "redacted" block and the totals from data/regexes.json.
+    """
+    dev_rows = json.loads(DEV_SET.read_text(encoding="utf-8"))
+    totals = Counter(row["label_source"] for row in dev_rows if row["label"] == "safe" and row["compiles"])
+    hanging = redacted["by_label_source"]
+    parts = " + ".join(f"{hanging.get(source, 0)} of {totals[source]} {source}" for source in sorted(totals))
+    print(f"dev: safe as published that hang: {sum(hanging.get(s, 0) for s in totals)} = {parts}")
 
 
 def print_tool_table(name: str, tools: dict) -> None:
@@ -102,7 +103,7 @@ def main() -> int:
         print()
         print_dataset_size(name, summary)
         if name == "dev":
-            print_safe_rows_that_hang(numbers["regexes"])
+            print_safe_rows_that_hang(numbers["redacted"])
         print_tool_table(name, summary["tools"])
         print_recall_differences(name, summary)
         print_claims(name, summary["hangproof_claims"])

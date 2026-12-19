@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 
 import hangproof
-from bench import datasets, measure, ours, stats
+from bench import datasets, measure, ours, redact, stats
 from bench.baselines import recheck_tool, regexploit_tool, safe_regex
 from bench.verdict import CLEAR, FLAGGED
 
@@ -320,7 +320,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--datasets", nargs="+", choices=sorted(DATASETS), default=list(DATASETS),
                         help="which sets to run; leave heldout out while developing (default: both)")
     parser.add_argument("--only", nargs="*", help="regex ids to run (default: all)")
-    parser.add_argument("--out", type=Path, default=ROOT / "bench" / "numbers.json")
+    parser.add_argument("--out", type=Path, default=redact.PUBLIC_PATH,
+                        help="public, redacted results; the full ones go to bench/_work/full.json")
     args = parser.parse_args(argv)
 
     rows, missing = load_selected(args.datasets, args.only)
@@ -333,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         "datasets": dataset_summaries(results, args.datasets, missing),
         "regexes": results,
     }
-    args.out.write_text(json.dumps(numbers, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    redact.write_both(numbers, public_path=args.out)
     print_table(numbers)
     return 0
 

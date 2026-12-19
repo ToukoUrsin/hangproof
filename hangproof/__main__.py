@@ -31,7 +31,6 @@ import json  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
-import shlex  # noqa: E402
 
 from hangproof import api, report  # noqa: E402
 from hangproof.model import Result, Verdict  # noqa: E402
@@ -109,7 +108,13 @@ def _parse(argv: list[str]) -> argparse.Namespace:
         if dashed is None:
             raise
         raise UsageError("a pattern that starts with '-' must come after --: "
-                         f"python3 -m hangproof check -- {shlex.quote(dashed)}") from error
+                         f"python3 -m hangproof check -- {_single_quoted(dashed)}") from error
+
+
+def _single_quoted(text: str) -> str:
+    # Always quoted, even when the shell would not need it: a regex shown
+    # bare next to -- reads as more options.
+    return "'" + text.replace("'", "'\"'\"'") + "'"
 
 
 def _dash_pattern(argv: list[str]) -> str | None:
