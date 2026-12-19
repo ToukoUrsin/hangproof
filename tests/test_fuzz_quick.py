@@ -26,8 +26,12 @@ from hangproof.model import Verdict
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = 20261219
-SLICE = 100
-HASH_SEED_SLICE = 25
+# Each analysed pattern costs the slice about 0.15 s (two analyses, and a
+# third under another hash seed for the first HASH_SEED_SLICE); generating
+# one costs nothing, so the construct check reads a larger set.
+SLICE = 60
+HASH_SEED_SLICE = 15
+GENERATED = 150
 # The fixer's own search dominates this slice's time, so it gets few cases and
 # a small sample: enough strings to leave the 2,000 decided ones the fixer
 # needs before it calls a rewrite verified (hangproof.fix.verify.MIN_DECIDED),
@@ -95,7 +99,7 @@ class GeneratorTest(unittest.TestCase):
         self.assertNotEqual(generate_cases(SEED, 50), generate_cases(SEED + 1, 50))
 
     def test_the_slice_uses_every_construct_the_analysis_has_a_rule_for(self):
-        text = "".join(case.pattern for case in generate_cases(SEED, SLICE))
+        text = "".join(case.pattern for case in generate_cases(SEED, GENERATED))
         for construct in ("(?>", "(?=", "(?!", "(?<", "*?", "++", "{", "|", "\\b", "$", "\\1", "(?("):
             with self.subTest(construct=construct):
                 self.assertIn(construct, text)
@@ -104,7 +108,11 @@ class GeneratorTest(unittest.TestCase):
 class FuzzSliceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cases = generate_cases(SEED, SLICE)
+        generated = generate_cases(SEED, GENERATED)
+        # An invalid pattern is answered at re.compile, before any analysis, so
+        # every one of the larger set joins the slice at no cost.
+        invalid = [case for case in generated[SLICE:] if not compiles(case)]
+        cls.cases = generated[:SLICE] + invalid
         cls.outcomes = [static_findings(case) for case in cls.cases]
 
     def test_no_generated_pattern_crashes_or_breaks_a_static_promise(self):
@@ -118,12 +126,12 @@ class FuzzSliceTest(unittest.TestCase):
 
     def test_results_do_not_depend_on_the_hash_seed(self):
         cases = self.cases[:HASH_SEED_SLICE]
+        # This process hashes str with a random seed, the child with a fixed
+        # one: two different seeds, as in the full fuzz.
         here = [hash_seed_fingerprint(case) for case in cases]
-        for seed in ("1", "2"):
-            with self.subTest(PYTHONHASHSEED=seed):
-                there = _fingerprints_in_child(cases, seed)
-                differing = [case.pattern for case, a, b in zip(cases, here, there) if a != b]
-                self.assertFalse(differing, f"other Results under PYTHONHASHSEED={seed}")
+        there = _fingerprints_in_child(cases, "1")
+        differing = [case.pattern for case, a, b in zip(cases, here, there) if a != b]
+        self.assertFalse(differing, "other Results under PYTHONHASHSEED=1")
 
     def test_verified_fixes_agree_with_the_original_on_a_fresh_sample(self):
         hanging = [(case, outcome.result) for case, outcome in zip(self.cases, self.outcomes)

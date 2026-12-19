@@ -487,7 +487,8 @@ The interpreter that runs the attacks and comparisons is bench.fuzz.Matcher, not
 ChildMatcher: an oracle that shared its timing code with the tool it checks would share its bugs.
 tests/test_fuzz_quick.py first proves each oracle fires on a case with a known answer (a nested
 quantifier hang, a quadratic lazy scan, a non-equivalent atomic rewrite, a runaway match killed),
-then runs a seeded slice of 100 patterns in the normal suite.
+then runs a seeded slice of 60 patterns (plus every invalid one among the first 150) in the
+normal suite, in about 14 s on 2 vCPU.
 
 Limits: the generic attacks are a fixed family. A SAFE pattern whose hang needs a prefix outside it
 (two or more specific characters before the pump, say) is not attacked hard enough, so "no false
