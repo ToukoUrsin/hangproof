@@ -377,9 +377,10 @@ class _Converter:
     def lookaround(self, op, av, flags: int) -> Look:
         direction, body = av
         if direction == 1:
-            self.notes.add("lookaheads run as separate atomic sub-matches: their bodies are analysed "
-                           "on their own; while looking for pumps the main pattern assumes they "
-                           "pass, and attack strings are then checked against them exactly")
+            self.notes.add("lookaheads run as separate atomic sub-matches: their bodies are "
+                           "analysed on their own; while looking for pumps the main pattern "
+                           "assumes they pass, and attack strings are then checked against "
+                           "them exactly")
             width = 0
         else:
             self.notes.add("lookbehind bodies have a fixed width in Python, so they cost constant "

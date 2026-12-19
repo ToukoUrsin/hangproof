@@ -87,7 +87,7 @@ start; the two contributions are summed into the count.
 `_PumpFinder._exponential` (hangproof/ambiguity.py) explores the pair product: two runs that
 read the same characters. `View.successors` (hangproof/views.py) lists every next pair and marks
 a step as a *twin* when both runs take the same edge by different parses. `components`
-(views.py) groups the pairs into cycles, and `_eda_cycle` looks in each for a diagonal pair
+(hangproof/graphs.py) groups the pairs into cycles, and `_eda_cycle` looks in each for a diagonal pair
 (both runs on one position) that can go round in two ways:
 
 ```
@@ -198,7 +198,7 @@ it can reach (`_ordered_pairs`) and looks for a *link* word w (`_links`): w can 
 the first loop, move a second run from the first loop into the second, and keep a third run
 in the second loop, all reading the same characters. That is a path in the triple product,
 found here by `_quick_link_word` (one run at a time; the general case uses `shortest_path` in
-views.py on triples):
+hangproof/graphs.py on triples):
 
 ```
 === ambiguity._PumpFinder._links: loops and the words that link them

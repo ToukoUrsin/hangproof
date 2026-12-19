@@ -331,7 +331,8 @@ class AttackBuilder:
         busy (see _likeliest_slow_attack); worked out only for a pump that is
         reported, since it costs a run count per ending."""
         self.notes.add(f"no prefix and suffix make the match fail around {pump.pump!r} * n in "
-                       f"the model; the matcher may succeed before backtracking through every parse")
+                       f"the model; the matcher may succeed before backtracking through "
+                       f"every parse")
         attack = self._likeliest_slow_attack(view, position, pump.prefix, pump.pump)
         return Pump(pump.kind, pump.degree, attack.prefix, pump.pump, attack.suffix, pump.where)
 

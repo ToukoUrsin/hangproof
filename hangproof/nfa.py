@@ -377,14 +377,16 @@ class _Builder:
         if lo > REQUIRED_COPIES_LIMIT:
             # Required copies are kept up to a high limit because attack prefixes
             # are spelled from them: x{44,88} needs 44 characters before any pump.
-            self.notes.add(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required repetitions "
-                           f"are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies hide no loop)")
+            self.notes.add(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required "
+                           f"repetitions are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies "
+                           f"hide no loop)")
             lo = REQUIRED_COPIES_LIMIT
         if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT or too_large:
             if node.hi is not None:
-                self.notes.add(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a body too "
-                               f"large to unroll {node.hi} times, are analysed as unbounded, so a "
-                               f"pump may stop growing after {node.hi} repetitions")
+                self.notes.add(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a "
+                               f"body too large to unroll {node.hi} times, are analysed as "
+                               f"unbounded, so a pump may stop growing after {node.hi} "
+                               f"repetitions")
             return self._unbounded(node, lo)
         return self._bounded(node.body, lo, node.hi)
 
