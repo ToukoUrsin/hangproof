@@ -153,8 +153,9 @@ doubles the time: 25 characters take over a second.
 ### Step 6: the fix
 
 `fix.suggest` (hangproof/fix/__init__.py) tries rewrites from `fix.rules.candidates`
-(hangproof/fix/rules/), most certain first: collapsing duplicates, possessive repeats, a guard
-on where re.search starts, then atomic groups. Each candidate must (a) run the attack in under
+(hangproof/fix/rules/), most certain first: collapsing duplicates, cutting a scan at its first
+delimiter, possessive repeats, a guard on where re.search starts, those combined, then atomic
+groups. Each candidate must (a) run the attack in under
 10 ms (`FAST_S` in hangproof/fix/verify.py), and (b) give the same results as the original on
 5,000 generated strings. Then `ambiguity.analyse` runs again on the rewrite: that is the
 "residual".

@@ -177,6 +177,8 @@ On the held-out set the static recall difference is +0.1 (95% CI 0.025 to 0.2); 
 
 ## How it works, and why
 
+A step-by-step walk through two real analyses, with every intermediate value printed by the real functions, is in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) (`python3 docs/walkthrough.py` reprints it).
+
 ```
 pattern ─► syntax ─► nfa ─► ambiguity ─► prove ─► fix/ ─► report
            CPython's  position  EDA / IDA   child-process  rewrite, verify,  text / JSON / diff
