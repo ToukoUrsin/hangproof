@@ -510,6 +510,14 @@ class LookaroundEvaluationTest(EngineCase):
         small, large = (_timed(regex, "search", pump.attack(n)) for n in (800, 1600))
         self.assertGreater(large, 3 * small)
 
+    def test_cloudflare_rewrite_analysis_finishes_well_inside_the_budget(self):
+        # fix.py re-analyses every rewrite; the demo must end on a finished residual
+        start = time.perf_counter()
+        result = analyse(self.CLOUDFLARE_REWRITE)
+        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
+        self.assertEqual((result.pumps[0].kind, result.pumps[0].degree), ("polynomial", 2))
+
     def test_lookaround_with_atomic_body_is_assumed_to_pass_and_noted(self):
         result = analyse(r"(?<=(?>x))\s+$")
         self.assertEqual(result.pumps[0].degree, 2)

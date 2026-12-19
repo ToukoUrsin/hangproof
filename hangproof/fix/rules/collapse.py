@@ -1,0 +1,264 @@
+"""Rules that remove redundancy: several ways for the matcher to match the
+same text, which is what makes backtracking exponential.
+
+Each rule is a method of _Collapser with its proof of exactness: duplicate
+and shadowed alternatives, nested repeats of one class ((X+)+), adjacent
+repeats of one class (X*X+), a class repeated at both ends of a repeated body
+((C* M C*)+), and an optional between two stars of one class (X* M? X*).
+They run in one bottom-up pass, because one collapse often exposes another.
+"""
+from __future__ import annotations
+
+from re import _constants as C
+
+from ...generate import Tree, children, scoped_flags
+from ..firstchars import FirstSets
+from ..tree import BACKREFERENCES, Rewrite, contains_op, is_fixed_string, is_open_single_repeat, \
+    is_open_star, repeat_counts, with_children
+from ..writer import write_node, write_sequence
+
+
+def collapse_rewrite(tree: Tree) -> Rewrite | None:
+    """Remove redundancy that gives the matcher several ways to match the
+    same text: duplicate or shadowed alternatives, nested repeats of one
+    character class, adjacent repeats of the same class, and a class repeated
+    at both ends of a repeated body. Each rule says why it is exact."""
+    collapser = _Collapser(tree)
+    items = collapser.sequence(tree.items, tree.flags)
+    if not collapser.changed:
+        return None
+    return Rewrite(items, "collapsed " + "; ".join(collapser.changed))
+
+
+class _Collapser:
+    """Rebuilds a tree bottom-up, applying the collapsing rules."""
+
+    def __init__(self, tree: Tree):
+        self._sets = FirstSets(tree)
+        self._names = tree.group_names
+        # (X+)+ -> (X+) leaves the group's final text unchanged, but not the
+        # texts it held on the way; only a backreference could observe those.
+        self._has_backreferences = contains_op(tree.items, BACKREFERENCES)
+        self.changed: list[str] = []
+
+    def sequence(self, items, flags: int) -> list:
+        rebuilt: list = []
+        for op, av in items:
+            for node in self._collapse_node(op, av, flags):
+                if rebuilt and self._mergeable(rebuilt[-1], node):
+                    rebuilt[-1] = self._merge(rebuilt[-1], node)
+                else:
+                    rebuilt.append(node)
+        return self._fold_optionals_between_stars(rebuilt, flags)
+
+    def _fold_optionals_between_stars(self, items: list, flags: int) -> list:
+        r"""X* (M)? X* -> X*(?:M X*)? for one character class X and M that is
+        never empty and cannot start with a character X matches.
+
+        Exact: M can only start where the run of X ends, so whenever M is
+        skipped the two X* share one run, and their splits differ only in
+        retrying the same positions. Both forms try M at the run's end
+        first, then the positions after the run from the longest down, in
+        the same order, so the first match and M's groups are the same.
+        (\s*#?\s*$ is the classic case.)
+        """
+        folded = list(items)
+        index = 0
+        while index + 2 < len(folded):
+            star, optional, again = folded[index:index + 3]
+            if self._folds(star, optional, again, flags):
+                body = optional[1][2]
+                replacement = (C.MAX_REPEAT, (0, 1, body + [star]))
+                self.changed.append(f"{write_sequence([star, optional, again], self._names)} -> "
+                                    f"{write_sequence([star, replacement], self._names)}")
+                folded[index + 1:index + 3] = [replacement]
+            index += 1
+        return folded
+
+    def _folds(self, star, optional, again, flags: int) -> bool:
+        if not is_open_star(star) or again != star:
+            return False
+        if optional[0] is not C.MAX_REPEAT or optional[1][:2] != (0, 1):
+            return False
+        first, nullable = self._sets.sequence(optional[1][2], flags)
+        return first is not None and not nullable and not first & self._sets.chars(*star[1][2][0], flags)
+
+    def _collapse_node(self, op, av, flags: int) -> list:
+        """The node, collapsed, as the list of nodes that replace it in its sequence."""
+        inner_flags = scoped_flags(flags, av) if op is C.SUBPATTERN else flags
+        op, av = with_children(op, av, [self.sequence(child, inner_flags)
+                                         for child in children(op, av)])
+        if op is C.BRANCH:
+            alternatives = self._drop_shadowed(self._unique(av), flags)
+            if len(alternatives) == 1:
+                return alternatives[0]
+            av = (None, alternatives)
+        if op is C.SUBPATTERN and av[:3] == (None, 0, 0):
+            # A non-capturing group without flags only groups; inside a
+            # sequence its items can stand on their own, where they may
+            # merge with their neighbours, e.g. .*(?:.*=) -> .*.*= -> .*=.
+            return av[3]
+        return self._hoist(self._unnest((op, av)), flags)
+
+    def _unique(self, branch_av) -> list:
+        """The alternatives without later copies of an earlier one.
+
+        Exact: a copy is tried only after the identical alternative failed at
+        the same position with the same groups, so it fails the same way.
+        re's parser turns (a|a) into a(?:|), so this is where (a|a) shows up.
+        """
+        alternatives = branch_av[1]
+        unique: list = []
+        for alternative in alternatives:
+            if alternative not in unique:
+                unique.append(alternative)
+        if len(unique) < len(alternatives):
+            before = write_node(C.BRANCH, branch_av, self._names)
+            self.changed.append(f"duplicate alternative {before} -> {self._alternatives_text(unique)}")
+        return unique
+
+    def _drop_shadowed(self, alternatives: list, flags: int) -> list:
+        """Drop an alternative that another one matches wherever it matches.
+
+        Both are fixed strings of character classes of one length, and the
+        other's classes contain the dropped one's, so where the dropped one
+        matches, the other matches the very same text. Exact in two cases.
+        The other comes earlier: it has already tried that text with the
+        same continuation and failed, so the dropped one would fail too. The
+        other comes later and the alternatives in between can never match
+        there (they are never empty and cannot start with the same
+        character): the same text is then tried with the same continuation,
+        just one step later. Neither holds a
+        group, so no span can differ. (In python-ldap's tokenizer, a doubled
+        backslash is shadowed by "backslash, then any character".)
+        """
+        kept = list(alternatives)
+        index = 0
+        while index < len(kept):
+            shadow = self._shadow_of(kept, index, flags)
+            if shadow is None:
+                index += 1
+                continue
+            dropped = kept.pop(index)
+            self.changed.append(f"alternative {write_sequence(dropped, self._names) or '(empty)'} "
+                                f"dropped: {write_sequence(shadow, self._names)} matches the same text")
+        return kept
+
+    def _shadow_of(self, alternatives: list, index: int, flags: int) -> list | None:
+        """The alternative that shadows alternatives[index], or None."""
+        dropped = alternatives[index]
+        if not is_fixed_string(dropped):
+            return None
+        for earlier in alternatives[:index]:
+            if self._contains_texts_of(earlier, dropped, flags):
+                return earlier
+        first = self._sets.chars(*dropped[0], flags)
+        for later in alternatives[index + 1:]:
+            if self._contains_texts_of(later, dropped, flags):
+                return later
+            later_first, nullable = self._sets.sequence(later, flags)
+            if later_first is None or nullable or later_first & first:
+                return None
+        return None
+
+    def _contains_texts_of(self, wider: list, narrower: list, flags: int) -> bool:
+        """Both fixed strings of one length, each class of wider containing narrower's."""
+        if not is_fixed_string(wider) or len(wider) != len(narrower):
+            return False
+        return all(self._sets.chars(*a, flags) <= self._sets.chars(*b, flags)
+                   for a, b in zip(narrower, wider))
+
+    def _hoist(self, node, flags: int) -> list:
+        """(C* M C*){m,n} -> C*(M C*){m,n} for m >= 1, one character class C,
+        and M that is never empty and cannot start with a character C matches.
+
+        Exact: between two rounds the two C* share one run of C. M cannot
+        start inside the run, so every way of sharing it puts the next M at
+        the run's end; they differ only in how often that same attempt is
+        retried, from the same state, with the same outcome. With the two
+        merged, the run's end positions are still tried longest first, so
+        the first match and every group in M are the same. The first round's
+        leading C* moves in front of the loop, which needs m >= 1. (Python's
+        semver last-number regex is the classic case.)
+        """
+        op, av = node
+        if op is not C.MAX_REPEAT or av[0] < 1:
+            return [node]
+        low, high, body = av
+        if len(body) < 3 or body[0] != body[-1] or not is_open_star(body[0]):
+            return [node]
+        middle_first, nullable = self._sets.sequence(body[1:-1], flags)
+        star_class = self._sets.chars(*body[0][1][2][0], flags)
+        if middle_first is None or nullable or middle_first & star_class:
+            return [node]
+        hoisted = [body[0], (C.MAX_REPEAT, (low, high, body[1:]))]
+        self.changed.append(f"{write_node(*node, self._names)} -> {write_sequence(hoisted, self._names)}")
+        return hoisted
+
+    def _alternatives_text(self, alternatives: list) -> str:
+        if len(alternatives) > 1:
+            return write_node(C.BRANCH, (None, alternatives), self._names)
+        return write_sequence(alternatives[0], self._names) or "(empty)"
+
+    def _unnest(self, node):
+        """(?:X+)+ -> X+ and (X+)+ -> (X+), for one character class X.
+
+        Exact: cutting a run of X into rounds yields the same characters
+        however it is cut, and greedy matching tries the one-round cut of each
+        total length before any shorter total, so the first match found, and
+        the text of the group's last round, are the same.
+        """
+        op, av = node
+        if op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or len(av[2]) != 1:
+            return node
+        outer_low, _, (inner,) = av
+        if is_open_single_repeat(inner) and outer_low <= 1:
+            inner_low, _, body = inner[1]
+            collapsed = (C.MAX_REPEAT, (inner_low * outer_low, C.MAXREPEAT, body))
+        elif self._is_repeatable_group(inner) and outer_low == 1:
+            collapsed = inner
+        else:
+            return node
+        self.changed.append(f"{write_node(*node, self._names)} -> {write_node(*collapsed, self._names)}")
+        return collapsed
+
+    def _is_repeatable_group(self, node) -> bool:
+        """A capturing group around X+ alone, which (X+)+ may replace.
+
+        X* is excluded: (X*)+ may end on an empty round that sets the group
+        to an empty span where (X*) keeps the whole run.
+        """
+        if node[0] is not C.SUBPATTERN or self._has_backreferences:
+            return False
+        group, add_flags, del_flags, body = node[1]
+        if group is None or add_flags or del_flags or len(body) != 1:
+            return False
+        return is_open_single_repeat(body[0]) and body[0][1][0] == 1
+
+    @staticmethod
+    def _mergeable(first, second) -> bool:
+        """Neighbours X{a,b} X{c,d} of one class X, at least one a repeat
+        (a lone X counts as X{1,1}; two lone ones are left as written)."""
+        counts = (repeat_counts(first), repeat_counts(second))
+        if None in counts or counts[0][2] != counts[1][2]:
+            return False
+        if first[0] is not C.MAX_REPEAT and second[0] is not C.MAX_REPEAT:
+            return False
+        (low1, high1, _), (low2, high2, _) = counts
+        bounded = C.MAXREPEAT not in (high1, high2)
+        return low1 + low2 < C.MAXREPEAT and not (bounded and high1 + high2 >= C.MAXREPEAT)
+
+    def _merge(self, first, second):
+        r"""X{a,b}X{c,d} -> X{a+c,b+d}, e.g. \s\s* -> \s+.
+
+        Exact: greedy tries the totals of the two counts from the longest
+        down; any split it revisits has a total already tried, ends at the
+        same place and fails the same way, so the first total that works is
+        the same as for one repeat. X holds no group, so no span can differ.
+        """
+        (low1, high1, body), (low2, high2, _) = repeat_counts(first), repeat_counts(second)
+        high = C.MAXREPEAT if C.MAXREPEAT in (high1, high2) else high1 + high2
+        merged = (C.MAX_REPEAT, (low1 + low2, high, body))
+        self.changed.append(f"{write_sequence([first, second], self._names)} -> "
+                            f"{write_node(*merged, self._names)}")
+        return merged

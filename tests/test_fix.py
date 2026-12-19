@@ -9,8 +9,10 @@ import re
 import unittest
 
 from hangproof.__main__ import CLOUDFLARE_2019
-from hangproof.fix import (FAST_S, atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
-                           possessive_rewrite, search_start_rewrite, suggest, write_pattern)
+from hangproof.fix import FAST_S, suggest
+from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
+                                 possessive_rewrite, search_start_rewrite)
+from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
 

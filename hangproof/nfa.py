@@ -17,15 +17,19 @@ CPython's matcher:
 * Scopes. Every position and every edge records the atomic groups,
   possessive repeats and lookarounds it lies in, because the matcher never
   re-enters those to try another parse once they have succeeded.
+
+The empty paths with their counts and gates are paths.Paths; the characters
+the automaton reads are the samples of alphabet.py.
 """
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache, reduce
+from functools import reduce
 
 from . import syntax
+from .alphabet import alphabet
+from .paths import FREE, Paths, gated, possible
 from .syntax import (Alt, Assertion, Atomic, Backref, Char, CharSet, Conditional, Group,
                      Look, Parsed, Repeat, Seq, render)
 
@@ -35,17 +39,8 @@ REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
 REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
 MAX_POSITIONS = 20_000
 MAX_EDGES = 200_000
-MAX_GATE_SETS = 8
 LOOKAROUND_KINDS = ("lookahead", "lookbehind")
 SEARCH_SCAN = "the search scan (re.search tries every start: an implicit (?s:.)*? in front)"
-
-# One sample of each kind of character a category or a negated class can
-# contain, so that two predicates that overlap only away from the pattern's
-# own literals still share a sample.
-_COMMON_SAMPLES = ("a0A_!-.@/ \t\n\r\x0b\x0c\x1c\x85\xa0\u2028\u3000\xe9\xdf\u017f\u212a"
-                   "\u0130\u0131\xb2\u0663\u2160\u03a9\x00\x7f\uffff\U0001f600")
-_WITNESS_SCAN = 64
-
 
 class BudgetExceeded(Exception):
     """The analysis ran out of time or size; nothing may be claimed safe."""
@@ -61,92 +56,6 @@ class Budget:
     def check(self) -> None:
         if time.monotonic() > self.deadline:
             raise BudgetExceeded("time")
-
-
-@dataclass(frozen=True)
-class Paths:
-    """The ways to get between two points of the pattern without consuming a
-    character. ways pairs each set of assertions crossed (empty = none) with
-    the number of parses that cross exactly those, capped at 2: we only need
-    to tell one parse from several."""
-    ways: frozenset
-
-    @staticmethod
-    def of(ways: dict) -> Paths:
-        return Paths(frozenset(_capped(ways).items()))
-
-    @property
-    def count(self) -> int:
-        return min(2, sum(n for _, n in self.ways))
-
-    @property
-    def free(self) -> bool:
-        """Some parse crosses no assertion at all."""
-        return any(not gates for gates, _ in self.ways)
-
-    @property
-    def gates(self) -> frozenset:
-        return frozenset().union(*(gates for gates, _ in self.ways))
-
-    def then(self, other: Paths) -> Paths:
-        return _then(self, other)
-
-    def plus(self, other: Paths) -> Paths:
-        ways = dict(self.ways)
-        for gates, n in other.ways:
-            ways[gates] = min(2, ways.get(gates, 0) + n)
-        return Paths.of(ways)
-
-    def committed(self) -> Paths:
-        """An atomic group keeps the first parse that succeeds, so several
-        internal parses look like one from outside."""
-        return Paths(frozenset((gates, 1) for gates, _ in self.ways))
-
-    def passing(self, holds: Callable[[object], bool]) -> int:
-        """How many parses get past their assertions, given whether each holds."""
-        return min(2, sum(n for gates, n in self.ways if all(holds(g) for g in gates)))
-
-
-@lru_cache(maxsize=4096)
-def _then(first: Paths, second: Paths) -> Paths:
-    """Paths one after the other. Cached: nearly every pair is FREE x FREE,
-    and long patterns make hundreds of thousands of these."""
-    ways = {}
-    for gates_a, n_a in first.ways:
-        for gates_b, n_b in second.ways:
-            key = gates_a | gates_b
-            ways[key] = min(2, ways.get(key, 0) + n_a * n_b)
-    return Paths.of(ways)
-
-
-FREE = Paths(frozenset({(frozenset(), 1)}))
-
-
-def gated(gate: str) -> Paths:
-    return Paths(frozenset({(frozenset({gate}), 1)}))
-
-
-def _capped(ways: dict) -> dict:
-    """Bound the bookkeeping. Past MAX_GATE_SETS, keep the free parses and fold
-    the rest into one unknown assertion, which simulation lets pass: an
-    over-approximation, never a reason to call anything safe."""
-    if len(ways) <= MAX_GATE_SETS:
-        return ways
-    folded = {frozenset({syntax.UNKNOWN}): min(2, sum(n for g, n in ways.items() if g))}
-    if frozenset() in ways:
-        folded[frozenset()] = ways[frozenset()]
-    return folded
-
-
-def _possible(paths: Paths, from_start: bool, char_follows: bool) -> Paths | None:
-    r"""Drop parses whose assertions cannot pass where the path sits: \A after
-    a consumed character, \Z with a character still to read."""
-    kept = {gates: n for gates, n in paths.ways
-            if (from_start or syntax.START not in gates)
-            and not (char_follows and syntax.STRICT_END in gates)}
-    if len(kept) == len(paths.ways):
-        return paths
-    return Paths.of(kept) if kept else None
 
 
 @dataclass(frozen=True)
@@ -236,6 +145,8 @@ class NFA:
 
     def parses(self, paths: Paths, subject: str, index: int) -> int:
         """How many of paths get past their assertions at index of subject."""
+        if not paths.gates:
+            return paths.count
         return paths.passing(lambda gate: self.holds(gate, subject, index))
 
     def holds(self, gate, subject: str, index: int) -> bool:
@@ -292,79 +203,8 @@ class NFA:
 def build(parsed: Parsed, search: bool, budget: Budget) -> NFA:
     """The automaton of parsed; with search=True a looping scan state stands in
     front of the pattern, the way re.search tries every start position."""
-    builder = _Builder(_alphabet(_charsets(parsed.root)), budget)
+    builder = _Builder(alphabet(parsed.root), budget)
     return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only)
-
-
-def _charsets(root) -> set[CharSet]:
-    found, stack = set(), [root]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, Char):
-            found.add(node.charset)
-        elif isinstance(node, Seq):
-            stack.extend(node.parts)
-        elif isinstance(node, Alt):
-            stack.extend(node.options)
-        elif isinstance(node, (Group, Repeat, Atomic, Look)):
-            stack.append(node.body)
-        elif isinstance(node, Conditional):
-            stack.extend(n for n in (node.yes, node.no) if n is not None)
-    return found
-
-
-def _alphabet(charsets: set[CharSet]) -> tuple[str, ...]:
-    r"""A finite alphabet that decides every intersection the analysis needs.
-
-    Characters between two consecutive sample points answer every literal and
-    range test the same way, so one per interval is enough for those; the
-    common samples and the per-range witnesses cover \d, \s, \w and their
-    negations. Sorted most readable first, so attack strings read "aaa!"
-    rather than "\x00\x00\x00\x85".
-    """
-    points = {ord(c) for c in _COMMON_SAMPLES}
-    categories = set()
-    for charset in charsets:
-        points |= charset.sample_points()
-        categories |= charset.categories()
-    for charset in charsets:
-        for lo, hi in charset.ranges():
-            points |= _category_witnesses(lo, hi, categories)
-    return tuple(sorted((chr(p) for p in points), key=_readability))
-
-
-def _category_witnesses(lo: int, hi: int, categories: set[str]) -> set[int]:
-    r"""Near each end of a range, one character inside and one outside each
-    category, so that e.g. [\u0100-\u0200] and \w are seen to overlap."""
-    found = set()
-    window = list(range(lo, min(hi, lo + _WITNESS_SCAN) + 1))
-    window += range(max(lo, hi - _WITNESS_SCAN), hi + 1)
-    for name in categories:
-        for wanted in (True, False):
-            for ascii_only in (True, False):
-                hit = next((cp for cp in window
-                            if syntax.in_category(name, chr(cp), ascii_only) == wanted), None)
-                if hit is not None:
-                    found.add(hit)
-    return found
-
-
-def _readability(ch: str) -> tuple[int, int]:
-    if "a" <= ch <= "z":
-        rank = 0
-    elif "0" <= ch <= "9":
-        rank = 1
-    elif "A" <= ch <= "Z":
-        rank = 2
-    elif ch.isascii() and ch.isprintable() and ch != " ":
-        rank = 3
-    elif ch == " ":
-        rank = 4
-    elif ch.isprintable():
-        rank = 5
-    else:
-        rank = 6
-    return rank, ord(ch)
 
 
 @dataclass
@@ -444,7 +284,7 @@ class _Builder:
         for x, before in last.items():
             self.budget.check()
             for y, after in first.items():
-                paths = _possible(before.then(after), x == START, char_follows=True)
+                paths = possible(before.then(after), x == START, char_follows=True)
                 if paths is not None:
                     self._add_edge(x, y, scope, paths)
 
@@ -610,7 +450,7 @@ class _Builder:
         if root.empty is not None:
             final.update({x: root.empty for x in starts})
         final = {x: kept for x, paths in final.items()
-                 if (kept := _possible(paths, x == START, char_follows=False)) is not None}
+                 if (kept := possible(paths, x == START, char_follows=False)) is not None}
         return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
                    self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
                    self.exact and not self._uses_unknown_gates(final), self.history,
