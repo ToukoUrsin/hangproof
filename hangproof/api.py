@@ -76,7 +76,9 @@ def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
         verdict = Verdict.UNSUPPORTED if analysis.unsupported else Verdict.SAFE
         return replace(base, verdict=verdict)
 
-    ranked = rank_pumps(analysis.pumps)
+    # The analysis already orders pumps (exponential first, higher degree first,
+    # attacks that make the match fail before those that do not); keep it.
+    ranked = tuple(analysis.pumps)
     notes: list[str] = list(analysis.notes)
     proof = None
     if prove:
@@ -120,19 +122,6 @@ def check_worst(pattern: str, flags: int, modes: Iterable[str], prove: bool = Tr
     if worst.verdict is not Verdict.CAN_HANG or not (prove or fix):
         return worst
     return check(pattern, flags, worst.mode, prove, fix, budget_s)
-
-
-def rank_pumps(pumps: Iterable[Pump]) -> tuple[Pump, ...]:
-    """Order pumps from the steepest expected growth to the gentlest.
-
-    Exponential beats any polynomial; a higher degree beats a lower one; at
-    equal growth a shorter pump wins because it gains more repetitions, and
-    so more backtracking, per input character.
-    """
-    def steepness(pump: Pump):
-        is_polynomial = pump.kind != "exponential"
-        return (is_polynomial, -(pump.degree or 0), len(pump.pump))
-    return tuple(sorted(pumps, key=steepness))
 
 
 def validate_arguments(pattern: str, mode: str, budget_s: float) -> None:

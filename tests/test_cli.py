@@ -173,13 +173,6 @@ class CheckPipelineTest(unittest.TestCase):
             self.check(b"bytes")
 
 
-class RankPumpsTest(unittest.TestCase):
-    def test_exponential_then_higher_degree_then_shorter_pump(self):
-        ranked = api.rank_pumps([QUADRATIC_LONGER_PUMP, QUADRATIC_SHORTER_PUMP, CUBIC, EXPONENTIAL])
-        self.assertEqual(ranked,
-                         (EXPONENTIAL, CUBIC, QUADRATIC_SHORTER_PUMP, QUADRATIC_LONGER_PUMP))
-
-
 def run_main(*argv: str) -> tuple[int, str, str]:
     """hangproof's main() in this process, its exit code and its output."""
     stdout, stderr = io.StringIO(), io.StringIO()
