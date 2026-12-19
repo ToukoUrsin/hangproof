@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -28,7 +29,9 @@ EXAMPLES = json.loads((HERE / "examples.json").read_text(encoding="utf-8"))
 MAX_PATTERN_CHARS = 2_000      # the famous outage regexes are all under 200 chars
 BUDGET_S = 1.0                 # a measured run this slow counts as a proven hang
 MAX_BODY_BYTES = 16_384
-REQUESTS_PER_MINUTE = 12       # per client address; one proof can use ~10 s of CPU
+# The flags a visitor can tick, by the letter Python's inline syntax uses.
+FLAG_BITS = {"i": re.IGNORECASE, "m": re.MULTILINE, "s": re.DOTALL, "x": re.VERBOSE, "a": re.ASCII}
+REQUESTS_PER_MINUTE = 20       # per client address; the page asks twice per check (verdict, then fix)
 # A whole check (analysis, proof and fix search) is stopped after this long, so
 # one hostile pattern cannot hold the single analysis slot for minutes.
 CHECK_DEADLINE_S = 45
@@ -138,7 +141,16 @@ class Handler(BaseHTTPRequestHandler):
             return {}, f"Patterns are limited to {MAX_PATTERN_CHARS} characters on this demo; the command-line tool accepts up to 100,000."
         if mode not in ("search", "match", "fullmatch"):
             return {}, "mode must be search, match or fullmatch."
-        return {"pattern": pattern, "mode": mode}, None
+        flag_letters = data.get("flags", "")
+        if not isinstance(flag_letters, str) or any(letter not in FLAG_BITS for letter in flag_letters):
+            return {}, "flags must be letters from " + "".join(FLAG_BITS) + "."
+        fix = data.get("fix", True)
+        if not isinstance(fix, bool):
+            return {}, "fix must be true or false."
+        flags = 0
+        for letter in flag_letters:
+            flags |= FLAG_BITS[letter]
+        return {"pattern": pattern, "mode": mode, "flags": flags, "fix": fix}, None
 
     def _send_json(self, status: HTTPStatus, payload) -> None:
         self._send(status, json.dumps(payload, default=_to_json).encode("utf-8"), "application/json")

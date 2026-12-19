@@ -22,7 +22,10 @@ def _plain(value):
 
 def main() -> None:
     request = json.loads(sys.stdin.read())
-    result = check(request["pattern"], mode=request["mode"], budget_s=request["budget_s"])
+    # The page asks twice: first without the fix search, so the measured hang
+    # shows in seconds, then with it.
+    result = check(request["pattern"], flags=request.get("flags", 0), mode=request["mode"],
+                   budget_s=request["budget_s"], fix=request.get("fix", True))
     sys.stdout.write(json.dumps(asdict(result), default=_plain))
 
 

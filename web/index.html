@@ -54,7 +54,9 @@
   .sub { color: var(--muted); font-size: 14px; margin: 0; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 24px 0 8px; }
   .codebox { position: relative; min-width: 0; }
-  pre { margin: 0; padding: 12px 14px; padding-right: 64px; background: #f5f6f8; border-radius: 10px; overflow-x: auto; font: 13px/1.55 var(--mono); white-space: pre; }
+  pre { margin: 0; padding: 12px 14px; padding-right: 64px; background: #f5f6f8; border-radius: 10px; font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .flags { display: inline-flex; gap: 10px; font: 14px var(--mono); color: var(--muted); }
+  .flags label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
   .copy { position: absolute; top: 8px; right: 8px; border: 1px solid var(--line); background: #fff; border-radius: 6px; font-size: 12px; padding: 2px 8px; cursor: pointer; color: var(--muted); }
   .chart { width: 100%; height: 220px; display: block; }
   .chart text { font: 12px var(--mono); fill: var(--muted); }
@@ -93,6 +95,13 @@
         <button type="button" data-mode="search" aria-pressed="true">re.search</button>
         <button type="button" data-mode="match" aria-pressed="false">re.match</button>
         <button type="button" data-mode="fullmatch" aria-pressed="false">re.fullmatch</button>
+      </div>
+      <div class="flags" role="group" aria-label="Flags">
+        <label title="re.IGNORECASE"><input type="checkbox" value="i">i</label>
+        <label title="re.MULTILINE"><input type="checkbox" value="m">m</label>
+        <label title="re.DOTALL"><input type="checkbox" value="s">s</label>
+        <label title="re.VERBOSE"><input type="checkbox" value="x">x</label>
+        <label title="re.ASCII"><input type="checkbox" value="a">a</label>
       </div>
       <button class="go" id="go" type="submit">Check</button>
     </div>
@@ -243,7 +252,7 @@ function render(r, cachedNote) {
   setSub(r);
 
   const fix = r.fix;
-  const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0;
+  const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0 && !fix.shortfall;
   $("fixpill").hidden = !verified;
   const fullFix = verified && fix.residual === "safe";
   $("fixpill").className = "pill " + (fullFix ? "safe" : "other");
@@ -312,9 +321,32 @@ function showHint() {
   $("hintUse").onclick = () => { $("pattern").value = hint.meant; growTextarea(); showHint(); };
 }
 
+function flagLetters() {
+  return [...document.querySelectorAll(".flags input:checked")].map(box => box.value).join("");
+}
+
+// Keep what the visitor typed in the address, so a reload or a shared link shows it again.
+function remember(pattern) {
+  history.replaceState(null, "", "#" + new URLSearchParams({ p: pattern, mode, flags: flagLetters() }).toString());
+}
+
+async function post(body) {
+  const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await res.json();
+  if (!res.ok || answer.error) throw new Error(answer.error || "The check failed.");
+  return answer;
+}
+
 async function runCheck(event) {
   if (event) event.preventDefault();
   const pattern = $("pattern").value;
+  if (pattern === "") {
+    $("error").className = "error";
+    $("error").textContent = "Type a regular expression first. (The empty pattern is valid and safe: it matches every string at once.)";
+    $("error").hidden = false;
+    return;
+  }
+  remember(pattern);
   $("error").hidden = true;
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
@@ -323,11 +355,19 @@ async function runCheck(event) {
   $("error").className = "cached";
   $("error").hidden = false;
   try {
-    const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pattern, mode }) });
-    const body = await res.json();
-    if (!res.ok || body.error) throw new Error(body.error || "The check failed.");
+    // First the verdict and the measured hang, then the slower fix search.
+    const request = { pattern, mode, flags: flagLetters() };
+    const quick = await post({ ...request, fix: false });
     $("error").hidden = true;
-    render(body, "");
+    render(quick, "");
+    if (quick.verdict === "hangs-proven" || quick.verdict === "can-hang") {
+      $("fixBlock").hidden = false;
+      $("fixTitle").textContent = "Fix";
+      $("fix").textContent = "Searching for a rewrite and testing it...";
+      $("fixline").textContent = "";
+      $("fixCopy").hidden = true;
+      render(await post(request), "");
+    }
   } catch (err) {
     $("error").className = "error";
     $("error").textContent = err.message === "Failed to fetch" ? "The server did not answer. It may be waking up; try again in a few seconds." : err.message;
@@ -340,6 +380,7 @@ async function runCheck(event) {
 }
 
 function showExample(ex) {
+  for (const box of document.querySelectorAll(".flags input")) box.checked = false;
   $("pattern").value = ex.result.pattern;
   growTextarea();
   showHint();
@@ -367,8 +408,17 @@ async function init() {
     chip.addEventListener("click", () => showExample(ex));
     $("chips").appendChild(chip);
   }
-  // Do not overwrite anything the visitor typed while the examples were loading.
-  if (examples.length && $("pattern").value === "") showExample(examples[0]);
+  const saved = new URLSearchParams(location.hash.slice(1));
+  if (saved.has("p")) {
+    $("pattern").value = saved.get("p");
+    setMode(["search", "match", "fullmatch"].includes(saved.get("mode")) ? saved.get("mode") : "search");
+    for (const box of document.querySelectorAll(".flags input")) box.checked = (saved.get("flags") || "").includes(box.value);
+    growTextarea();
+    showHint();
+  } else if (examples.length && $("pattern").value === "") {
+    // Do not overwrite anything the visitor typed while the examples were loading.
+    showExample(examples[0]);
+  }
 }
 init();
 </script>

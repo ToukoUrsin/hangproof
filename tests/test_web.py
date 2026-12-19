@@ -66,6 +66,26 @@ class DemoServerTest(unittest.TestCase):
             self.assertEqual(status, 400, (payload, raw))
             self.assertIsInstance(body["error"], str)
 
+    def test_flags_and_fix_choice_are_validated(self):
+        for payload in ({"pattern": "a", "flags": "q"}, {"pattern": "a", "flags": 3}, {"pattern": "a", "fix": "yes"}):
+            status, body = self.post(payload)
+            self.assertEqual(status, 400, payload)
+
+    def test_flags_reach_the_check(self):
+        # The two branches only overlap when IGNORECASE folds the Kelvin sign into k.
+        status, plain = self.post({"pattern": "^(?:\u212ab|kb)+$", "mode": "fullmatch", "fix": False})
+        status_i, folded = self.post({"pattern": "^(?:\u212ab|kb)+$", "mode": "fullmatch", "flags": "i", "fix": False})
+        self.assertEqual((status, status_i), (200, 200))
+        self.assertEqual(plain["flags"], 0)
+        self.assertNotEqual(folded["flags"], 0)
+        self.assertEqual(plain["verdict"], "safe")
+        self.assertIn(folded["verdict"], ("hangs-proven", "can-hang"))
+
+    def test_without_the_fix_search_no_fix_is_returned(self):
+        status, body = self.post({"pattern": "^(a+)+$", "mode": "fullmatch", "fix": False})
+        self.assertEqual(status, 200)
+        self.assertIsNone(body["fix"])
+
     def test_a_safe_pattern_is_answered_with_a_full_result(self):
         status, body = self.post({"pattern": "^[a-z]+$", "mode": "fullmatch"})
         self.assertEqual(status, 200)
