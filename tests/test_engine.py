@@ -9,11 +9,14 @@ grow the input until the smaller run takes ~25 ms so timer noise is small,
 take the fastest of three runs (a busy machine only ever adds time), and ask
 for a growth ratio well clear of linear.
 """
+import os
 import re
+import subprocess
+import sys
 import time
 import unittest
 
-from hangproof.ambiguity import BUDGET_EXCEEDED, Analysis, analyse
+from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT
 from hangproof.syntax import InvalidPattern, parse, render
 
@@ -391,9 +394,7 @@ class BudgetTest(EngineCase):
         start = time.perf_counter()
         result = analyse("a" * 10_000)
         self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
-        self.assertTrue(result.safe or BUDGET_EXCEEDED in result.unsupported)
-        # with time to spare (a slow machine), the verdict itself is safe
-        self.assertTrue(analyse("a" * 10_000, budget_s=30.0).safe)
+        self.assertTrue(result.safe)
 
     def test_ten_thousand_char_chain_of_stars_finishes_or_says_budget(self):
         start = time.perf_counter()
@@ -402,7 +403,7 @@ class BudgetTest(EngineCase):
         self.assertTrue(result.pumps or BUDGET_EXCEEDED in result.unsupported)
 
     def test_zero_budget_is_never_called_safe(self):
-        result = analyse(r"^(a|b)+$", budget_s=0.0)
+        result = analyse(r"^(a|b)+$", work_limit=0)
         self.assertIn(BUDGET_EXCEEDED, result.unsupported)
         self.assertFalse(result.safe)
 
@@ -554,6 +555,44 @@ class LookaroundEvaluationTest(EngineCase):
         result = analyse(r"(?<=(?>x))\s+$")
         self.assertEqual(result.pumps[0].degree, 2)
         self.assertTrue(any("assumed to pass everywhere" in note for note in result.notes))
+
+
+class DeterminismTest(EngineCase):
+    """The budget counts work, not seconds: the same input gets the same
+    verdict and the same pumps on a fast machine and on a busy one."""
+
+    # https://github.com/DataDog/dd-trace-py/blob/8e480ab54edcd7764fc538b1ad493fd5a9c832bb/ddtrace/settings/_config.py#L50
+    # the heaviest regex of the development set; it once ran out of a
+    # wall-clock budget on a loaded machine and was proven on another run
+    DDTRACE_OBFUSCATION = "(?ix)(?:(?:\"|%22)?)(?:(?:old[-_]?|new[-_]?)?p(?:ass)?w(?:or)?d(?:1|2)?|pass(?:[-_]?phrase)?|secret|(?:api[-_]?|private[-_]?|public[-_]?|access[-_]?|secret[-_]?|app(?:lication)?[-_]?)key(?:[-_]?id)?|token|consumer[-_]?(?:id|key|secret)|sign(?:ed|ature)?|auth(?:entication|orization)?)(?:(?:\\s|%20)*(?:=|%3D)[^&]+|(?:\"|%22)(?:\\s|%20)*(?::|%3A)(?:\\s|%20)*(?:\"|%22)(?:%2[^2]|%[^2]|[^\"%])+(?:\"|%22))|(?: bearer(?:\\s|%20)+[a-z0-9._\\-]+|token(?::|%3A)[a-z0-9]{13}|gh[opsu]_[0-9a-zA-Z]{36}|ey[I-L](?:[\\w=-]|%3D)+\\.ey[I-L](?:[\\w=-]|%3D)+(?:\\.(?:[\\w.+/=-]|%3D|%2F|%2B)+)?|-{5}BEGIN(?:[a-z\\s]|%20)+PRIVATE(?:\\s|%20)KEY-{5}[^\\-]+-{5}END(?:[a-z\\s]|%20)+PRIVATE(?:\\s|%20)KEY(?:-{5})?(?:\\n|%0A)?|(?:ssh-(?:rsa|dss)|ecdsa-[a-z0-9]+-[a-z0-9]+)(?:\\s|%20|%09)+(?:[a-z0-9/.+]|%2F|%5C|%2B){100,}(?:=|%3D)*(?:(?:\\s|%20|%09)+[a-z0-9._-]+)?)"
+
+    def busy_machine(self):
+        """One busy-looping process per CPU, stopped when the test ends."""
+        hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
+                for _ in range(os.cpu_count() or 1)]
+        for hog in hogs:
+            self.addCleanup(hog.wait)
+            self.addCleanup(hog.kill)
+
+    def test_heaviest_dev_regex_gets_the_same_result_on_a_busy_machine(self):
+        calm = analyse(self.DDTRACE_OBFUSCATION)
+        self.busy_machine()
+        self.assertEqual(analyse(self.DDTRACE_OBFUSCATION), calm)
+        self.assertNotIn(BUDGET_EXCEEDED, calm.unsupported)
+        self.assertTrue(calm.pumps)
+
+    def test_running_out_of_work_stops_at_the_same_point_on_a_busy_machine(self):
+        calm = analyse(CLOUDFLARE_2019, work_limit=3_000)
+        self.busy_machine()
+        busy = analyse(CLOUDFLARE_2019, work_limit=3_000)
+        self.assertEqual(busy, calm)
+        self.assertIn(BUDGET_EXCEEDED, calm.unsupported)
+
+    def test_time_safety_net_is_reported_apart_from_the_work_limit(self):
+        result = analyse(CLOUDFLARE_2019, time_cap_s=0.0)
+        self.assertIn(TIME_SAFETY_NET, result.unsupported)
+        self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
+        self.assertFalse(result.safe)
 
 
 class BenchRegressionTest(EngineCase):

@@ -41,10 +41,11 @@ from .views import View, components, shortest_path
 __all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
 
 MODES = ("search", "match", "fullmatch")
-# Calibrated on the development set (data/regexes.json): every regex there
-# finishes within it in all three modes, and it costs about a second on a
-# 2.6 GHz core. The unit is one state explored or one character simulated.
-DEFAULT_WORK_LIMIT = 1_000_000_000
+# Calibrated on the development set (data/regexes.json), 413 regexes in all
+# three modes: the heaviest (ddtrace's query-string obfuscation rule) needs
+# 137,441 units, about a second on a 2.6 GHz core; the limit leaves twice that.
+# A unit is one state explored or one character simulated.
+DEFAULT_WORK_LIMIT = 300_000
 TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"
 TIME_SAFETY_NET = "analysis stopped by the time safety net"
