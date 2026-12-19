@@ -59,7 +59,7 @@ DEFAULT_WORK_LIMIT = 3_500_000
 TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"
 TIME_SAFETY_NET = "analysis stopped by the time safety net"
-MAX_PRODUCT_STATES = 100_000
+MAX_PRODUCT_STATES = 20_000
 MAX_LINK_SEARCH_STATES = 5_000
 MAX_LINK_CANDIDATES = 8
 MAX_CHAIN_WORDS = 12
@@ -223,7 +223,8 @@ class _PumpFinder:
         try:
             with self.budget.portion(EDA_SHARE):
                 for index, view in enumerate(views):
-                    graphs[index] = self._exponential(view)
+                    graph, complete = self._exponential(view)
+                    graphs[index] = graph if complete else None
         except BudgetExceeded as stop:
             if stop.args != ("work",) or self.budget.exhausted():
                 raise
@@ -244,13 +245,17 @@ class _PumpFinder:
 
     # EDA
 
-    def _exponential(self, view: View) -> dict:
+    def _exponential(self, view: View) -> tuple[dict, bool]:
         """Explore the pair product from the view's entry and report one pump
-        per strongly connected component that holds an EDA cycle."""
+        per strongly connected component that holds an EDA cycle; also say
+        whether the exploration was complete. Past MAX_PRODUCT_STATES pairs
+        it stops but still looks for cycles among the pairs it explored: a
+        cycle found there is a real one, and the exponential case is the one
+        worth finding first."""
         scan = self.automaton.search_scan
         graph, queue = {}, deque(self._starts(view))
         seen = set(queue)
-        while queue:
+        while queue and len(graph) < MAX_PRODUCT_STATES:
             self.budget.check()
             state = queue.popleft()
             # The scan is never re-entered, so no pair holding it lies on a
@@ -260,10 +265,12 @@ class _PumpFinder:
                             if scan not in step[1] and self._worth_exploring(view, state, step[1])]
             for _, nxt, _ in graph[state]:
                 if nxt not in seen:
-                    if len(seen) >= MAX_PRODUCT_STATES:
-                        raise BudgetExceeded("size")
                     seen.add(nxt)
                     queue.append(nxt)
+        complete = not queue
+        if not complete:
+            graph = {state: [step for step in steps if step[1] in graph]
+                     for state, steps in graph.items()}
         cycles = self._without_dead_ends(view, graph)
         for members in components(cycles, lambda s: [n for _, n, _ in cycles[s]], self.budget):
             if len(self.pumps) >= MAX_PUMPS:
@@ -277,7 +284,7 @@ class _PumpFinder:
                                              self._loop_text(view, position))
                 if found is not None:
                     self._keep(view, position, *found)
-        return graph
+        return graph, complete
 
     @staticmethod
     def _worth_exploring(view: View, state: tuple, step: tuple) -> bool:

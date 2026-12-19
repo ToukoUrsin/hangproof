@@ -216,12 +216,17 @@ def cell(tool: dict) -> str:
     return f"{tool['status']}; attack {outcome} ({tool['attack_seconds']} s at {tool['attack_chars']} chars)"
 
 
+def ascii_text(pattern: str) -> str:
+    """The pattern as written in a Python raw string, non-ASCII characters as \\uXXXX escapes."""
+    return "".join(char if char.isascii() else f"\\u{ord(char):04x}" for char in pattern)
+
+
 def markdown_table(report: dict) -> str:
     lines = ["| construct | pattern | flags | call | hangs CPython | hangproof | recheck | regexploit |",
              "|---|---|---|---|---|---|---|---|"]
     for case in report["constructs"]["cases"]:
         tools = case["tools"]
-        pattern = json.dumps(case["pattern"], ensure_ascii=True)[1:-1].replace("|", "\\|")
+        pattern = ascii_text(case["pattern"]).replace("|", "\\|")
         lines.append(f"| {case['construct']} | `{pattern}` | {case['flags'] or '-'} | "
                      f"re.{case['mode']} | {'yes' if case['cpython_hangs'] else 'no'} | "
                      f"{cell(tools['hangproof'])} | {cell(tools['recheck'])} | "

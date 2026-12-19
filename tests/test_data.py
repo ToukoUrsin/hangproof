@@ -193,6 +193,15 @@ class PublicNumbersTest(unittest.TestCase):
                 self.assertNotIn(f'/{row_id}"', self.text)
                 self.assertIsNone(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", self.method))
 
+    def test_python_only_study_names_no_safe_row(self):
+        study_path = NUMBERS_PATH.with_name("python_only.json")
+        if not study_path.exists():
+            self.skipTest("bench/python_only.json not present")
+        text = study_path.read_text(encoding="utf-8")
+        for row_id in self.safe_ids:
+            with self.subTest(id=row_id):
+                self.assertNotIn(f'"{row_id}"', text)
+
     def test_patch_study_lists_every_case_and_says_nothing_about_patches_that_hang(self):
         study_path = NUMBERS_PATH.with_name("patch_vs_fix.json")
         if not study_path.exists():

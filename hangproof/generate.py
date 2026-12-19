@@ -38,6 +38,8 @@ MAX_EXTRA_REPEATS = 3
 MAX_WALK_CHARS = 2_000
 SMALL_ATTACK_PUMPS = 8
 ATTEMPTS_PER_STRING = 20
+# One attempt in this many joins two walks instead of editing one.
+JOIN_EVERY = 6
 
 
 @dataclass(frozen=True)
@@ -251,10 +253,13 @@ class StringGenerator:
     def sample(self, count: int, pumps: tuple[Pump, ...] = ()) -> list[str]:
         """Up to count distinct strings: the empty string, each attack at small
         sizes (with and without its final character), then walks and near
-        misses in turn. A near miss is one edit away from a walk or from an
-        earlier string, so edits chain: a pattern with few matching strings
-        (^(a|a)*$ has four short ones) still yields thousands of distinct
-        strings around them. Fewer come back when even that runs dry."""
+        misses in turn, and now and then two walks joined. A near miss is
+        one edit away from a walk or from an earlier string, so edits chain:
+        a pattern with few matching strings (^(a|a)*$ has four short ones)
+        still yields thousands of distinct strings around them. Joined walks
+        put one match right after another, which is where finditer, findall
+        and searches from a later position can tell two patterns apart even
+        when single calls agree. Fewer come back when all of that runs dry."""
         found = dict.fromkeys([""])
         for pump in pumps:
             for n in range(SMALL_ATTACK_PUMPS):
@@ -270,6 +275,8 @@ class StringGenerator:
                 if text is None:
                     continue
                 walks.append(text)
+            elif attempt % JOIN_EVERY == 1 and walks:
+                text = self._rng.choice(walks) + self._rng.choice(walks)
             else:
                 text = self.near_miss(self._base(walks, seen), pumps)
             if text not in found:

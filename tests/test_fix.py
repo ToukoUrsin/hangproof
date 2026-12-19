@@ -23,7 +23,7 @@ from hangproof.prove import MatchRun
 
 # Enough strings to find the disagreements below every time, few enough to
 # keep the file fast; suggest() itself defaults to 5000.
-TEST_SAMPLES = 2000
+TEST_SAMPLES = 2500
 
 
 def pump(prefix, repeated, suffix, kind="exponential"):

@@ -213,6 +213,47 @@ bench/numbers.json; nothing in it re-measures.
   prints these counts). recheck's static verdict can also change when its 10 s timeout fires
   under load. Differences of a row or two between runs are noise, not a change in the tool.
 
+## Where Python and JavaScript disagree (bench/python_only.py)
+
+recheck is the strongest baseline, but it analyses JavaScript's regex semantics by design.
+bench/python_only.py collects constructs where CPython's re and JavaScript differ in a way that
+decides whether a regex can backtrack catastrophically. Each one cites the CPython source or
+documentation for the behaviour (and the ECMAScript specification for the JavaScript side).
+Each runs through the bench's own per-regex pipeline: every tool's verdict, every tool's attack
+grown and timed in CPython under the case's call mode, and the measured label.
+
+    BENCH_MODULE=bench.python_only bash bench/run.sh    # writes bench/python_only.json
+    python3 -m bench.python_only --table                # the table below, from that file
+
+The constructs:
+- **Single-character alternatives** are merged into one class by sre_parse, so (\d|\w)+ runs
+  as [\d\w]+. Cases: (\d|\w)+, (?:a|[a-c])+, and (a|A)+ under IGNORECASE.
+- **The scoped flag (?i:...)**, Python syntax that recheck's JavaScript parser predates, around
+  the same merge.
+- **Case folding under IGNORECASE**: the Kelvin sign, the long s and the dotted capital I. CPython
+  folds them to k, s and i, so two arms that JavaScript's /i (without u) keeps apart overlap.
+- **Possessive quantifiers and atomic groups** (Python 3.11+), which JavaScript lacks. One case
+  shows they remove nested backtracking; another shows they do not remove re.search's restarts.
+- **A common prefix factored out of a branch**: (a|a)* runs as (a(?:|))*, and stays exponential.
+  This is the case a tool must handle to read sre's tree correctly.
+- **The call**: the same \s+$ under re.search (quadratic) and re.match (linear).
+
+Branch order is not a case: both engines are leftmost-first backtrackers and try arms in the
+same order.
+
+The second part of the file lists the published-vulnerable rows of both datasets on which
+recheck's answer, or hangproof's, is wrong for CPython. Wrong means one of:
+- flagged, but no tool's attack hangs the regex;
+- called clear, though another tool's attack hangs it;
+- no verdict on a regex that hangs;
+- its own attack does not hang a regex that another tool's attack hangs.
+
+The file counts both directions: rows where hangproof is right and recheck wrong, and rows where
+recheck is right and hangproof wrong. Safe-labelled rows never appear (see "Responsible
+disclosure").
+
+<!-- PYTHON_ONLY_TABLE: paste the output of python3 -m bench.python_only --table -->
+
 ## Responsible disclosure
 
 Some regexes that are not published vulnerabilities still make CPython's re run for 1 s or more
