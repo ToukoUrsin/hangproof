@@ -282,8 +282,9 @@ function notationHint(p) {
   let m = p.match(/^\/(.*)\/([a-z]*)$/s);
   // Only when it really looks like a literal: URL-path regexes such as /users/ are common in Python.
   if (m && (m[2] || m[1].startsWith("^") || m[1].endsWith("$"))) return { meant: m[1], why: "This looks like a JavaScript regex literal (/.../" + m[2] + ")." };
-  m = p.match(/^[rR]?(['"])(.*)\1$/s);
-  if (m) return { meant: /^[rR]/.test(p) ? m[2] : m[2].replace(/\\\\/g, "\\"), why: "This looks like a quoted Python string." };
+  // Only raw strings: a plain quoted pattern such as '[^']*' is a real regex for quoted text.
+  m = p.match(/^(?:[rR][bB]?|[bB][rR])(['"])(.*)\1$/s);
+  if (m) return { meant: m[2], why: "This looks like a Python raw string with its quotes." };
   if (/\\\\[dwsDWSbB.()\[\]+*?]/.test(p)) return { meant: p.replace(/\\\\/g, "\\"), why: "The backslashes look doubled, as in a non-raw string literal." };
   return null;
 }
