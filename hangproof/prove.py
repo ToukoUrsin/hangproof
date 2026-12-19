@@ -18,14 +18,13 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .model import Proof, Pump
+from .model import EXPONENTIAL, MODES, POLYNOMIAL, Proof, Pump
 
-MODES = ("search", "match", "fullmatch")
 # What the child can run: one call in a mode, every non-overlapping match
 # (what findall, finditer, sub and split see), or searches from later
 # positions (pattern.search(s, pos), where lookbehinds see before pos).
 CALLS = MODES + ("finditer", "search_from")
-KINDS = ("exponential", "polynomial")
+KINDS = (EXPONENTIAL, POLYNOMIAL)
 
 # Runs faster than this are dominated by timer resolution and interpreter
 # noise, so they say nothing about how the time grows.
@@ -83,6 +82,9 @@ class MatchRun:
     # "finditer" a tuple of those, for "search_from" one per start position.
     regs: tuple | None
     timed_out: bool = False
+    # The child process died (out of memory, killed from outside) before it
+    # answered: the call has no answer and no time, not even a lower bound.
+    crashed: bool = False
 
 
 class ChildMatcher:
@@ -143,6 +145,10 @@ class ChildMatcher:
             for _ in remaining:
                 wait = _wait_until(timeout_s, deadline)
                 line = self._read_line(wait) if wait > 0 else None
+                if line is _DIED:
+                    self.close()
+                    runs.append(MatchRun(0.0, None, timed_out=True, crashed=True))
+                    break
                 if line is None:
                     self.close()
                     if wait > 0:
@@ -155,9 +161,17 @@ class ChildMatcher:
         return runs
 
     def _send(self, request: list) -> None:
-        if self._process is None:
-            self._start()
-        self._process.stdin.write(json.dumps(request).encode("ascii") + b"\n")
+        """Hand the request to the child, starting a fresh one if it is gone."""
+        data = json.dumps(request).encode("ascii") + b"\n"
+        if self._process is not None:
+            try:
+                self._process.stdin.write(data)
+                self._process.stdin.flush()
+                return
+            except OSError:    # it died between requests: start another
+                self.close()
+        self._start()
+        self._process.stdin.write(data)
         self._process.stdin.flush()
 
     def _start(self) -> None:
@@ -171,17 +185,18 @@ class ChildMatcher:
                                         args=(self._process.stdout, self._answers))
         self._reader.start()
 
-    def _read_line(self, timeout_s: float) -> bytes | None:
-        """The next answer line, or None if none arrived within timeout_s."""
+    def _read_line(self, timeout_s: float):
+        """The next answer line; None if none arrived within timeout_s; _DIED
+        if the child's output ended, which means it died mid-request."""
         try:
             line = self._answers.get(timeout=max(timeout_s, 0.0))
         except queue.Empty:
             return None
-        if line is None:
-            code = self._process.wait()
-            self.close()
-            raise ChildProcessError(f"the matcher process exited with code {code} mid-request")
-        return line
+        return _DIED if line is None else line
+
+
+# What _read_line returns when the child's output ended before its answer.
+_DIED = object()
 
 
 def _wait_until(timeout_s: float, deadline: float | None) -> float:
@@ -240,6 +255,8 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
                 return None
             text = pump.attack(n)
             run = child.time(pattern, flags, mode, text, allowed)
+            if run.crashed:
+                return Run(n, len(text), 0.0, crashed=True)
             if run.timed_out:
                 deadline.note_kill(allowed, timeout_s)
             return Run(n, len(text), run.seconds, run.timed_out)
@@ -283,6 +300,7 @@ class Run:
     chars: int
     seconds: float
     killed: bool = False
+    crashed: bool = False    # the child died: no time at all, not even a lower bound
 
 
 def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float) -> list[Run]:
@@ -293,8 +311,8 @@ def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float)
         if run is None:
             break
         runs.append(run)
-        if run.seconds > budget_s:
-            break
+        if run.crashed or run.seconds > budget_s:
+            break   # past a crash (out of memory, say) a longer input will not fare better
     return runs
 
 
@@ -306,7 +324,7 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
     the proof anyway, so waiting for it would only cost time.
     """
     ceiling = OVERSHOOT_FACTOR * budget_s
-    if len(runs) < 2 or runs[-1].seconds <= budget_s:
+    if len(runs) < 2 or runs[-1].crashed or runs[-1].seconds <= budget_s:
         return []
     if not (runs[-1].killed or runs[-1].seconds > ceiling):
         return []
@@ -317,6 +335,8 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
         if run is None:
             break
         extra.append(run)
+        if run.crashed:
+            break
         if run.seconds <= budget_s:
             low = run.n
         elif run.killed or run.seconds > ceiling:
@@ -343,11 +363,16 @@ def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
     """The curve up to the proof run (completed runs only, by length), then the proof."""
     chosen = choose_proof_run(runs, budget_s)
     limit = math.inf if chosen is None else chosen.n
-    below = sorted((run for run in runs if not run.killed and run.n < limit), key=lambda run: run.n)
+    measured = [run for run in runs if not (run.killed or run.crashed)]
+    below = sorted((run for run in measured if run.n < limit), key=lambda run: run.n)
     curve = below + ([chosen] if chosen is not None else [])
     stopped_at = chosen.seconds if chosen is not None and chosen.killed else None
     growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in below],
                              len(pump.pump), stopped_at)
+    crashed = [run for run in runs if run.crashed]
+    if crashed:
+        growth += (f"; the timing process died on the {crashed[0].chars:,}-character input, "
+                   "so that run is not measured")
     return Proof(call=f"re.{mode}", curve=tuple((run.chars, run.seconds) for run in curve),
                  proven=chosen is not None, growth=growth, stopped=stopped_at is not None)
 
@@ -389,7 +414,7 @@ def pump_counts(kind: str, largest_n: int):
 
 
 def _next_count(kind: str, n: int) -> int:
-    if kind == "polynomial":
+    if kind == POLYNOMIAL:
         return n * 2
     if n < EXPONENTIAL_SINGLE_STEPS:
         return n + 1
@@ -406,7 +431,7 @@ def describe_growth(kind: str, curve, pump_chars: int, stopped_at: float | None 
     points = slow[-FIT_POINTS:]
     if len({chars for chars, _ in points}) < 2:
         text = f"too fast to fit (fewer than 2 runs over {NOISE_FLOOR_S * 1000:g} ms)"
-    elif kind == "exponential":
+    elif kind == EXPONENTIAL:
         text = f"x{exponential_ratio(points, pump_chars):.1f} per +{pump_chars} chars"
     else:
         text = f"~n^{polynomial_degree(points):.1f}"

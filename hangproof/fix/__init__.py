@@ -19,9 +19,9 @@ import math
 import time
 from dataclasses import dataclass, replace
 
-from ..generate import parse_tree
-from ..model import Fix
-from ..prove import MODES, ChildMatcher
+from ..sre_tree import parse_tree
+from ..model import MODES, Fix
+from ..prove import ChildMatcher
 from .rules import candidates
 from .verify import FAST_S, OutOfTime, Residual, Verifier
 from .writer import write_pattern
@@ -114,7 +114,7 @@ def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> Non
         if candidate in tried:
             continue
         tried.add(candidate)
-        fix = verifier.check(candidate, rewrite.how)
+        fix = verifier.check(candidate, rewrite.steps)
         if fix is None:
             continue
         if not fix.verified:

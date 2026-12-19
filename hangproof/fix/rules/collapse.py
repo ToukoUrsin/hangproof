@@ -11,10 +11,11 @@ from __future__ import annotations
 
 from re import _constants as C
 
-from ...generate import Tree, children, scoped_flags
+from ...sre_tree import Tree, children, scoped_flags, with_children
+from ...model import FixStep
 from ..firstchars import FirstSets
 from ..tree import BACKREFERENCES, Rewrite, contains_op, is_fixed_string, is_open_single_repeat, \
-    is_open_star, repeat_counts, with_children
+    is_open_star, repeat_counts
 from ..writer import write_node, write_sequence
 
 
@@ -25,9 +26,9 @@ def collapse_rewrite(tree: Tree) -> Rewrite | None:
     at both ends of a repeated body. Each rule says why it is exact."""
     collapser = _Collapser(tree)
     items = collapser.sequence(tree.items, tree.flags)
-    if not collapser.changed:
+    if not collapser.steps:
         return None
-    return Rewrite(items, "collapsed " + "; ".join(collapser.changed))
+    return Rewrite(items, tuple(collapser.steps))
 
 
 class _Collapser:
@@ -39,7 +40,7 @@ class _Collapser:
         # (X+)+ -> (X+) leaves the group's final text unchanged, but not the
         # texts it held on the way; only a backreference could observe those.
         self._has_backreferences = contains_op(tree.items, BACKREFERENCES)
-        self.changed: list[str] = []
+        self.steps: list[FixStep] = []
 
     def sequence(self, items, flags: int) -> list:
         rebuilt: list = []
@@ -69,8 +70,8 @@ class _Collapser:
             if self._folds(star, optional, again, flags):
                 body = optional[1][2]
                 replacement = (C.MAX_REPEAT, (0, 1, body + [star]))
-                self.changed.append(f"{write_sequence([star, optional, again], self._names)} -> "
-                                    f"{write_sequence([star, replacement], self._names)}")
+                self._record("fold optional", [star, optional, again], [star, replacement],
+                             "what is optional cannot start inside the run of the star")
                 folded[index + 1:index + 3] = [replacement]
             index += 1
         return folded
@@ -114,7 +115,8 @@ class _Collapser:
                 unique.append(alternative)
         if len(unique) < len(alternatives):
             before = write_node(C.BRANCH, branch_av, self._names)
-            self.changed.append(f"duplicate alternative {before} -> {self._alternatives_text(unique)}")
+            self.steps.append(FixStep("duplicate alternative", before, self._alternatives_text(unique),
+                                      "a copy is only tried after an identical alternative failed"))
         return unique
 
     def _drop_shadowed(self, alternatives: list, flags: int) -> list:
@@ -140,8 +142,9 @@ class _Collapser:
                 index += 1
                 continue
             dropped = kept.pop(index)
-            self.changed.append(f"alternative {write_sequence(dropped, self._names) or '(empty)'} "
-                                f"dropped: {write_sequence(shadow, self._names)} matches the same text")
+            self.steps.append(FixStep("shadowed alternative",
+                                      write_sequence(dropped, self._names) or "(empty)", "(dropped)",
+                                      f"{write_sequence(shadow, self._names)} matches the same text"))
         return kept
 
     def _shadow_of(self, alternatives: list, index: int, flags: int) -> list | None:
@@ -192,8 +195,13 @@ class _Collapser:
         if middle_first is None or nullable or middle_first & star_class:
             return [node]
         hoisted = [body[0], (C.MAX_REPEAT, (low, high, body[1:]))]
-        self.changed.append(f"{write_node(*node, self._names)} -> {write_sequence(hoisted, self._names)}")
+        self._record("hoist", [node], hoisted,
+                     "the next round cannot start inside the run, so one star is enough")
         return hoisted
+
+    def _record(self, rule: str, before: list, after: list, reason: str) -> None:
+        self.steps.append(FixStep(rule, write_sequence(before, self._names),
+                                  write_sequence(after, self._names), reason))
 
     def _alternatives_text(self, alternatives: list) -> str:
         if len(alternatives) > 1:
@@ -219,7 +227,8 @@ class _Collapser:
             collapsed = inner
         else:
             return node
-        self.changed.append(f"{write_node(*node, self._names)} -> {write_node(*collapsed, self._names)}")
+        self._record("nested repeat", [node], [collapsed],
+                     "a run of one class is the same text however it is cut into rounds")
         return collapsed
 
     def _is_repeatable_group(self, node) -> bool:
@@ -259,6 +268,6 @@ class _Collapser:
         (low1, high1, body), (low2, high2, _) = repeat_counts(first), repeat_counts(second)
         high = C.MAXREPEAT if C.MAXREPEAT in (high1, high2) else high1 + high2
         merged = (C.MAX_REPEAT, (low1 + low2, high, body))
-        self.changed.append(f"{write_sequence([first, second], self._names)} -> "
-                            f"{write_node(*merged, self._names)}")
+        self._record("adjacent repeats", [first, second], [merged],
+                     "two repeats of one class match what one repeat of both counts does")
         return merged

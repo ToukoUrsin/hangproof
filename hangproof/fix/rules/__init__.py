@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import partial
 
-from ...generate import Tree
+from ...sre_tree import Tree
 from ..tree import Rewrite
 from .atomic import atomic_rewrites
 from .collapse import collapse_rewrite
@@ -40,14 +40,14 @@ def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     because the guard's proof relies on the leading repeat still trying
     every count.
     """
-    current, hows = tree, []
-    steps = (collapse_rewrite, partial(search_start_rewrite, mode=mode),
+    current, applied = tree, []
+    rules = (collapse_rewrite, partial(search_start_rewrite, mode=mode),
              partial(first_delimiter_rewrite, mode=mode), possessive_rewrite)
-    for step in steps:
-        rewrite = step(current)
+    for rule in rules:
+        rewrite = rule(current)
         if rewrite is not None:
             current = replace(current, items=rewrite.items)
-            hows.append(rewrite.how)
-    if len(hows) < 2:
+            applied.append(rewrite)
+    if len(applied) < 2:
         return None
-    return Rewrite(current.items, "; then ".join(hows))
+    return Rewrite(current.items, tuple(step for rewrite in applied for step in rewrite.steps))

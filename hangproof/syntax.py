@@ -27,6 +27,8 @@ from functools import lru_cache
 from re import _casefix, _parser
 from re import _constants as sre
 
+from .notes import Notes
+
 # Zero-width assertions, named by the condition they test at one index of
 # the subject string. The automaton treats them as gates on its edges.
 START = "\\A"               # index 0 only (\A, and ^ without MULTILINE)
@@ -38,13 +40,16 @@ BOUNDARY = "\\b"
 NON_BOUNDARY = "\\B"
 UNKNOWN = "unknown"         # backreferences, and lookarounds we cannot evaluate: assumed to pass
 
+# Repeat.kind
+GREEDY, LAZY, POSSESSIVE = "greedy", "lazy", "possessive"
+
 _ASCII_SPACE = " \t\n\r\f\v"
 _CATEGORIES = {
     sre.CATEGORY_DIGIT: ("digit", False), sre.CATEGORY_NOT_DIGIT: ("digit", True),
     sre.CATEGORY_WORD: ("word", False), sre.CATEGORY_NOT_WORD: ("word", True),
     sre.CATEGORY_SPACE: ("space", False), sre.CATEGORY_NOT_SPACE: ("space", True),
 }
-_CATEGORY_TEXT = {("digit", False): r"\d", ("digit", True): r"\D", ("word", False): r"\w",
+CATEGORY_TEXT = {("digit", False): r"\d", ("digit", True): r"\D", ("word", False): r"\w",
                   ("word", True): r"\W", ("space", False): r"\s", ("space", True): r"\S"}
 
 
@@ -163,7 +168,7 @@ def _compiled(charset: CharSet) -> re.Pattern:
         elif item[0] == "range":
             parts.append(f"{re.escape(chr(item[1]))}-{re.escape(chr(item[2]))}")
         else:
-            parts.append(_CATEGORY_TEXT[item[1], item[2]])
+            parts.append(CATEGORY_TEXT[item[1], item[2]])
     return re.compile("[" + ("^" if charset.negated else "") + "".join(parts) + "]", flags)
 
 
@@ -193,7 +198,7 @@ class Repeat:
     body: object
     lo: int
     hi: int | None             # None = unbounded
-    kind: str                  # "greedy", "lazy" or "possessive"
+    kind: str                  # GREEDY, LAZY or POSSESSIVE
 
 
 @dataclass(frozen=True)
@@ -245,7 +250,14 @@ def parse(pattern: str, flags: int = 0) -> Parsed:
     tree = _parser.parse(pattern, flags)
     converter = _Converter()
     root = converter.sequence(tree, tree.state.flags)
-    return Parsed(root, tree.state.flags, tuple(converter.unsupported), tuple(converter.notes))
+    return Parsed(root, tree.state.flags, converter.unsupported.as_tuple(),
+                  converter.notes.as_tuple())
+
+
+def charset_of(op, av, flags: int) -> CharSet:
+    """The CharSet of one re._parser character item (LITERAL, NOT_LITERAL, ANY
+    or IN) under flags: the one place that decides what such an item accepts."""
+    return _Converter().charset(op, av, flags)
 
 
 def _require_compilable(pattern: str, flags: int) -> None:
@@ -270,16 +282,8 @@ class _Converter:
     """Walks re._parser's (opcode, argument) lists and builds the node tree."""
 
     def __init__(self) -> None:
-        self.unsupported: list[str] = []
-        self.notes: list[str] = []
-
-    def _note(self, message: str) -> None:
-        if message not in self.notes:
-            self.notes.append(message)
-
-    def _unsupported(self, message: str) -> None:
-        if message not in self.unsupported:
-            self.unsupported.append(message)
+        self.unsupported = Notes()
+        self.notes = Notes()
 
     def sequence(self, subpattern, flags: int):
         parts = tuple(self.item(op, av, flags) for op, av in subpattern)
@@ -302,15 +306,15 @@ class _Converter:
         if op in (sre.ASSERT, sre.ASSERT_NOT):
             return self.lookaround(op, av, flags)
         if op is sre.GROUPREF:
-            self._unsupported(f"backreference \\{av}: what it matches depends on the input")
+            self.unsupported.add(f"backreference \\{av}: what it matches depends on the input")
             return Backref(av)
         if op is sre.GROUPREF_EXISTS:
             group, yes, no = av
-            self._unsupported(f"conditional (?({group})...): "
-                              f"which branch runs depends on the input")
+            self.unsupported.add(f"conditional (?({group})...): "
+                                 f"which branch runs depends on the input")
             no_branch = self.sequence(no, flags) if no else None
             return Conditional(group, self.sequence(yes, flags), no_branch)
-        self._unsupported(f"construct {op} is not analysed")
+        self.unsupported.add(f"construct {op} is not analysed")
         return Assertion(UNKNOWN, str(op))
 
     def charset(self, op, av, flags: int) -> CharSet:
@@ -323,7 +327,7 @@ class _Converter:
         if op is sre.ANY:
             if flags & sre.SRE_FLAG_DOTALL:
                 return CharSet((), True, False, ascii_only, "(?s:.)")
-            return CharSet((("char", 10),), True, False, ascii_only, ".")
+            return CharSet((("char", ord("\n")),), True, False, ascii_only, ".")
         return self.char_class(av, ignorecase, ascii_only)
 
     def char_class(self, av, ignorecase: bool, ascii_only: bool) -> CharSet:
@@ -340,9 +344,9 @@ class _Converter:
             elif op is sre.CATEGORY:
                 name, cat_negated = _CATEGORIES[arg]
                 items.append(("category", name, cat_negated))
-                texts.append(_CATEGORY_TEXT[name, cat_negated])
+                texts.append(CATEGORY_TEXT[name, cat_negated])
             else:
-                self._unsupported(f"character class item {op} is not analysed")
+                self.unsupported.add(f"character class item {op} is not analysed")
         if len(items) == 1 and items[0][0] == "category" and not negated:
             text = texts[0]
         else:
@@ -351,7 +355,7 @@ class _Converter:
 
     def repeat(self, op, av, flags: int) -> Repeat:
         lo, hi, body = av
-        kind = {sre.MAX_REPEAT: "greedy", sre.MIN_REPEAT: "lazy"}.get(op, "possessive")
+        kind = {sre.MAX_REPEAT: GREEDY, sre.MIN_REPEAT: LAZY}.get(op, POSSESSIVE)
         return Repeat(self.sequence(body, flags), lo, None if hi == sre.MAXREPEAT else hi, kind)
 
     def anchor(self, at, flags: int) -> Assertion:
@@ -364,8 +368,8 @@ class _Converter:
             return Assertion(LINE_END if multiline else END, "$")
         if at is sre.AT_END_STRING:
             return Assertion(STRICT_END, "\\Z")
-        self._note("\\b and \\B are assumed to pass while looking for pumps; "
-                   "attack strings are then checked against their exact meaning")
+        self.notes.add("\\b and \\B are assumed to pass while looking for pumps; "
+                       "attack strings are then checked against their exact meaning")
         if at is sre.AT_BOUNDARY:
             return Assertion(BOUNDARY, "\\b")
         return Assertion(NON_BOUNDARY, "\\B")
@@ -373,14 +377,14 @@ class _Converter:
     def lookaround(self, op, av, flags: int) -> Look:
         direction, body = av
         if direction == 1:
-            self._note("lookaheads run as separate atomic sub-matches: their bodies are analysed "
-                       "on their own; while looking for pumps the main pattern assumes they "
-                       "pass, and attack strings are then checked against them exactly")
+            self.notes.add("lookaheads run as separate atomic sub-matches: their bodies are analysed "
+                           "on their own; while looking for pumps the main pattern assumes they "
+                           "pass, and attack strings are then checked against them exactly")
             width = 0
         else:
-            self._note("lookbehind bodies have a fixed width in Python, so they cost constant "
-                       "time per try; while looking for pumps they are assumed to pass, and "
-                       "attack strings are then checked against them exactly")
+            self.notes.add("lookbehind bodies have a fixed width in Python, so they cost constant "
+                           "time per try; while looking for pumps they are assumed to pass, and "
+                           "attack strings are then checked against them exactly")
             width = body.getwidth()[0]
         return Look(self.sequence(body, flags), direction == 1, op is sre.ASSERT_NOT, width)
 
@@ -457,5 +461,5 @@ def _render_repeat(node: Repeat) -> str:
         quantifier = f"{{{node.lo}}}"
     else:
         quantifier = f"{{{node.lo},{'' if node.hi is None else node.hi}}}"
-    suffix = {"greedy": "", "lazy": "?", "possessive": "+"}[node.kind]
+    suffix = {GREEDY: "", LAZY: "?", POSSESSIVE: "+"}[node.kind]
     return body + quantifier + suffix

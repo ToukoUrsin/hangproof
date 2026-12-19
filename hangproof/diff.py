@@ -15,7 +15,7 @@ import re
 import tokenize
 from dataclasses import dataclass
 
-from hangproof.model import Result, Verdict
+from .model import Result, Verdict
 
 # A string literal's start: an optional prefix, then the quotes it opens with.
 _LITERAL_START = re.compile(r"(?P<prefix>[rRuU]?)(?P<quote>'''|\"\"\"|'|\")")

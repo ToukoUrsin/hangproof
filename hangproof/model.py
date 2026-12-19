@@ -9,6 +9,15 @@ import enum
 from dataclasses import dataclass, field
 
 
+# The three calls whose matching an analysis is about: re.search, re.match and
+# re.fullmatch. Every module that takes a mode checks it against this tuple.
+MODES = ("search", "match", "fullmatch")
+
+# Pump.kind. Plain strings, so that results serialise to the same JSON.
+EXPONENTIAL = "exponential"
+POLYNOMIAL = "polynomial"
+
+
 class Verdict(str, enum.Enum):
     SAFE = "safe"
     CAN_HANG = "can-hang"            # static finding; no measured proof (yet)
@@ -19,7 +28,7 @@ class Verdict(str, enum.Enum):
 
 @dataclass(frozen=True)
 class Pump:
-    kind: str                 # "exponential" or "polynomial"
+    kind: str                 # EXPONENTIAL or POLYNOMIAL
     degree: int | None        # polynomial degree k (time ~ n^k); None for exponential
     prefix: str
     pump: str
@@ -42,6 +51,17 @@ class Proof:
 
 
 @dataclass(frozen=True)
+class FixStep:
+    """One change a rewrite made: the rule, the part of the pattern it changed,
+    what that part became, and why the change keeps meaning (empty for the
+    atomic group, which rests on the differential test alone)."""
+    rule: str
+    before: str
+    after: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class Fix:
     pattern: str
     how: str
@@ -60,10 +80,15 @@ class Fix:
     # matches, as findall, sub and split see them) and "search_from" (search
     # starting at later positions). A rewrite is a drop-in only for these.
     verified_for: tuple[str, ...] = ()
+    # The changes, in order; how is their text plus the verifier's remarks.
+    steps: tuple[FixStep, ...] = ()
+    # Why the agreement is too little evidence (too few decided strings, or an
+    # original that could not answer); the counts above stay the real ones.
+    shortfall: str | None = None
 
     @property
     def verified(self) -> bool:
-        return self.disagreed == 0 and self.agreed > 0
+        return self.disagreed == 0 and self.agreed > 0 and self.shortfall is None
 
 
 @dataclass(frozen=True)

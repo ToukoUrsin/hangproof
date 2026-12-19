@@ -15,6 +15,7 @@ from re import _parser
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from hangproof import ambiguity, fix, nfa, prove, syntax  # noqa: E402
+from hangproof.budget import Budget  # noqa: E402
 from hangproof.paths import Paths  # noqa: E402
 
 EXAMPLES = [(r"^(\w+\s?)*$", "fullmatch"), (r"\s+$", "search")]
@@ -95,7 +96,7 @@ def show_checks(finder, pump):
 def walk(pattern, mode):
     print(f"\n\n######## {pattern!r} under re.{mode}")
     parsed = show_parse(pattern)
-    budget = nfa.Budget(ambiguity.DEFAULT_WORK_LIMIT, ambiguity.TIME_SAFETY_NET_S)
+    budget = Budget(ambiguity.DEFAULT_WORK_LIMIT, ambiguity.TIME_SAFETY_NET_S)
     automaton = nfa.build(parsed, mode == "search", budget)
     show_automaton(automaton)
     finder = TracingFinder(automaton, mode, budget)

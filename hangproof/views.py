@@ -13,37 +13,24 @@ rule (a++)+$ would look exponential; with it, it is not.
 """
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass
 from functools import reduce
+from typing import NamedTuple
 
-from .nfa import NFA, Budget
+from .budget import Budget
+from .nfa import ATOMIC, NFA
 from .paths import Paths
 
 
-def shortest_path(source, goal, neighbours, limit: int,
-                  budget: Budget) -> tuple[int, ...] | None:
-    """Breadth-first search for the shortest word leading from source to goal,
-    as one character set per step; neighbours(state) yields (character set,
-    next state). None when goal is not found within limit states."""
-    parents = {source: None}
-    queue = deque([source])
-    while queue:
-        budget.check()
-        state = queue.popleft()
-        if state == goal:
-            letters = []
-            while parents[state] is not None:
-                state, mask = parents[state]
-                letters.append(mask)
-            return tuple(reversed(letters))
-        for mask, nxt in neighbours(state):
-            if nxt not in parents:
-                if len(parents) >= limit:
-                    return None
-                parents[nxt] = (state, mask)
-                queue.append(nxt)
-    return None
+class Step(NamedTuple):
+    """One way the runs of a product state read one more character."""
+    mask: int      # the characters they can all read
+    state: tuple   # where the runs stand afterwards
+    twin: bool     # two runs on one position took one edge by two different parses
+
+# building a successor tuple (and checking it for twins) costs a few times
+# more than looking at an edge
+TUPLE_COST = 4
 
 
 def _members(bits: int) -> set[int]:
@@ -53,51 +40,6 @@ def _members(bits: int) -> set[int]:
         low = bits & -bits
         found.add(low.bit_length() - 1)
         bits ^= low
-    return found
-
-
-def components(nodes, successors, budget: Budget) -> list[list]:
-    """Strongly connected components (iterative Tarjan, so deep automata cannot
-    overflow the stack), sinks first."""
-    index, low, on_stack, stack, found = {}, {}, set(), [], []
-
-    def visit(node):
-        following = list(successors(node))
-        budget.spend(1 + len(following))
-        return iter(following)
-
-    for root in nodes:
-        if root in index:
-            continue
-        index[root] = low[root] = len(index)
-        stack.append(root)
-        on_stack.add(root)
-        work = [(root, visit(root))]
-        while work:
-            node, pending = work[-1]
-            for nxt in pending:
-                if nxt not in index:
-                    index[nxt] = low[nxt] = len(index)
-                    stack.append(nxt)
-                    on_stack.add(nxt)
-                    work.append((nxt, visit(nxt)))
-                    break
-                if nxt in on_stack:
-                    low[node] = min(low[node], index[nxt])
-            else:
-                work.pop()
-                if work:
-                    parent = work[-1][0]
-                    low[parent] = min(low[parent], low[node])
-                if low[node] == index[node]:
-                    component = []
-                    while True:
-                        member = stack.pop()
-                        on_stack.discard(member)
-                        component.append(member)
-                        if member == node:
-                            break
-                    found.append(component)
     return found
 
 
@@ -136,13 +78,14 @@ class View:
         self.edges = {x: self._edges_from(x) for x in self.universe}
         self.moves = {x: [e for e in edges if e.target not in self.dead]
                       for x, edges in self.edges.items()}
-        self._targets: dict[tuple, int] = {}
+        self._target_bits: dict[tuple, int] = {}
+        self._gated_edges: dict[int, list[Edge]] = {}
 
     def _atomic_group(self, x: int) -> int | None:
         """The atomic group directly inside this view that contains x, if any."""
         scopes = self.nfa.positions[x].scopes
         depth = len(self.nfa.scopes[self.scope].path)
-        if len(scopes) > depth and self.nfa.scopes[scopes[depth]].kind == "atomic":
+        if len(scopes) > depth and self.nfa.scopes[scopes[depth]].kind == ATOMIC:
             return scopes[depth]
         return None
 
@@ -169,19 +112,15 @@ class View:
         return found
 
     def successors(self, state: tuple, mask: int = -1,
-                   through_dead: bool = False) -> list[tuple[int, tuple, bool]]:
-        """Every way the runs in state can read one more character together:
-        (characters, next state, twin), where twin marks two runs on one
-        position taking the same edge by two different parses. through_dead
-        also steps onto positions where the match may end, which is right for
-        exploring what is reachable but not for pumping. Charged to the
-        budget by the edges looked at, which is what it costs."""
-        self._steps = self.edges if through_dead else self.moves
-        self._edges_seen = 0
-        found = list(self._extend(state, 0, mask, []))
-        # building a successor tuple (and checking it for twins) costs a few
-        # times more than looking at an edge
-        self.budget.spend(1 + self._edges_seen + 4 * len(found))
+                   through_dead: bool = False) -> list[Step]:
+        """Every way the runs in state can read one more character together.
+        through_dead also steps onto positions where the match may end, which
+        is right for exploring what is reachable but not for pumping. Charged
+        to the budget by the edges looked at, which is what it costs."""
+        steps = self.edges if through_dead else self.moves
+        looked_at: list[int] = []
+        found = list(self._extend(state, 0, mask, [], steps, looked_at))
+        self.budget.spend(1 + sum(looked_at) + TUPLE_COST * len(found))
         return found
 
     @property
@@ -208,26 +147,29 @@ class View:
         set (cached): in a*a*...a* every position has hundreds of edges, and
         set unions of them were the cost of every simulation step."""
         key = (x, bit, live_only, plain_only)
-        if key not in self._targets:
+        if key not in self._target_bits:
             edges = self.moves.get(x, ()) if live_only else self.edges[x]
             found = 0
             for edge in edges:
                 if edge.mask & bit and not (plain_only and edge.paths.gates):
                     found |= 1 << edge.target
-            self._targets[key] = found
-        return self._targets[key]
+            self._target_bits[key] = found
+        return self._target_bits[key]
 
-    def _extend(self, state: tuple, i: int, mask: int, picks: list):
+    def _extend(self, state: tuple, i: int, mask: int, picks: list, steps: dict,
+                looked_at: list[int]):
+        """Choose an edge for run i, then for the runs after it; looked_at
+        collects how many edges were looked at, for the budget."""
         if i == len(state):
-            yield mask, tuple(edge.target for edge in picks), self._twin(state, picks)
+            yield Step(mask, tuple(edge.target for edge in picks), self._twin(state, picks))
             return
-        moves = self._steps.get(state[i], ())
-        self._edges_seen += len(moves)
+        moves = steps.get(state[i], ())
+        looked_at.append(len(moves))
         for edge in moves:
             narrowed = mask & edge.mask
             if narrowed and self._consistent(state, picks, i, edge):
                 picks.append(edge)
-                yield from self._extend(state, i + 1, narrowed, picks)
+                yield from self._extend(state, i + 1, narrowed, picks, steps, looked_at)
                 picks.pop()
 
     def _consistent(self, state: tuple, picks: list, i: int, edge: Edge) -> bool:
@@ -275,10 +217,9 @@ class View:
 
     def _gated(self, x: int) -> list[Edge]:
         """x's edges that cross an assertion: those are evaluated one by one."""
-        key = (x, "gated")
-        if key not in self._targets:
-            self._targets[key] = [edge for edge in self.edges[x] if edge.paths.gates]
-        return self._targets[key]
+        if x not in self._gated_edges:
+            self._gated_edges[x] = [edge for edge in self.edges[x] if edge.paths.gates]
+        return self._gated_edges[x]
 
     def parses(self, edge: Edge, subject: str, index: int) -> int:
         """Parses along edge whose assertions hold at index: never more than the

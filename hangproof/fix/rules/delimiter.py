@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from re import _constants as C
 
-from ...generate import SINGLE_CHARACTER_OPS, Tree
+from ...sre_tree import SINGLE_CHARACTER_OPS, Tree
+from ...model import FixStep
 from ..firstchars import FirstSets
 from ..tree import BACKREFERENCES, Rewrite, contains_op, flatten_groups, is_single_character
 from ..writer import write_node, write_sequence
@@ -39,9 +40,9 @@ def first_delimiter_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     """
     writer = _DelimiterWriter(tree, mode)
     items = writer.sequence(tree.items, tree.flags, [])
-    if not writer.changed:
+    if not writer.steps:
         return None
-    return Rewrite(items, "; ".join(writer.changed))
+    return Rewrite(items, tuple(writer.steps))
 
 
 class _DelimiterWriter:
@@ -52,7 +53,7 @@ class _DelimiterWriter:
         self._names = tree.group_names
         self._mode = mode
         self._has_backreferences = contains_op(tree.items, BACKREFERENCES)
-        self.changed: list[str] = []
+        self.steps: list[FixStep] = []
 
     def sequence(self, items, flags: int, continuation: list) -> list:
         """items rebuilt; continuation is everything after them to the end of the pattern."""
@@ -92,9 +93,11 @@ class _DelimiterWriter:
         low, _, body = av
         minimum = [] if low == 0 else body if low == 1 else [(C.MAX_REPEAT, (low, low, body))]
         scan = [(C.POSSESSIVE_REPEAT, (0, C.MAXREPEAT, _without(body[0], delimiter, flags)))]
-        self.changed.append(f"lazy {write_node(op, av, self._names)} stops at the first "
-                            f"{write_node(*delimiter, self._names)}: -> "
-                            f"{write_sequence(minimum + scan, self._names)}")
+        stop = write_node(*delimiter, self._names)
+        self.steps.append(FixStep("first delimiter", write_node(op, av, self._names),
+                                  write_sequence(minimum + scan, self._names),
+                                  f"what follows cannot match after a later {stop} "
+                                  f"unless it matches after the first"))
         return minimum + scan
 
 

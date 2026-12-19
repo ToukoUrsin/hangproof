@@ -21,7 +21,8 @@ from re import _casefix
 
 from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
 from hangproof.attacks import AttackBuilder
-from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, Budget, build
+from hangproof.budget import Budget
+from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, build
 from hangproof.prove import ChildMatcher
 from hangproof.syntax import InvalidPattern, case_variants, parse, render
 from hangproof.views import View

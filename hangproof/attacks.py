@@ -25,10 +25,13 @@ from __future__ import annotations
 import math
 from collections import deque
 from functools import reduce
+from typing import NamedTuple
 
 from . import syntax
-from .model import Pump
-from .nfa import NFA, START, TOP_SCOPE, Budget
+from .budget import Budget
+from .model import POLYNOMIAL, Pump
+from .nfa import ATOMIC, NFA, START, TOP_SCOPE
+from .notes import Notes
 from .paths import Paths
 from .views import View
 
@@ -44,19 +47,49 @@ GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
 SUPERLINEAR = 1.5          # log2 of the growth when n doubles: 1 is linear, 2 quadratic
 
 
+class Confirmed(NamedTuple):
+    """A pump that survived the checks, and whether its attack makes the match fail."""
+    pump: Pump
+    fails: bool
+    position: int   # where the pump starts in the automaton
+
+
+class Attack(NamedTuple):
+    prefix: str
+    suffix: str
+
+
+class Explored(NamedTuple):
+    """Strings found by a breadth-first search, one per distinct state."""
+    strings: list[str]
+    complete: bool   # every distinct state was found within the limit
+
+
+class Work(NamedTuple):
+    """The automaton's runs on one subject, summed over every index."""
+    total: int
+    succeeded: int
+    reached: bool    # some run stood on the pump's position after the prefix
+
+
+class Growth(NamedTuple):
+    log2_ratio: float   # how much the run count grows when the pumps double
+    reached: bool
+
+
 class AttackBuilder:
     """Confirms and spells pumps for one analysis; caches the leads and the
     endings it explores, which depend only on the automaton."""
 
     def __init__(self, automaton: NFA, mode: str, budget: Budget, top_view: View,
-                 notes: list[str]) -> None:
+                 notes: Notes) -> None:
         self.automaton = automaton
         self.mode = mode
         self.budget = budget
         self.top_view = top_view
         self.notes = notes
-        self._lead_cache: tuple[list[str], bool] | None = None
-        self._ending_cache: dict[tuple, tuple[list[str], bool]] = {}
+        self._lead_cache: Explored | None = None
+        self._ending_cache: dict[tuple, Explored] = {}
         self._prefix_cache: dict[tuple[int, int], str | None] = {}
         self.killers = self._distinct_characters()
         self.readable = sorted(self.killers, key=automaton.alphabet.index)
@@ -81,9 +114,9 @@ class AttackBuilder:
         return list(chosen.values())
 
     def confirm(self, view: View, kind: str, degree: int | None, position: int,
-                 word: tuple[int, ...], where: str) -> tuple[Pump, bool] | None:
-        """(the candidate as a Pump, whether its attack makes the match fail),
-        or None if it is dropped.
+                 word: tuple[int, ...], where: str) -> Confirmed | None:
+        """The candidate as a Pump, and whether its attack makes the match
+        fail; None if it is dropped.
 
         It is dropped only when the growth check reached the pump and saw the
         work grow linearly under every spelling: a pump no attack string
@@ -100,25 +133,27 @@ class AttackBuilder:
             attack = self._failing_attack(view, position, prefix, spelling)
             claimed = degree
             if self.automaton.assertions:
-                growth, reached_here = self._growth(view, position, attack[0] if attack else prefix,
-                                                    spelling)
-                reached = reached or reached_here
-                if kind == "polynomial":
-                    claimed = min(degree, round(growth))
-                if growth < SUPERLINEAR or (kind == "polynomial" and claimed < 2):
+                growth = self._growth(view, position, attack.prefix if attack else prefix,
+                                      spelling)
+                reached = reached or growth.reached
+                if kind == POLYNOMIAL:
+                    claimed = min(degree, round(growth.log2_ratio))
+                if growth.log2_ratio < SUPERLINEAR or (kind == POLYNOMIAL and claimed < 2):
                     continue
             if attack is not None:
-                return Pump(kind, claimed, attack[0], spelling, attack[1], where), True
+                pump = Pump(kind, claimed, attack.prefix, spelling, attack.suffix, where)
+                return Confirmed(pump, True, position)
             if unconfirmed is None:
                 unconfirmed = Pump(kind, claimed, prefix, spelling, self.killers[0], where)
         if unconfirmed is not None:
-            return unconfirmed, False
+            return Confirmed(unconfirmed, False, position)
         if not reached:
-            self._note(f"kept the pump {self.spell(word)!r} at {where} as a static finding: no "
-                       f"attack string reached it, so its growth could not be measured")
-            return Pump(kind, degree, prefix, self.spell(word), self.killers[0], where), False
-        self._note(f"dropped the pump {self.spell(word)!r} at {where}: with assertions "
-                   f"evaluated, the work grows only linearly however it is spelled")
+            self.notes.add(f"kept the pump {self.spell(word)!r} at {where} as a static finding: "
+                           f"no attack string reached it, so its growth could not be measured")
+            pump = Pump(kind, degree, prefix, self.spell(word), self.killers[0], where)
+            return Confirmed(pump, False, position)
+        self.notes.add(f"dropped the pump {self.spell(word)!r} at {where}: with assertions "
+                       f"evaluated, the work grows only linearly however it is spelled")
         return None
 
     def committed_growth(self, view: View, position: int, pump: Pump) -> float:
@@ -126,9 +161,9 @@ class AttackBuilder:
         a possessive repeat does). Not an upper bound, so it never drops a
         pump; it only ranks confirmed ones: a pump that grows only because the
         count lets an atomic group exit everywhere is a weak attack."""
-        if not any(scope.kind == "atomic" for scope in self.automaton.scopes):
+        if not any(scope.kind == ATOMIC for scope in self.automaton.scopes):
             return 0.0   # only atomic groups make the two counts differ
-        return self._growth(view, position, pump.prefix, pump.pump, commit=True)[0]
+        return self._growth(view, position, pump.prefix, pump.pump, commit=True).log2_ratio
 
     def scan_is_idle(self, component: frozenset, word: tuple[int, ...]) -> bool:
         """Whether the search scan adds no degree to this chain.
@@ -151,8 +186,8 @@ class AttackBuilder:
         if not complete or not all(self._first_start_wins(spelling, lead)
                                    for spelling in spellings for lead in leads[1:]):
             return False
-        self._note(f"re.search succeeds before reaching {self.spell(word)!r} * n whatever "
-                   f"surrounds it, so trying later starts adds nothing")
+        self.notes.add(f"re.search succeeds before reaching {self.spell(word)!r} * n whatever "
+                       f"surrounds it, so trying later starts adds nothing")
         return True
 
     def _first_start_wins(self, spelling: str, lead: str) -> bool:
@@ -256,7 +291,7 @@ class AttackBuilder:
         return "".join(reversed(letters))
 
     def _failing_attack(self, view: View, position: int, prefix: str,
-                        word: str) -> tuple[str, str] | None:
+                        word: str) -> Attack | None:
         r"""(prefix, suffix) such that no run succeeds on prefix + word * n + suffix,
         so the matcher has to backtrack through every parse before giving up.
 
@@ -273,7 +308,7 @@ class AttackBuilder:
                 continue
             for ending in self._endings_cheapest_first(view, alive, body):
                 if not self._succeeds_from(view, alive, body, ending):
-                    return lead + prefix, ending
+                    return Attack(lead + prefix, ending)
         return None
 
     def _leads_cheapest_first(self, view: View):
@@ -281,26 +316,27 @@ class AttackBuilder:
         leads costs a search of its own."""
         yield ""
         if view.scope == TOP_SCOPE:
-            yield from self._leads()[0][1:]
+            yield from self._leads().strings[1:]
 
     def _endings_cheapest_first(self, view: View, alive: set[int], body: str):
         """Single characters and the end of the text first, then the longer
         endings of _endings, which cost a search of their own."""
         yield from self.killers
         yield ""
-        yield from (ending for ending in self._endings(view, alive, body)[0] if len(ending) > 1)
+        yield from (ending for ending in self._endings(view, alive, body).strings
+                    if len(ending) > 1)
 
     def slow_attack(self, view: View, position: int, pump: Pump) -> Pump:
         """The unconfirmed pump with the ending most likely to keep the matcher
         busy (see _likeliest_slow_attack); worked out only for a pump that is
         reported, since it costs a run count per ending."""
-        self._note(f"no prefix and suffix make the match fail around {pump.pump!r} * n in "
-                   f"the model; the matcher may succeed before backtracking through every parse")
-        prefix, ending = self._likeliest_slow_attack(view, position, pump.prefix, pump.pump)
-        return Pump(pump.kind, pump.degree, prefix, pump.pump, ending, pump.where)
+        self.notes.add(f"no prefix and suffix make the match fail around {pump.pump!r} * n in "
+                       f"the model; the matcher may succeed before backtracking through every parse")
+        attack = self._likeliest_slow_attack(view, position, pump.prefix, pump.pump)
+        return Pump(pump.kind, pump.degree, attack.prefix, pump.pump, attack.suffix, pump.where)
 
     def _likeliest_slow_attack(self, view: View, position: int, prefix: str,
-                               word: str) -> tuple[str, str]:
+                               word: str) -> Attack:
         r"""When every ending lets the match succeed, the matcher still hangs if
         it meets the success late: choose the ending with the most runs per
         successful run (counted with assertions evaluated), so that the
@@ -309,7 +345,7 @@ class AttackBuilder:
         succeeds, where "!" lets every split succeed at once."""
         checked = prefix + word * FAILURE_CHECK_PUMPS
         alive = self._alive_after(view, position, prefix, checked)
-        explored = self._endings(view, alive, checked)[0] if alive is not None else []
+        explored = self._endings(view, alive, checked).strings if alive is not None else []
         # one ending per state is enough to decide failure, not to rank: "a"
         # and "/a" leave the same positions alive but kill different runs
         singles = list(dict.fromkeys(self.killers + [e for e in explored if len(e) == 1]))
@@ -318,27 +354,27 @@ class AttackBuilder:
         body = prefix + word * GROWTH_PUMPS
         # atomic groups hold on as long as they can: counted otherwise, (?>\s{2,})\B
         # would seem to succeed inside every run of spaces
-        commit = any(scope.kind == "atomic" for scope in self.automaton.scopes)
-        scored = []
-        for ending in endings:
-            total, succeeded, _ = self._work(view, position, prefix, body + ending, commit)
-            scored.append((total / (1 + succeeded), -len(ending), ending))
-        return prefix, max(scored)[2]
+        commit = any(scope.kind == ATOMIC for scope in self.automaton.scopes)
+        def runs_per_success(ending):
+            work = self._work(view, position, prefix, body + ending, commit)
+            return work.total / (1 + work.succeeded), -len(ending)
 
-    def _leads(self) -> tuple[list[str], bool]:
+        return Attack(prefix, max(endings, key=runs_per_success))
+
+    def _leads(self) -> Explored:
         """Short strings that put re.search in every distinct state it can be in
         before the pumps begin, without having succeeded yet; and whether that
         list is complete. Without the scan (match, fullmatch) nothing may
         precede the pattern's own prefix, so the only lead is the empty one."""
         if self._lead_cache is None:
             if self.automaton.search_scan is None:
-                self._lead_cache = [""], False
+                self._lead_cache = Explored([""], False)
             else:
                 start = frozenset({START})
                 self._lead_cache = self._distinct_extensions(self.top_view, start, "", MAX_LEADS)
         return self._lead_cache
 
-    def _endings(self, view: View, alive: set[int], before: str) -> tuple[list[str], bool]:
+    def _endings(self, view: View, alive: set[int], before: str) -> Explored:
         """Short strings to put after before (the text so far), one per
         distinct state the matcher can be left in, and whether that list is
         complete. They depend only on the positions alive and on what
@@ -351,7 +387,7 @@ class AttackBuilder:
         return self._ending_cache[key]
 
     def _distinct_extensions(self, view: View, alive: frozenset, context: str,
-                             limit: int) -> tuple[list[str], bool]:
+                             limit: int) -> Explored:
         """Breadth-first over strings read from the positions alive, after the
         text context ("" at the start of the subject), keeping one string per
         state: the positions left alive and what assertions at the next index
@@ -372,7 +408,7 @@ class AttackBuilder:
             seen.add(key)
             found.append(extra)
             frontier.extend(extra + ch for ch in self.killers)
-        return found, not frontier
+        return Explored(found, not frontier)
 
     def _look_back(self, text: str) -> tuple | str | None:
         r"""What assertions at the end of text can see of it: for \b, \B and a
@@ -411,18 +447,18 @@ class AttackBuilder:
         return {position: 1}, len(prefix)
 
     def _growth(self, view: View, position: int, prefix: str, word: str,
-                commit: bool = False) -> tuple[float, bool]:
-        """(log2 of how much the automaton's run count grows when the number of
-        pumps doubles, whether a run reached the pump at all). Runs of the
+                commit: bool = False) -> Growth:
+        """How much the automaton's run count grows when the number of pumps
+        doubles, and whether a run reached the pump at all. Runs of the
         automaton include every path the matcher can take, so a pump that is
         reached and whose count stays linear cannot hang it."""
         small = self._work(view, position, prefix, prefix + word * GROWTH_PUMPS, commit)
         large = self._work(view, position, prefix, prefix + word * (2 * GROWTH_PUMPS), commit)
-        growth = math.log2(large[0] / small[0]) if small[0] else 0.0
-        return growth, large[2]
+        ratio = math.log2(large.total / small.total) if small.total else 0.0
+        return Growth(ratio, large.reached)
 
     def _work(self, view: View, position: int, prefix: str, subject: str,
-              commit: bool = False) -> tuple[int, int, bool]:
+              commit: bool = False) -> Work:
         """Runs of the automaton on subject summed over every index, how many
         of them succeed (with assertions evaluated), and whether a run stood
         on position once the prefix was read. With commit, a run inside an
@@ -451,7 +487,7 @@ class AttackBuilder:
                 succeeded += sum(runs for x, runs in counts.items() if x in view.accepting
                                  and self.automaton.parses(view.accepting[x], subject, index + 1)
                                  and not (commit and view.holds_on(x, subject, index + 1)))
-        return total, succeeded, reached
+        return Work(total, succeeded, reached)
 
     def _run(self, view: View, states: set[int], subject: str, start: int, stop: int,
              anywhere: bool, last_start: int | None = None) -> set[int] | None:
@@ -467,7 +503,3 @@ class AttackBuilder:
             if last_start is not None and index >= last_start:
                 states.discard(self.automaton.search_scan)
         return states
-
-    def _note(self, message: str) -> None:
-        if message not in self.notes:
-            self.notes.append(message)

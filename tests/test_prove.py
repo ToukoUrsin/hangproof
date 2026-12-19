@@ -86,6 +86,15 @@ class ChildMatcherTest(unittest.TestCase):
             runs = child.run("a", 0, "search", ["a", "b"], 1.0, deadline=time.monotonic() - 1.0)
         self.assertEqual(runs, [])
 
+    def test_a_child_that_dies_gives_an_unmeasured_run_not_an_error(self):
+        # "(" makes the child's re.compile raise, so its process exits mid-request.
+        with ChildMatcher() as child:
+            runs = child.run("(", 0, "search", ["a"], 2.0)
+            after = child.time("a", 0, "search", "a", 2.0)
+        self.assertTrue(runs[0].crashed)
+        self.assertTrue(runs[0].timed_out, "no answer")
+        self.assertEqual(after.regs, ((0, 1),), "a fresh child serves the next call")
+
     def test_stop_at_timeout_leaves_the_rest_unrun(self):
         with ChildMatcher() as child:
             runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", ["a", RUNAWAY_TEXT, "aa"], 0.3,

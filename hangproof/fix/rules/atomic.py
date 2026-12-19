@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from re import _constants as C
 
-from ...generate import REPEATS, Tree
+from ...sre_tree import REPEATS, Tree
+from ...model import FixStep
 from ..tree import Rewrite, contains_op, is_single_character, node_at, repeat_sites, replace_at
 from ..writer import write_node
 
@@ -36,9 +37,9 @@ def atomic_rewrites(tree: Tree) -> list[Rewrite]:
         if not _has_choices(body):
             continue
         atomic = (op, (low, high, [(C.ATOMIC_GROUP, body)]))
-        how = (f"atomic group: {write_node(op, (low, high, body), tree.group_names)} -> "
-               f"{write_node(*atomic, tree.group_names)}")
-        rewrites.append(Rewrite(replace_at(tree.items, location, atomic), how))
+        step = FixStep("atomic group", write_node(op, (low, high, body), tree.group_names),
+                       write_node(*atomic, tree.group_names))
+        rewrites.append(Rewrite(replace_at(tree.items, location, atomic), (step,)))
     return rewrites
 
 

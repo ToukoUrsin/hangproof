@@ -45,14 +45,20 @@ class FixtureTreeTest(unittest.TestCase):
 
     def test_compiled_patterns_are_traced_to_the_methods_called_on_them(self):
         by_pattern = {site.pattern: site for site in sites_in(self.found, "traced.py")}
-        self.assertEqual(by_pattern[r"\w+"].modes, ("search",))
         self.assertEqual(by_pattern[r"\w+"].flags, re.I)
         self.assertEqual(by_pattern[r"\w+"].note,
-                         "used as .findall (line 11); uses from other modules are not traced")
+                         "used as .findall (line 11); uses from other modules are not traced, "
+                         "so search, match and fullmatch were all checked")
         self.assertEqual(by_pattern[r"\s+"].modes, ("match", "fullmatch"))
         self.assertEqual(by_pattern[r"\s+"].note, "used as .match (line 15), .fullmatch (line 16)")
         self.assertEqual(by_pattern["k+"].modes, ("match",))
         self.assertEqual(by_pattern["v+"].modes, ("fullmatch",))
+
+    def test_a_public_module_pattern_is_checked_in_every_mode(self):
+        # Another module may call WORD.fullmatch, which can hang where this
+        # file's own .findall cannot.
+        by_pattern = {site.pattern: site for site in sites_in(self.found, "traced.py")}
+        self.assertEqual(by_pattern[r"\w+"].modes, MODES)
 
     def test_a_pattern_whose_use_is_not_traced_is_checked_in_every_mode(self):
         by_pattern = {site.pattern: site for site in sites_in(self.found, "traced.py")}

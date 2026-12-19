@@ -28,13 +28,12 @@ if python_version_problem(sys.version_info):
 
 import argparse  # noqa: E402  (deliberately after the version check)
 import json  # noqa: E402
-import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 
-from hangproof import api, diff, report  # noqa: E402
-from hangproof.model import Result, Verdict  # noqa: E402
-from hangproof.scan import ScanReport, Skipped, scan  # noqa: E402
+from . import api, diff, report  # noqa: E402
+from .model import Result, Verdict  # noqa: E402
+from .scan import ScanReport, Skipped, scan  # noqa: E402
 
 EXIT_SAFE, EXIT_HANGS, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
 # A reader that closes the pipe early (``| head``) kills a shell command
@@ -217,9 +216,10 @@ def _budget_seconds(text: str) -> float:
         seconds = float(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a number of seconds: {text!r}") from None
-    if not (math.isfinite(seconds) and 0 < seconds <= api.MAX_BUDGET_S):
-        raise argparse.ArgumentTypeError(
-            f"must be above 0 and at most {api.MAX_BUDGET_S:g} seconds, not {text}")
+    try:
+        api.check_budget(seconds)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{error}, not {text}") from None
     return seconds
 
 

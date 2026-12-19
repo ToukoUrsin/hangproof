@@ -17,9 +17,10 @@ from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimi
                                  possessive_rewrite, search_start_rewrite)
 from hangproof.fix.verify import CALL_SHAPES, Residual, Verifier, describe_residual
 from hangproof.fix.writer import write_pattern
-from hangproof.generate import StringGenerator, parse_tree, sample
-from hangproof.model import Pump
-from hangproof.prove import MatchRun
+from hangproof.generate import StringGenerator, sample
+from hangproof.model import FixStep, Pump
+from hangproof.prove import ChildMatcher, MatchRun
+from hangproof.sre_tree import accepts, parse_tree
 
 # Enough strings to find the disagreements below every time, few enough to
 # keep the file fast; suggest() itself defaults to 5000.
@@ -105,6 +106,27 @@ class GeneratorTest(unittest.TestCase):
 
     def test_zero_count(self):
         self.assertEqual(sample("a+", 0, 0), [])
+
+
+class CharacterTestTest(unittest.TestCase):
+    """One-character nodes are tested the way sre tests them."""
+
+    def node(self, pattern, flags):
+        tree = parse_tree(pattern, flags)
+        return tree.items[0], tree.flags
+
+    def test_ignorecase_folds_as_sre_does(self):
+        # The long s folds to s and the Kelvin sign to k; str.lower() knows neither.
+        (op, av), flags = self.node("s", re.I)
+        self.assertTrue(accepts(op, av, flags, "\u017f"))
+        (op, av), flags = self.node("k", re.I)
+        self.assertTrue(accepts(op, av, flags, "\u212a"))
+        (op, av), flags = self.node("[^k]", re.I)
+        self.assertFalse(accepts(op, av, flags, "\u212a"))
+
+    def test_a_possessive_rewrite_sees_those_folds(self):
+        # Under re.I, s+ can give back a character the long s after it needs.
+        self.assertIsNone(rewritten(possessive_rewrite, "(?i)s+\u017f"))
 
 
 class WritePatternTest(unittest.TestCase):
@@ -241,6 +263,13 @@ class CollapseRewriteTest(unittest.TestCase):
         for pattern in (r"(?:a*b*a*)+", r"(?:a*[ab]b*a*)+", r"(?:a*ba*)*"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(rewritten(collapse_rewrite, pattern))
+
+    def test_each_change_is_a_structured_step(self):
+        rewrite = collapse_rewrite(parse_tree(r"(a+)+", 0))
+        self.assertEqual([(step.rule, step.before, step.after) for step in rewrite.steps],
+                         [("nested repeat", "(a+)+", "(a+)")])
+        self.assertTrue(rewrite.steps[0].reason)
+        self.assertEqual(rewrite.how, f"nested repeat: (a+)+ -> (a+) ({rewrite.steps[0].reason})")
 
     def test_rewrites_that_could_change_groups_are_not_made(self):
         # (a*)+ may end on an empty round; (a+)* may leave the group unset;
@@ -379,11 +408,15 @@ class CallShapeTest(unittest.TestCase):
     def test_an_anchored_collapse_holds_for_every_call_shape(self):
         fix = suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
         self.assertEqual(set(fix.verified_for), set(CALL_SHAPES), fix.how)
+        self.assertEqual(fix.steps[0].rule, "nested repeat")
+        self.assertTrue(all(isinstance(step, FixStep) for step in fix.steps))
 
     def test_too_few_decided_strings_is_not_verified(self):
         fix = suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "a", "!")], samples=300)
         self.assertFalse(fix.verified)
+        self.assertIn("below the 2,000 minimum", fix.shortfall)
         self.assertIn("below the 2,000 minimum", fix.how)
+        self.assertGreater(fix.agreed, 0, "the real count is kept, not zeroed")
         self.assertEqual(fix.verified_for, ())
 
 
@@ -441,9 +474,25 @@ class AttackTimingTest(unittest.TestCase):
         # third run is undisturbed, and it is the one that counts.
         child = _ScriptedChild("a" * 49 + "!", [0.05, 0.04, 0.002])
         verifier = Verifier(r"^a+$", 0, "fullmatch", (pump("", "a", "!"),), 50, 0, 50, child)
-        fix = verifier.check(r"^a++$", "test")
+        fix = verifier.check(r"^a++$", ())
         self.assertIsNotNone(fix)
         self.assertEqual(fix.attack_seconds_after, 0.002)
+
+
+class _DyingChild(_ScriptedChild):
+    """A child whose process dies on the attack."""
+
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+        if texts == [self._attack]:
+            return [MatchRun(0.0, None, timed_out=True, crashed=True)]
+        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline)
+
+
+class DeadChildTest(unittest.TestCase):
+    def test_an_attack_whose_process_died_is_not_taken_as_fast(self):
+        child = _DyingChild("a" * 49 + "!", [])
+        verifier = Verifier(r"^a+$", 0, "fullmatch", (pump("", "a", "!"),), 50, 0, 50, child)
+        self.assertIsNone(verifier.check(r"^a++$", ()))
 
 
 class ResidualRankingTest(unittest.TestCase):

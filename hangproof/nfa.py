@@ -23,75 +23,30 @@ the automaton reads are the samples of alphabet.py.
 """
 from __future__ import annotations
 
-import time
-from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
 
 from . import syntax
 from .alphabet import alphabet
+from .budget import Budget, BudgetExceeded
+from .notes import Notes
 from .paths import FREE, Paths, gated, possible
-from .syntax import (Alt, Assertion, Atomic, Backref, Char, CharSet, Conditional, Group,
-                     Look, Parsed, Repeat, Seq, render)
+from .syntax import (GREEDY, POSSESSIVE, Alt, Assertion, Atomic, Backref, Char, CharSet,
+                     Conditional, Group, Look, Parsed, Repeat, Seq, render)
 
 START = 0                    # the state before the first character
 TOP_SCOPE = 0                # the scope of the whole pattern
 REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
 REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
+# Size caps: an automaton past them is not analysed (the work limit would
+# stop it anyway, but these stop it before memory does).
 MAX_POSITIONS = 20_000
-MAX_UNROLLED = 256           # positions a bounded repeat may unroll into before it is a loop
 MAX_EDGES = 200_000
-LOOKAROUND_KINDS = ("lookahead", "lookbehind")
+MAX_UNROLLED = 256           # positions a bounded repeat may unroll into before it is a loop
+# Scope.kind: the whole pattern, an atomic group or possessive repeat, a lookaround body
+TOP, ATOMIC, LOOKAHEAD, LOOKBEHIND = "top", "atomic", "lookahead", "lookbehind"
+LOOKAROUND_KINDS = (LOOKAHEAD, LOOKBEHIND)
 SEARCH_SCAN = "re.search retrying at every start position"
-
-class BudgetExceeded(Exception):
-    """The analysis ran out of work, size or time; nothing may be claimed safe.
-    The argument says which: "work", "size" or "time"."""
-
-
-class Budget:
-    """How much the analysis may do, shared by every stage.
-
-    The limit counts units of work (a state explored, a character simulated),
-    not seconds: the same pattern then gets the same verdict on a fast desktop
-    and on a laptop on battery, which a wall-clock budget cannot promise. A
-    much larger wall-clock cap stays as a safety net, so that no input can
-    make the analyser itself hang (a ReDoS checker that hangs is the worst
-    bug); reaching it is reported apart, because it depends on the machine."""
-
-    def __init__(self, work_limit: int, seconds_cap: float) -> None:
-        self.work_limit = work_limit
-        self.used = 0
-        self._deadline = time.monotonic() + seconds_cap
-
-    def check(self) -> None:
-        """Spend one unit of work."""
-        self.spend(1)
-
-    def exhausted(self) -> bool:
-        return self.used > self.work_limit
-
-    @contextmanager
-    def portion(self, fraction: float):
-        """Within the block, only fraction of the work left may be spent."""
-        saved = self.work_limit
-        self.work_limit = min(saved, self.used + int((saved - self.used) * fraction))
-        try:
-            yield
-        finally:
-            self.work_limit = saved
-
-    def spend(self, units: int) -> None:
-        """Spend units of work at once: the inner loops (edges looked at,
-        successor tuples built) report what they did, so that a unit costs
-        about the same time whatever the pattern."""
-        before = self.used
-        self.used += units
-        if self.used > self.work_limit:
-            raise BudgetExceeded("work")
-        # reading the clock on every unit would cost more than the unit itself
-        if self.used // 1024 != before // 1024 and time.monotonic() > self._deadline:
-            raise BudgetExceeded("time")
 
 
 @dataclass(frozen=True)
@@ -115,7 +70,7 @@ class Position:
 
 @dataclass(frozen=True)
 class Scope:
-    kind: str                    # "top", "atomic", "lookahead" or "lookbehind"
+    kind: str                    # TOP, ATOMIC, LOOKAHEAD or LOOKBEHIND
     text: str
     path: tuple[int, ...]        # scope ids from TOP_SCOPE down to this one
 
@@ -178,8 +133,8 @@ class NFA:
         """Lookahead scopes nested in scope at any depth, except inside a lookbehind."""
         path = self.scopes[scope].path
         return [s for s, inner in enumerate(self.scopes)
-                if inner.kind == "lookahead" and s != scope and inner.path[:len(path)] == path
-                and all(self.scopes[t].kind != "lookbehind" for t in inner.path[len(path):])]
+                if inner.kind == LOOKAHEAD and s != scope and inner.path[:len(path)] == path
+                and all(self.scopes[t].kind != LOOKBEHIND for t in inner.path[len(path):])]
 
     def parses(self, paths: Paths, subject: str, index: int,
                future_known: bool = True) -> int:
@@ -312,13 +267,13 @@ class _Builder:
         self.positions: list[Position] = []
         self.edges: list[dict[int, dict[int, Paths]]] = []
         self.edge_count = 0
-        self.scopes = [Scope("top", "", (TOP_SCOPE,))]
+        self.scopes = [Scope(TOP, "", (TOP_SCOPE,))]
         self.scope_stack = [TOP_SCOPE]
         self.scope_entry: dict[int, dict[int, Paths]] = {}
         self.scope_exit: dict[int, dict[int, Paths]] = {}
         self.scope_empty: dict[int, Paths | None] = {}
         self.loops: list[str] = []
-        self.notes: list[str] = []
+        self.notes = Notes()
         self.masks: dict[CharSet, int] = {}
         self.exact = True
         self.history = 0
@@ -413,8 +368,8 @@ class _Builder:
         return _Fragment(first, last, empty)
 
     def _repeat(self, node: Repeat) -> _Fragment:
-        if node.kind == "possessive":   # x*+ is exactly (?>x*)
-            return self._atomic(Repeat(node.body, node.lo, node.hi, "greedy"), render(node))
+        if node.kind == POSSESSIVE:   # x*+ is exactly (?>x*)
+            return self._atomic(Repeat(node.body, node.lo, node.hi, GREEDY), render(node))
         lo = node.lo
         too_large = node.hi is not None and node.hi * _unrolled_size(node.body) > MAX_UNROLLED
         if lo > REQUIRED_COPIES_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT or too_large:
@@ -422,14 +377,14 @@ class _Builder:
         if lo > REQUIRED_COPIES_LIMIT:
             # Required copies are kept up to a high limit because attack prefixes
             # are spelled from them: x{44,88} needs 44 characters before any pump.
-            self._note(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required repetitions "
-                       f"are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies hide no loop)")
+            self.notes.add(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required repetitions "
+                           f"are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies hide no loop)")
             lo = REQUIRED_COPIES_LIMIT
         if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT or too_large:
             if node.hi is not None:
-                self._note(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a body too "
-                           f"large to unroll {node.hi} times, are analysed as unbounded, so a "
-                           f"pump may stop growing after {node.hi} repetitions")
+                self.notes.add(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a body too "
+                               f"large to unroll {node.hi} times, are analysed as unbounded, so a "
+                               f"pump may stop growing after {node.hi} repetitions")
             return self._unbounded(node, lo)
         return self._bounded(node.body, lo, node.hi)
 
@@ -465,7 +420,7 @@ class _Builder:
         # Simulation does not know that the group keeps its first parse, so it
         # may find a match the matcher never reaches: it is not exact.
         self.exact = False
-        scope = self._open_scope("atomic", text)
+        scope = self._open_scope(ATOMIC, text)
         fragment = self.fragment(body)
         self._close_scope(scope, fragment)
         return _committed(fragment)
@@ -482,18 +437,18 @@ class _Builder:
         which passes everywhere, as before."""
         outer_exact, self.exact = self.exact, True
         first_scope = len(self.scopes)
-        scope = self._open_scope("lookahead" if node.ahead else "lookbehind", render(node))
+        scope = self._open_scope(LOOKAHEAD if node.ahead else LOOKBEHIND, render(node))
         body = self.fragment(node.body)
         self._close_scope(scope, body)
-        evaluable = self.exact and all(s.kind != "atomic" for s in self.scopes[first_scope:])
+        evaluable = self.exact and all(s.kind != ATOMIC for s in self.scopes[first_scope:])
         self.exact = outer_exact and evaluable
         if evaluable:
             gate = LookGate(scope, node.ahead, node.negative, node.width)
             self.history = max(self.history, node.width)
         else:
             gate = syntax.UNKNOWN
-            self._note(f"{render(node)} holds an atomic group, a backreference or an "
-                       f"approximated repeat, so it is assumed to pass everywhere")
+            self.notes.add(f"{render(node)} holds an atomic group, a backreference or an "
+                           f"approximated repeat, so it is assumed to pass everywhere")
         first = _committed(body).first if node.ahead else {}
         return _Fragment(first, {}, gated(gate))
 
@@ -509,10 +464,6 @@ class _Builder:
         self.scope_exit[scope] = dict(body.last)
         self.scope_empty[scope] = body.empty
 
-    def _note(self, message: str) -> None:
-        if message not in self.notes:
-            self.notes.append(message)
-
     def finish(self, root: _Fragment, search: bool, ascii_only: bool) -> NFA:
         starts = {START: FREE}
         scan = None
@@ -527,11 +478,14 @@ class _Builder:
             final.update({x: root.empty for x in starts})
         final = {x: kept for x, paths in final.items()
                  if (kept := possible(paths, x == START, char_follows=False)) is not None}
-        return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
-                   self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
-                   self.exact and not self._uses_unknown_gates(final), self.history,
-                   any(p.gates for p in self._all_paths(final)), frozenset(self.conditional),
-                   tuple(self.notes))
+        return NFA(alphabet=self.alphabet, positions=self.positions, edges=self.edges,
+                   final=final, scopes=self.scopes, scope_entry=self.scope_entry,
+                   scope_exit=self.scope_exit, scope_empty=self.scope_empty, search_scan=scan,
+                   ascii_only=ascii_only,
+                   exact=self.exact and not self._uses_unknown_gates(final),
+                   history=self.history,
+                   assertions=any(p.gates for p in self._all_paths(final)),
+                   conditional=frozenset(self.conditional), notes=self.notes.as_tuple())
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()

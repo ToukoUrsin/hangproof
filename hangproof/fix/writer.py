@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from re import _constants as C
 
-from ..generate import REPEATS, SINGLE_CHARACTER_OPS, Tree
+from ..sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree
 
 _AT_TEXT = {
     C.AT_BEGINNING: "^", C.AT_BEGINNING_STRING: r"\A", C.AT_BOUNDARY: r"\b",

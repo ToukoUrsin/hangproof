@@ -14,23 +14,33 @@ import os
 import re
 import stat
 from dataclasses import dataclass
+from typing import NamedTuple
 
-from hangproof.api import MODES
+from .api import MODES
 
-# Module-level re functions, and the call mode each one runs the pattern in.
+
+class ReCall(NamedTuple):
+    """How one re function (or the compiled-pattern method of the same name) runs a pattern."""
+    mode: str | None       # the call mode; None for compile, which is traced to its uses
+    shape: str | None      # the call shape a rewrite must be verified for (see SHAPES)
+    flags_at: int          # where flags sits among the module-level function's arguments
+
+
 # sub, subn, split, findall and finditer all try every start position, as
-# search does. compile has no mode of its own: it is traced to its uses.
-FUNCTION_MODES = {
-    "compile": None, "search": "search", "match": "match", "fullmatch": "fullmatch",
-    "sub": "search", "subn": "search", "split": "search", "findall": "search",
-    "finditer": "search",
+# search does, and resume after each match, which is the "finditer" shape.
+RE_CALLS = {
+    "compile": ReCall(None, None, 1),
+    "search": ReCall("search", "search", 2),
+    "match": ReCall("match", "match", 2),
+    "fullmatch": ReCall("fullmatch", "fullmatch", 2),
+    "findall": ReCall("search", "finditer", 2),
+    "finditer": ReCall("search", "finditer", 2),
+    "split": ReCall("search", "finditer", 3),
+    "sub": ReCall("search", "finditer", 4),
+    "subn": ReCall("search", "finditer", 4),
 }
-
-# Methods of a compiled pattern, and the call mode each one runs in.
-METHOD_MODES = {
-    "search": "search", "match": "match", "fullmatch": "fullmatch", "sub": "search",
-    "subn": "search", "split": "search", "findall": "search", "finditer": "search",
-}
+# A compiled pattern has every one of these as a method, except compile itself.
+PATTERN_METHODS = {name: call for name, call in RE_CALLS.items() if call.mode}
 
 # The call shapes a rewrite must be verified for (model.Fix.verified_for). A
 # rewrite that agrees with the original on one re.search from position 0 can
@@ -40,21 +50,11 @@ METHOD_MODES = {
 # such a site is never rewritten.
 SHAPES = ("search", "match", "fullmatch", "finditer", "search_from", "match_from",
           "fullmatch_from")
-METHOD_SHAPES = {
-    "search": "search", "match": "match", "fullmatch": "fullmatch", "findall": "finditer",
-    "finditer": "finditer", "sub": "finditer", "subn": "finditer", "split": "finditer",
-}
 # A use the scan could not see needs the rewrite checked for every shape.
 UNTRACED_USES = tuple(("an untraced use", shape) for shape in SHAPES)
 
 # Attributes of a compiled pattern that only describe it and run no match.
 DESCRIPTIVE_ATTRIBUTES = {"pattern", "flags", "groups", "groupindex"}
-
-# Where the flags argument sits positionally in each module-level function.
-FLAGS_POSITION = {
-    "compile": 1, "search": 2, "match": 2, "fullmatch": 2, "findall": 2, "finditer": 2,
-    "split": 3, "sub": 4, "subn": 4,
-}
 
 FLAG_VALUES = {
     name: int(getattr(re, name))
@@ -131,13 +131,13 @@ def scan(path: str) -> ScanReport:
             skipped.append(problem)
             continue
         try:
-            finder = _SiteFinder(tree, shown_name)
+            file_sites, file_skipped = find_sites(tree, shown_name)
         except RecursionError:  # ast.unparse of a pathologically deep expression
             skipped.append(Skipped(shown_name, 0, "expressions nested too deeply to scan"))
             continue
         scanned += 1
-        sites += finder.sites
-        skipped += finder.skipped
+        sites += file_sites
+        skipped += file_skipped
     return ScanReport(tuple(sites), tuple(skipped), scanned)
 
 
@@ -215,8 +215,14 @@ def _parse(path: str, shown: str) -> tuple[ast.Module | None, Skipped | None]:
         return None, Skipped(shown, 0, f"cannot parse: {error or type(error).__name__}")
 
 
+def find_sites(tree: ast.Module, file: str) -> tuple[list[Site], list[Skipped]]:
+    """The regex sites of one parsed file, and the calls found but not analysable."""
+    return _SiteFinder(tree, file).collect(tree)
+
+
 class _SiteFinder:
-    """Collects the regex sites of one parsed file."""
+    """What one file binds (re's names, every other name, each node's parent),
+    and the sites and skips collected from it."""
 
     def __init__(self, tree: ast.Module, file: str):
         self.file = file
@@ -228,6 +234,8 @@ class _SiteFinder:
             self.module_names = {"re"}
         self.sites: list[Site] = []
         self.skipped: list[Skipped] = []
+
+    def collect(self, tree: ast.Module) -> tuple[list[Site], list[Skipped]]:
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 function = self._re_function(node.func)
@@ -235,11 +243,12 @@ class _SiteFinder:
                     self._record(node, function)
         self.sites.sort(key=lambda site: (site.line, site.col))
         self.skipped.sort(key=lambda item: item.line)
+        return self.sites, self.skipped
 
     def _re_function(self, func: ast.expr) -> str | None:
         """The re function a call targets (``re.search``, an alias, a from-import), or None."""
         if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
-                and func.value.id in self.module_names and func.attr in FUNCTION_MODES):
+                and func.value.id in self.module_names and func.attr in RE_CALLS):
             return func.attr
         if isinstance(func, ast.Name):
             return self.function_names.get(func.id)
@@ -266,8 +275,8 @@ class _SiteFinder:
             modes, uses, note = self._compiled_modes(call)
         else:
             # Module-level functions take no pos or endpos.
-            modes, note = (FUNCTION_MODES[function],), ""
-            uses = ((written, METHOD_SHAPES[function]),)
+            modes, note = (RE_CALLS[function].mode,), ""
+            uses = ((written, RE_CALLS[function].shape),)
         note = "; ".join(part for part in (origin, note) if part)
         self.sites.append(Site(self.file, call.lineno, call.col_offset + 1, pattern, flags,
                                modes, written, note, node.lineno, uses))
@@ -311,7 +320,7 @@ class _SiteFinder:
         if any(isinstance(arg, ast.Starred) for arg in call.args) or any(
                 keyword.arg is None for keyword in call.keywords):
             return 0, "arguments passed through * or **, flags unknown"
-        node = _argument(call, FLAGS_POSITION[function], "flags")
+        node = _argument(call, RE_CALLS[function].flags_at, "flags")
         value = 0 if node is None else self._flag_value(node)
         if value is None:
             return 0, f"flags are not a literal ({_shorten(ast.unparse(node))})"
@@ -337,10 +346,10 @@ class _SiteFinder:
     def _compiled_modes(self, call: ast.Call):
         """(modes, uses, note) of a compiled pattern, traced through the name it is bound to."""
         parent = self.parents.get(call)
-        if (isinstance(parent, ast.Attribute) and parent.attr in METHOD_MODES
+        if (isinstance(parent, ast.Attribute) and parent.attr in PATTERN_METHODS
                 and self._is_called(parent)):
             use = _use(parent.attr, self.parents[parent])
-            return (METHOD_MODES[parent.attr],), (use,), ""
+            return (PATTERN_METHODS[parent.attr].mode,), (use,), ""
         binding = self._binding(call)
         if binding is None:
             return MODES, UNTRACED_USES, ("compiled object is not bound to a name; its use "
@@ -353,16 +362,17 @@ class _SiteFinder:
         if not calls:
             return (MODES, UNTRACED_USES,
                     f"no method is called on it in this file, {_ALL_MODES_NOTE}")
-        used_modes = {METHOD_MODES[method] for method, _, _ in calls}
+        used_modes = {PATTERN_METHODS[method].mode for method, _, _ in calls}
         modes = tuple(mode for mode in MODES if mode in used_modes)
         uses = tuple(dict.fromkeys(_use(method, method_call) for method, _, method_call in calls))
         in_order = sorted({(method, line) for method, line, _ in calls},
                           key=lambda call_site: (call_site[1], call_site[0]))
         note = "used as " + ", ".join(f".{method} (line {line})" for method, line in in_order)
         if public:
-            # Another module may call any method on it, so only every shape will do.
-            note += "; uses from other modules are not traced"
-            uses += UNTRACED_USES
+            # Another module may call any method on it, fullmatch included, which can
+            # hang where this file's own calls cannot: check every mode and shape.
+            note += f"; uses from other modules are not traced, {_ALL_MODES_NOTE}"
+            return MODES, uses + UNTRACED_USES, note
         return modes, uses, note
 
     def _binding(self, call: ast.Call):
@@ -402,7 +412,7 @@ class _SiteFinder:
                 continue
             parent = self.parents.get(node)
             if isinstance(parent, ast.Attribute) and parent.value is node:
-                if parent.attr in METHOD_MODES and self._is_called(parent):
+                if parent.attr in PATTERN_METHODS and self._is_called(parent):
                     calls.append((parent.attr, node.lineno, self.parents[parent]))
                 elif parent.attr not in DESCRIPTIVE_ATTRIBUTES:
                     escapes = True
@@ -423,7 +433,7 @@ class _SiteFinder:
 
 def _use(method: str, call: ast.Call) -> tuple[str, str]:
     """(the use as written, its call shape) for one method call on a compiled pattern."""
-    shape = METHOD_SHAPES[method]
+    shape = PATTERN_METHODS[method].shape
     if shape in ("search", "match", "fullmatch") and _passes_position(call):
         return f".{method} with pos", f"{shape}_from"
     return f".{method}", shape
@@ -456,9 +466,9 @@ def _re_imports(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, i
 
 def _bind_from_import(alias: ast.alias, functions: dict[str, str], flags: dict[str, int]) -> None:
     if alias.name == "*":
-        functions.update({name: name for name in FUNCTION_MODES})
+        functions.update({name: name for name in RE_CALLS})
         flags.update(FLAG_VALUES)
-    elif alias.name in FUNCTION_MODES:
+    elif alias.name in RE_CALLS:
         functions[alias.asname or alias.name] = alias.name
     elif alias.name in FLAG_VALUES:
         flags[alias.asname or alias.name] = FLAG_VALUES[alias.name]

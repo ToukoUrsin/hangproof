@@ -11,8 +11,8 @@ import os
 import re
 import shutil
 
-from hangproof.fix.verify import CALL_SHAPES, SHAPE_WORDS
-from hangproof.model import Fix, Proof, Pump, Result, Verdict
+from .fix.verify import CALL_SHAPES, SHAPE_WORDS
+from .model import Fix, Proof, Pump, Result, Verdict
 
 JSON_SCHEMA_VERSION = 1
 
@@ -22,6 +22,10 @@ MAX_CURVE_ROWS = 8
 
 # Past this, the pattern line would push the verdict and the attack off screen.
 MAX_PATTERN_DISPLAY_CHARS = 200
+
+# A step is never cut shorter than this, however narrow the terminal claims to
+# be: below it the rule's own name no longer fits.
+MIN_FIT_WIDTH = 20
 
 # A fix made of more rewrite steps than this is summarised; JSON keeps every step.
 MAX_FIX_STEPS = 4
@@ -299,7 +303,6 @@ def _curve_rows(proof: Proof) -> list[str]:
     return rows
 
 
-
 def _fix_rows(fix: Fix, width: int) -> list[str]:
     """A verified rewrite: ready to paste as P, with its evidence."""
     rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.how, width)
@@ -384,8 +387,7 @@ def _before_arrow(change: str) -> str:
 
 
 def _fit(text: str, width: int) -> str:
-    # Never cut below a readable stub, however narrow the terminal claims to be.
-    width = max(width, 20)
+    width = max(width, MIN_FIT_WIDTH)
     return text if len(text) <= width else text[:width - 3] + "..."
 
 

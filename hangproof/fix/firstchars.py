@@ -2,15 +2,16 @@
 
 Two rules (possessive repeats, folding optionals between stars) are exact only
 when one part of the pattern cannot start with a character another part
-consumed. This module answers that question over the pattern's sample
-alphabet (generate.alphabet), which meets every character class the pattern
-names; the differential test then checks the rewrite on real strings.
+consumed. This module answers that question over the engine's sample
+alphabet for the pattern (sre_tree.sample_alphabet), in which two classes
+overlap exactly when some sample is in both, with the engine's own character
+tests; the differential test then checks the rewrite on real strings.
 """
 from __future__ import annotations
 
 from re import _constants as C
 
-from ..generate import REPEATS, SINGLE_CHARACTER_OPS, Tree, accepts, alphabet, scoped_flags
+from ..sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree, accepts, sample_alphabet, scoped_flags
 
 
 class FirstSets:
@@ -18,12 +19,12 @@ class FirstSets:
 
     For a part P and a position p before the end of the input, the set holds
     every character s[p] can be for P to match at p. None means P's success
-    there depends on more than s[p]. Sets are taken over the pattern's sample
-    alphabet (generate.alphabet), which meets every class the pattern uses.
+    there depends on more than s[p]. Sets are taken over the engine's sample
+    alphabet for the pattern (sre_tree.sample_alphabet).
     """
 
     def __init__(self, tree: Tree):
-        self._alphabet = alphabet(tree)
+        self._alphabet = sample_alphabet(tree)
         self._chars: dict = {}
 
     def chars(self, op, av, flags: int) -> frozenset:

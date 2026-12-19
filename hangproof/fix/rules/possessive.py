@@ -12,8 +12,9 @@ from __future__ import annotations
 from itertools import combinations
 from re import _constants as C
 
-from ...generate import REPEATS, SINGLE_CHARACTER_OPS, Tree, scoped_flags
+from ...sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree, scoped_flags
 from ..firstchars import FirstSets
+from ...model import FixStep
 from ..tree import BACKREFERENCES, Rewrite, alternatives_of, contains_op, flatten_groups, \
     is_single_character
 from ..writer import write_node
@@ -28,9 +29,9 @@ def possessive_rewrite(tree: Tree) -> Rewrite | None:
     """
     writer = _PossessiveWriter(tree)
     items = writer.sequence(tree.items, tree.flags, frozenset(), continuation=[])
-    if not writer.changed:
+    if not writer.steps:
         return None
-    return Rewrite(items, "possessive " + "; ".join(writer.changed))
+    return Rewrite(items, tuple(writer.steps))
 
 
 class _PossessiveWriter:
@@ -40,7 +41,7 @@ class _PossessiveWriter:
         self._sets = FirstSets(tree)
         self._names = tree.group_names
         self._has_backreferences = contains_op(tree.items, BACKREFERENCES)
-        self.changed: list[str] = []
+        self.steps: list[FixStep] = []
 
     def sequence(self, items, flags: int, after: frozenset | None,
                  continuation: list | None = None) -> list:
@@ -57,8 +58,8 @@ class _PossessiveWriter:
                 rebuilt.append(self._node(op, av, flags, follow, to_end))
                 continue
             possessive = (C.POSSESSIVE_REPEAT, av)
-            self.changed.append(f"{write_node(op, av, self._names)} -> "
-                                f"{write_node(*possessive, self._names)} ({reason})")
+            self.steps.append(FixStep("possessive", write_node(op, av, self._names),
+                                      write_node(*possessive, self._names), reason))
             rebuilt.append(possessive)
         return rebuilt
 

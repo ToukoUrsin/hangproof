@@ -11,11 +11,9 @@ import time
 from collections.abc import Iterable
 from dataclasses import replace
 
-from hangproof import ambiguity, syntax
-from hangproof import fix as fixing
-from hangproof import prove as proving
-from hangproof.model import Pump, Proof, Result, Verdict
-from hangproof.notation import notation_hint
+from . import ambiguity, fix, prove, syntax
+from .model import Pump, Proof, Result, Verdict
+from .notation import notation_hint
 
 MODES = ("search", "match", "fullmatch")
 
@@ -47,14 +45,14 @@ def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True
     any) is moved to the front, so pumps[0] is always the attack to show.
     """
     validate_arguments(pattern, mode, budget_s)
-    result = _check(pattern, flags, mode, prove, fix, budget_s)
+    result = _check(pattern, flags, mode, run_proof=prove, find_fix=fix, budget_s=budget_s)
     # The pattern as given is always what was analysed; a pasted literal only earns
     # a note pointing at the regex it probably wraps, first so it is not missed.
     hint = notation_hint(pattern)
     return replace(result, notes=(hint, *result.notes)) if hint else result
 
 
-def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
+def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
            budget_s: float) -> Result:
     base = Result(pattern=pattern, flags=flags, mode=mode, verdict=Verdict.SAFE)
 
@@ -81,7 +79,7 @@ def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
     ranked = tuple(analysis.pumps)
     notes: list[str] = list(analysis.notes)
     proof = None
-    if prove:
+    if run_proof:
         ranked, proof = _prove_steepest(pattern, flags, mode, ranked, budget_s)
         if not proof.proven:
             notes.append(_unproven_note(budget_s))
@@ -89,11 +87,12 @@ def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
         notes.append("proof not run: this is a static finding only")
 
     suggestion = None
-    if fix:
+    if find_fix:
         # Verify the fix at the length that hung, so "now fast" is measured on
         # the very input that proved the hang.
-        attack_chars = proof.curve[-1][0] if proof is not None and proof.curve else 5_000
-        found = fixing.search(pattern, flags, mode, ranked, attack_chars=attack_chars)
+        measured = proof is not None and proof.curve
+        attack_chars = proof.curve[-1][0] if measured else fix.DEFAULT_ATTACK_CHARS
+        found = fix.search(pattern, flags, mode, ranked, attack_chars=attack_chars)
         suggestion = found.fix
         if suggestion is None:
             notes.append("no rewrite found that hangproof could verify")
@@ -134,6 +133,11 @@ def validate_arguments(pattern: str, mode: str, budget_s: float) -> None:
             f"{MAX_PATTERN_CHARS:,}")
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
+    check_budget(budget_s)
+
+
+def check_budget(budget_s: float) -> None:
+    """Raise ValueError unless budget_s is a time budget check() accepts."""
     if not (math.isfinite(budget_s) and 0 < budget_s <= MAX_BUDGET_S):
         raise ValueError(f"budget must be above 0 and at most {MAX_BUDGET_S:g} seconds")
 
@@ -168,12 +172,12 @@ def _prove_steepest(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...
     attempts: list[tuple[Pump, Proof]] = []
     # One time budget for all attempts together, so trying three pumps can
     # never take three times the longest single proof.
-    give_up_at = time.monotonic() + proving.PROOF_DEADLINE_S
+    give_up_at = time.monotonic() + prove.PROOF_DEADLINE_S
     for pump in ranked[:MAX_PUMPS_TO_PROVE]:
         remaining = give_up_at - time.monotonic()
         if remaining <= 0:
             break
-        proof = proving.prove(pattern, flags, mode, pump, budget_s=budget_s, deadline_s=remaining)
+        proof = prove.prove(pattern, flags, mode, pump, budget_s=budget_s, deadline_s=remaining)
         attempts.append((pump, proof))
         if proof.proven:
             break

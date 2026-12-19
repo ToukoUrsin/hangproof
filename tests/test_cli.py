@@ -81,11 +81,12 @@ class CheckPipelineTest(unittest.TestCase):
         self.assertIn("static finding only", " ".join(result.notes))
         self.stages["prove"].assert_not_called()
 
-    def test_the_steepest_pump_is_proved_first(self):
-        result = self.check(pumps=[QUADRATIC, EXPONENTIAL, CUBIC], proofs=[PROVEN])
-        proved_pump = self.stages["prove"].call_args.args[3]
-        self.assertEqual(proved_pump, EXPONENTIAL)
-        self.assertEqual(result.pumps, (EXPONENTIAL, CUBIC, QUADRATIC))
+    def test_pumps_are_proved_in_the_order_the_analysis_ranked_them(self):
+        # The engine puts attacks it confirmed first; api must not re-sort them.
+        result = self.check(pumps=[QUADRATIC, EXPONENTIAL, CUBIC], proofs=[UNPROVEN, PROVEN])
+        proved = [call.args[3] for call in self.stages["prove"].call_args_list]
+        self.assertEqual(proved, [QUADRATIC, EXPONENTIAL])
+        self.assertEqual(result.pumps, (EXPONENTIAL, QUADRATIC, CUBIC))
         self.assertIs(result.verdict, Verdict.HANGS_PROVEN)
 
     def test_a_failed_proof_falls_back_to_the_next_pump(self):
@@ -128,12 +129,12 @@ class CheckPipelineTest(unittest.TestCase):
             result = api.check("((a))")
         self.assertIs(result.verdict, Verdict.UNSUPPORTED)
 
-    def test_fix_gets_the_ranked_pumps_and_can_be_switched_off(self):
+    def test_fix_gets_the_pumps_in_analysis_order_and_can_be_switched_off(self):
         rewrite = Fix("(?>a+)+$", "atomic group", 0.0001, 500, 0)
         result = self.check(pumps=[QUADRATIC, EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite)
         self.assertIs(result.fix, rewrite)
         search = self.stages["search"].call_args
-        self.assertEqual(search.args[3], (EXPONENTIAL, QUADRATIC))
+        self.assertEqual(search.args[3], (QUADRATIC, EXPONENTIAL))
         # The fix is verified at the very length that proved the hang.
         self.assertEqual(search.kwargs["attack_chars"], PROVEN.curve[-1][0])
         result = self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite, fix=False)

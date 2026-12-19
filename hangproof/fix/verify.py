@@ -20,12 +20,13 @@ from __future__ import annotations
 import math
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .. import ambiguity
 from ..generate import sample
-from ..model import Fix, Pump
+from ..model import EXPONENTIAL, Fix, FixStep, Pump
 from ..prove import ChildMatcher, MatchRun
+from .tree import describe_step
 
 FAST_S = 0.010
 ATTACK_TIMEOUT_S = 0.5
@@ -160,7 +161,7 @@ class Verifier:
         self._groups = re.compile(pattern, flags).groups
         self._old_runs: dict[tuple[str, str], MatchRun] = {}
 
-    def check(self, candidate: str, how: str) -> Fix | None:
+    def check(self, candidate: str, steps: tuple[FixStep, ...]) -> Fix | None:
         """The candidate's Fix, or None if it fails to compile or an attack is still slow."""
         try:
             same_groups = re.compile(candidate, self._flags).groups == self._groups
@@ -173,19 +174,19 @@ class Verifier:
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
         texts = list(dict.fromkeys(self._texts + own))
         tally = self._tally(candidate, texts, self._mode, same_groups)
+        how = "; ".join(describe_step(step) for step in steps)
+        fix = Fix(candidate, how, attack_seconds, tally.agreed, len(tally.differing), steps=steps)
         if tally.differing:
             text, difference = tally.counterexample(same_groups)
-            return Fix(candidate, f"{how}; NOT equivalent: {difference}", attack_seconds,
-                       tally.agreed, len(tally.differing), counterexample=text)
+            return replace(fix, how=f"{how}; NOT equivalent: {difference}", counterexample=text)
         shortfall = tally.shortfall()
         if shortfall is not None:
-            # Too little evidence to vouch for the rewrite: reported as
-            # unverified (agreed 0), with what was checked in words.
-            return Fix(candidate, f"{how}; not verified: {shortfall}", attack_seconds, 0, 0)
+            # Too little evidence to vouch for the rewrite: the counts stay
+            # the real ones, and the reason makes it unverified.
+            return replace(fix, how=f"{how}; not verified: {shortfall}", shortfall=shortfall)
         shapes = (self._mode,) + tuple(shape for shape in CALL_SHAPES if shape != self._mode
                                        and self._holds(candidate, texts, shape, same_groups))
-        return Fix(candidate, how + _shapes_note(shapes), attack_seconds, tally.agreed, 0,
-                   verified_for=shapes)
+        return replace(fix, how=how + _shapes_note(shapes), verified_for=shapes)
 
     def _holds(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> bool:
         """Whether the rewrite gives the same result as the original when called as shape."""
@@ -230,8 +231,8 @@ class Verifier:
         seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
         growth = self._measured_growth(candidate, slowest_pump, chars, seconds)
         worst = analysis.pumps[0]
-        if worst.kind == "exponential":
-            found, degree = "exponential", math.inf
+        if worst.kind == EXPONENTIAL:
+            found, degree = EXPONENTIAL, math.inf
         else:
             found, degree = f"polynomial, degree {worst.degree}", worst.degree
         if growth is not None:
@@ -276,10 +277,12 @@ class Verifier:
     def _best_time(self, candidate: str, attack: str) -> float:
         """Best of up to ATTACK_REPEATS runs, stopping at the first fast one
         or a clearly slow one. A run killed at ATTACK_TIMEOUT_S counts as
-        that time."""
+        that time; a run whose process died counts as infinitely slow."""
         best = math.inf
         for _ in range(ATTACK_REPEATS):
             run = self._run(candidate, [attack], ATTACK_TIMEOUT_S)[0]
+            if run.crashed:
+                return math.inf   # no time was measured, so it cannot vouch for speed
             best = min(best, run.seconds)
             if best < FAST_S or best > CLEARLY_SLOW_S:
                 break

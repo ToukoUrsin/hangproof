@@ -1,7 +1,7 @@
 """Plain-list parse trees: the shapes the rewrite rules look for, and the
 surgery they do.
 
-Trees come from generate.parse_tree: nested lists of (opcode, argument) pairs
+Trees come from sre_tree.parse_tree: nested lists of (opcode, argument) pairs
 taken from CPython's own parser, so a rule sees exactly what the matcher runs.
 Rules never mutate a tree; every helper here returns a rebuilt copy.
 """
@@ -10,15 +10,27 @@ from __future__ import annotations
 from dataclasses import dataclass
 from re import _constants as C
 
-from ..generate import REPEATS, SINGLE_CHARACTER_OPS, children
+from ..model import FixStep
+from ..sre_tree import REPEATS, SINGLE_CHARACTER_OPS, children, with_children
 
 
 @dataclass(frozen=True)
 class Rewrite:
-    """A changed parse tree and a one-line account of what changed."""
+    """A changed parse tree and the steps that changed it."""
 
     items: list
-    how: str
+    steps: tuple[FixStep, ...]
+
+    @property
+    def how(self) -> str:
+        """The steps in words, one after another."""
+        return "; ".join(describe_step(step) for step in self.steps)
+
+
+def describe_step(step: FixStep) -> str:
+    """'rule: before -> after (reason)', the step as a report line."""
+    text = f"{step.rule}: {step.before} -> {step.after}"
+    return f"{text} ({step.reason})" if step.reason else text
 
 
 BACKREFERENCES = (C.GROUPREF, C.GROUPREF_EXISTS)
@@ -94,23 +106,6 @@ def contains_op(items, ops) -> bool:
         if op in ops or any(contains_op(child, ops) for child in children(op, av)):
             return True
     return False
-
-
-def with_children(op, av, kids: list[list]):
-    """The node (op, av) with its child sequences replaced, in children() order."""
-    if op is C.SUBPATTERN:
-        return (op, (av[0], av[1], av[2], kids[0]))
-    if op in REPEATS:
-        return (op, (av[0], av[1], kids[0]))
-    if op is C.ATOMIC_GROUP:
-        return (op, kids[0])
-    if op is C.BRANCH:
-        return (op, (None, kids))
-    if op in (C.ASSERT, C.ASSERT_NOT):
-        return (op, (av[0], kids[0]))
-    if op is C.GROUPREF_EXISTS:
-        return (op, (av[0], kids[0], kids[1] if len(kids) > 1 else None))
-    return (op, av)
 
 
 def repeat_sites(items, location: tuple = (), skip: tuple = ()):

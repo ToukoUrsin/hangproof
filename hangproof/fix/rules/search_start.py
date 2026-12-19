@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from re import _constants as C
 
-from ...generate import SINGLE_CHARACTER_OPS, Tree
+from ...sre_tree import SINGLE_CHARACTER_OPS, Tree
+from ...model import FixStep
 from ..tree import BACKREFERENCES, Rewrite, alternatives_of, contains_op, is_open_repeat, \
     is_single_character
 from ..writer import write_node, write_sequence
@@ -39,17 +40,21 @@ def search_start_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     """
     if mode != "search" or contains_op(tree.items, BACKREFERENCES):
         return None
-    guarded: list[str] = []
-    items = _guard_leading_repeat(tree.items, guarded, tree.group_names)
-    if not guarded:
+    steps: list[FixStep] = []
+    items = _guard_leading_repeat(tree.items, steps, tree.group_names)
+    if not steps:
         return None
-    return Rewrite(items, "search starts only where a run of the leading repeat begins: "
-                          + "; ".join(guarded))
+    return Rewrite(items, tuple(steps))
 
 
-def _guard_leading_repeat(items, guarded: list[str], names: dict) -> list:
+# Why a guard keeps meaning, in a report's words (proved in search_start_rewrite).
+_GUARD_REASON = ("a match that starts inside the run also starts one character earlier, "
+                 "and re.search reports the leftmost")
+
+
+def _guard_leading_repeat(items, steps: list[FixStep], names: dict) -> list:
     """items with a guard before each repeat that can come first in a match,
-    looking through leading groups and alternations; notes go to guarded."""
+    looking through leading groups and alternations; each guard adds a step."""
     if not items:
         return items
     (op, av), rest = items[0], items[1:]
@@ -59,7 +64,9 @@ def _guard_leading_repeat(items, guarded: list[str], names: dict) -> list:
         if not rounds:
             return items
         guard = (C.ASSERT_NOT, (-1, [_union(rounds)]))
-        guarded.append(f"{write_node(*guard, names)} before {write_node(op, av, names)}")
+        before = write_node(op, av, names)
+        steps.append(FixStep("search start", before, write_node(*guard, names) + before,
+                             _GUARD_REASON))
         return [guard] + items
     if op in SINGLE_CHARACTER_OPS and rest and is_open_repeat(rest[0]):
         # X Y{m,}: a match from i also exists from i-1 when s[i-1] is an X
@@ -67,14 +74,16 @@ def _guard_leading_repeat(items, guarded: list[str], names: dict) -> list:
         repeated = rest[0][1][2]
         guard = (C.BRANCH, (None, [[(C.ASSERT_NOT, (-1, [(op, av)]))],
                                    [(C.ASSERT_NOT, (1, repeated))]]))
-        guarded.append(f"{write_node(*guard, names)} before {write_sequence(items[:2], names)}")
+        before = write_sequence(items[:2], names)
+        steps.append(FixStep("search start", before, write_node(*guard, names) + before,
+                             _GUARD_REASON))
         return [guard] + items
     if op is C.SUBPATTERN:
         group, add_flags, del_flags, body = av
-        inner = _guard_leading_repeat(body, guarded, names)
+        inner = _guard_leading_repeat(body, steps, names)
         return [(op, (group, add_flags, del_flags, inner))] + rest
     if op is C.BRANCH:
-        alternatives = [_guard_leading_repeat(alternative, guarded, names) for alternative in av[1]]
+        alternatives = [_guard_leading_repeat(alternative, steps, names) for alternative in av[1]]
         return [(op, (None, alternatives))] + rest
     return items
 
