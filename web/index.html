@@ -61,6 +61,8 @@
   .fixline { margin: 8px 0 0; font-size: 14px; }
   ul.notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
   .error { color: var(--hang); margin-top: 14px; }
+  .hint { margin-top: 12px; font-size: 14px; color: var(--warn); background: var(--warn-bg); border-radius: 10px; padding: 8px 12px; overflow-wrap: anywhere; }
+  .hint code { font: 13px var(--mono); }
   .cached { color: var(--muted); font-size: 13px; margin-top: 14px; }
   footer { margin-top: 48px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
   footer a { color: inherit; }
@@ -92,6 +94,7 @@
       </div>
       <button class="go" id="go" type="submit">Check</button>
     </div>
+    <p class="hint" id="hint" hidden><span id="hintText"></span><code id="hintCode"></code>? <button type="button" class="chip" id="hintUse">Use it</button></p>
     <p class="error" id="error" role="alert" hidden></p>
   </form>
 
@@ -108,7 +111,7 @@
   </section>
 
   <footer>
-    Every verdict is measured live in CPython's <code>re</code> on this server; one check runs at a time, so a proof can take a few seconds.
+    Every "hangs" verdict is measured live in CPython's <code>re</code> on this server; "safe" comes from the analysis. One check runs at a time, so a proof can take up to half a minute.
     The command-line tool runs the same checks on your machine, with no rate limit: <a href="https://github.com/ToukoUrsin/hangproof">github.com/ToukoUrsin/hangproof</a>. Made by Touko Ursin.
   </footer>
 </main>
@@ -194,14 +197,16 @@ function verdictPill(r) {
   const pill = $("pill");
   const hangs = r.verdict === "hangs-proven" || r.verdict === "can-hang";
   pill.className = "pill " + (hangs ? "hangs" : r.verdict === "safe" ? "safe" : "other");
-  pill.textContent = { "hangs-proven": "Hangs: proven", "can-hang": "Can hang: not proven", "safe": "Safe", "unsupported": "Not fully analysed", "invalid": "Not a regex" }[r.verdict] || r.verdict;
+  pill.textContent = { "hangs-proven": "Hangs: proven", "can-hang": "Can hang: not proven", "safe": "Safe", "unsupported": "Not fully analysed", "invalid": "Not a Python regex" }[r.verdict] || r.verdict;
 }
 
 function setSub(r) {
   const sub = $("sub");
   sub.textContent = "";
   if (r.verdict === "hangs-proven") {
-    const growth = r.pumps[0].kind === "exponential" ? "Time doubles with each extra repetition (exponential backtracking)." : "Time grows like " + r.proof.growth.replace("~", "") + " (polynomial backtracking).";
+    const growth = r.pumps[0].kind === "exponential"
+      ? "Time grows " + r.proof.growth.replace(/^x/, "×").replace(" chars", " characters") + " (exponential backtracking)."
+      : "Time grows like n^" + r.pumps[0].degree + " (polynomial backtracking; measured " + r.proof.growth.replace("~", "") + ").";
     sub.append(growth + " The culprit: ");
     const code = document.createElement("code");
     code.className = "where";
@@ -210,7 +215,7 @@ function setSub(r) {
   } else if (r.verdict === "can-hang") {
     sub.textContent = "The structure can backtrack, but no measured run passed the 1 s budget on inputs up to 100,000 characters, so hangproof does not call it a hang.";
   } else if (r.verdict === "safe") {
-    sub.textContent = "Under " + r.mode + ", every repeated part has only one way to match any input.";
+    sub.textContent = r.pattern === "" ? "The empty pattern matches every string at once." : "hangproof's analysis found no way for this pattern to backtrack catastrophically under re." + r.mode + ".";
   } else if (r.verdict === "unsupported") {
     sub.textContent = "hangproof never calls a regex safe when it could not analyse all of it.";
   } else {
@@ -238,6 +243,9 @@ function render(r, cachedNote) {
   const fix = r.fix;
   const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0;
   $("fixpill").hidden = !verified;
+  const fullFix = verified && fix.residual === "safe";
+  $("fixpill").className = "pill " + (fullFix ? "safe" : "other");
+  $("fixpill").textContent = fullFix ? "Fix: verified, no hang left" : "Fix: defuses this attack";
   $("payoffBlock").hidden = !(proven && verified);
   if (proven && verified) {
     $("before").textContent = duration(last[1]);
@@ -268,18 +276,44 @@ function render(r, cachedNote) {
   $("result").hidden = false;
 }
 
+// People paste regexes with their source notation still on. Offer the regex they meant,
+// but never rewrite it silently: the visitor decides which one to check.
+function notationHint(p) {
+  let m = p.match(/^\/(.*)\/([a-z]*)$/s);
+  // Only when it really looks like a literal: URL-path regexes such as /users/ are common in Python.
+  if (m && (m[2] || m[1].startsWith("^") || m[1].endsWith("$"))) return { meant: m[1], why: "This looks like a JavaScript regex literal (/.../" + m[2] + ")." };
+  m = p.match(/^[rR]?(['"])(.*)\1$/s);
+  if (m) return { meant: /^[rR]/.test(p) ? m[2] : m[2].replace(/\\\\/g, "\\"), why: "This looks like a quoted Python string." };
+  if (/\\\\[dwsDWSbB.()\[\]+*?]/.test(p)) return { meant: p.replace(/\\\\/g, "\\"), why: "The backslashes look doubled, as in a non-raw string literal." };
+  return null;
+}
+
+function showHint() {
+  const hint = notationHint($("pattern").value);
+  $("hint").hidden = !hint;
+  if (!hint) return;
+  $("hintText").textContent = hint.why + " Did you mean ";
+  $("hintCode").textContent = hint.meant;
+  $("hintUse").onclick = () => { $("pattern").value = hint.meant; growTextarea(); showHint(); };
+}
+
 async function runCheck(event) {
   if (event) event.preventDefault();
   const pattern = $("pattern").value.replace(/\n$/, "");
   $("error").hidden = true;
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
+  $("error").textContent = "Measuring: hangproof grows the input until re takes over 1 s. This can take up to half a minute.";
+  $("error").className = "cached";
+  $("error").hidden = false;
   try {
     const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pattern, mode }) });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || "The check failed.");
+    $("error").hidden = true;
     render(body, "");
   } catch (err) {
+    $("error").className = "error";
     $("error").textContent = err.message === "Failed to fetch" ? "The server did not answer. It may be waking up; try again in a few seconds." : err.message;
     $("error").hidden = false;
   } finally {
@@ -291,6 +325,7 @@ async function runCheck(event) {
 function showExample(ex) {
   $("pattern").value = ex.result.pattern;
   growTextarea();
+  showHint();
   setMode(ex.result.mode);
   render(ex.result, "Cached from " + ex.measured_at + " · press Check to measure it again live.");
 }
@@ -304,7 +339,7 @@ async function init() {
       setTimeout(() => { b.textContent = "Copy"; }, 1500);
     });
   }
-  $("pattern").addEventListener("input", growTextarea);
+  $("pattern").addEventListener("input", () => { growTextarea(); showHint(); });
   $("form").addEventListener("submit", runCheck);
   window.addEventListener("resize", () => { if (lastResult && lastResult.verdict === "hangs-proven") drawCurve(lastResult.proof.curve, lastResult.fix && lastResult.fix.disagreed === 0 && lastResult.fix.agreed > 0 ? lastResult.fix.attack_seconds_after : null); });
   let examples = [];
