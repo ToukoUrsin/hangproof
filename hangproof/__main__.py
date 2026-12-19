@@ -31,6 +31,7 @@ import json  # noqa: E402
 import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+import shlex  # noqa: E402
 
 from hangproof import api, report  # noqa: E402
 from hangproof.model import Result, Verdict  # noqa: E402
@@ -79,8 +80,9 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv: list[str] | None = None) -> int:
     _make_output_unbreakable()
+    argv = sys.argv[1:] if argv is None else argv
     try:
-        args = _build_parser().parse_args(argv)
+        args = _parse(argv)
         return args.run(args)
     except UsageError as error:
         print(f"hangproof: {error}", file=sys.stderr)
@@ -95,6 +97,36 @@ def main(argv: list[str] | None = None) -> int:
         print(f"hangproof: internal error ({type(error).__name__}: {error}); please report "
               "it with the input that caused it", file=sys.stderr)
         return EXIT_UNKNOWN
+
+
+def _parse(argv: list[str]) -> argparse.Namespace:
+    try:
+        return _build_parser().parse_args(argv)
+    except UsageError as error:
+        # argparse reads "-a+" as an unknown option and then misses PATTERN;
+        # say what actually went wrong and how to write it.
+        dashed = _dash_pattern(argv)
+        if dashed is None:
+            raise
+        raise UsageError("a pattern that starts with '-' must come after --: "
+                         f"python3 -m hangproof check -- {shlex.quote(dashed)}") from error
+
+
+def _dash_pattern(argv: list[str]) -> str | None:
+    """The argument after "check" that looks like a pattern argparse took for an option.
+
+    Every option of check is long (--mode, --flags, ...), so a single-dash
+    argument other than -h and the stdin marker - can only be a pattern.
+    """
+    if "check" not in argv:
+        return None
+    for argument in argv[argv.index("check") + 1:]:
+        if argument == "--":
+            return None
+        is_option = argument.startswith("--") or argument in ("-", "-h")
+        if argument.startswith("-") and not is_option:
+            return argument
+    return None
 
 
 def _build_parser() -> argparse.ArgumentParser:

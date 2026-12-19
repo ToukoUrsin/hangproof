@@ -320,10 +320,26 @@ class TextReportTest(unittest.TestCase):
         verified = report.render_text(a_result(fix=atomic))
         self.assertIn("same result as the original on all 800 test strings", verified)
         self.assertIn("residual worst case: safe", verified)
-        collapse = Fix("^a+$", "collapse", 0.0002, 797, 3, counterexample="a\n")
-        unverified = report.render_text(a_result(fix=collapse))
-        self.assertIn("UNVERIFIED: differs from the original on 3 of 800 test strings", unverified)
-        self.assertIn("counterexample: 'a\\n'", unverified)
+        collapse = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 797, 3, counterexample="a\n",
+                       residual="safe")
+        rows = report.render_text(a_result(fix=collapse), width=100).splitlines()
+        start = rows.index("rejected candidate rewrite, NOT equivalent: differs e.g. on 'a\\n' "
+                           "(3 of 800 test strings)")
+        self.assertEqual(rows[start + 1], "         not a fix, do not copy: r'^a+$'")
+
+    def test_a_rejected_rewrite_is_never_in_the_fix_slot_and_has_no_residual(self):
+        collapse = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 797, 3, counterexample="b",
+                       residual="safe")
+        text = report.render_text(a_result(fix=collapse), width=100)
+        self.assertNotIn("fix      ", text)
+        self.assertNotIn("P = r'^a+$'", text)
+        self.assertNotIn("residual", text)
+        self.assertFalse(report.result_to_json(a_result(fix=collapse))["fix"]["verified"])
+
+    def test_a_rewrite_compared_on_no_strings_is_rejected_too(self):
+        untested = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 0, 0)
+        self.assertIn("rejected candidate rewrite, NOT verified: no test strings were compared",
+                      report.render_text(a_result(fix=untested), width=100))
 
     FIVE_STEPS = ("possessive \\s* -> \\s*+ (nothing after it overlaps); .* -> .*+ (end)"
                   "; then atomic group: (a+)+ -> (?>a+)+"
@@ -357,7 +373,7 @@ class TextReportTest(unittest.TestCase):
         rewrite = Fix("x", "collapsed a|a -> a; NOT equivalent: 'b' matches only one", 0.1, 5, 1)
         text = report.render_text(a_result(fix=rewrite), width=100)
         self.assertIn("1. collapsed: a|a\n", text)
-        self.assertNotIn("NOT equivalent", text)
+        self.assertNotIn("matches only one", text)
 
     def test_a_fix_that_only_defuses_this_attack_says_it_is_still_not_linear(self):
         partial = Fix("^a*b*$", "possessive", 0.0002, 800, 0, residual="polynomial, degree 2")
@@ -464,6 +480,13 @@ class CommandLineTestCase(unittest.TestCase):
 
 class CommandLineUsageTest(CommandLineTestCase):
     """Every way of calling hangproof wrongly is exit 2 and one line on stderr."""
+
+    def test_a_pattern_starting_with_a_dash_is_told_to_come_after_double_dash(self):
+        for args in (("check", "-a+"), ("check", "--no-prove", "-a+")):
+            with self.subTest(args=args):
+                self.assertOneLineError(
+                    run_cli(*args), 2, "a pattern that starts with '-' must come after --: "
+                                       "python3 -m hangproof check -- '-a+'")
 
     def test_wrong_calls(self):
         cases = {

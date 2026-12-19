@@ -245,8 +245,10 @@ def _evidence_lines(result: Result, width: int) -> list[str]:
     if result.proof:
         lines += _labelled("curve", _curve_rows(result.proof))
         lines += _labelled("growth", [result.proof.growth])
-    if result.fix:
+    if result.fix and result.fix.verified:
         lines += _labelled("fix", _fix_rows(result.fix, width - _LABEL_WIDTH))
+    elif result.fix:
+        lines += _labelled("rejected", _rejected_rows(result.fix, width - _LABEL_WIDTH))
     for note in result.notes:
         lines += _labelled("note", [note])
     return lines
@@ -283,22 +285,31 @@ def _curve_rows(proof: Proof) -> list[str]:
 
 
 def _fix_rows(fix: Fix, width: int) -> list[str]:
+    """A verified rewrite: ready to paste as P, with its evidence."""
     rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.how, width)
-    compared = fix.agreed + fix.disagreed
-    if fix.verified:
-        after = format_duration(fix.attack_seconds_after)
-        rows.append(f"evidence: the attack now runs in {after}; same result as the original "
-                    f"on all {compared:,} test strings")
-    elif fix.disagreed:
-        rows.append(f"UNVERIFIED: differs from the original on {fix.disagreed:,} of "
-                    f"{compared:,} test strings")
-    else:
-        rows.append("UNVERIFIED: no test strings were compared")
-    if fix.counterexample is not None and not fix.verified:
-        rows.append(f"counterexample: {fix.counterexample!r} (the two patterns disagree on it)")
+    after = format_duration(fix.attack_seconds_after)
+    rows.append(f"evidence: the attack now runs in {after}; same result as the original "
+                f"on all {fix.agreed + fix.disagreed:,} test strings")
     if fix.residual:
         rows.append("residual worst case: " + _residual_text(fix.residual))
     return rows
+
+
+def _rejected_rows(fix: Fix, width: int) -> list[str]:
+    """A rewrite that failed verification, shown so the user sees what was tried.
+
+    It is never written as "P = ..." and gets no residual: both would make a
+    regex that changes the program's behaviour look ready to paste.
+    """
+    compared = fix.agreed + fix.disagreed
+    if fix.disagreed:
+        example = f" e.g. on {fix.counterexample!r}" if fix.counterexample is not None else ""
+        verdict = (f"candidate rewrite, NOT equivalent: differs{example} "
+                   f"({fix.disagreed:,} of {compared:,} test strings)")
+    else:
+        verdict = "candidate rewrite, NOT verified: no test strings were compared"
+    candidate = "not a fix, do not copy: " + _display_literal(fix.pattern)
+    return [verdict, candidate] + _step_rows(fix.how, width)
 
 
 def _step_rows(how: str, width: int) -> list[str]:

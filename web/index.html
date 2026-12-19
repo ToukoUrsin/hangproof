@@ -12,6 +12,7 @@
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   button, input, textarea, select { font: inherit; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { max-width: 760px; margin: 0 auto; padding: 28px 20px 64px; }
@@ -35,7 +36,8 @@
   .try span { font-size: 13px; color: var(--muted); margin-right: 2px; }
   .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; min-height: 32px; padding: 4px 12px; font-size: 13px; color: var(--ink); cursor: pointer; }
   .chip:hover { border-color: #c9ccd2; }
-  .result { min-width: 0; margin-top: 30px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .result.stale { opacity: 0.35; }
+  .result { min-width: 0; margin-top: 30px; transition: opacity .15s; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
   .result[hidden] { display: none; }
   .pill { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; }
   .pill.hangs { color: var(--hang); background: var(--hang-bg); }
@@ -304,13 +306,14 @@ async function runCheck(event) {
   $("error").hidden = true;
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
+  $("result").classList.add("stale");
   $("error").textContent = "Measuring: hangproof grows the input until re takes over 1 s. This can take up to half a minute.";
   $("error").className = "cached";
   $("error").hidden = false;
   try {
     const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pattern, mode }) });
     const body = await res.json();
-    if (!res.ok) throw new Error(body.error || "The check failed.");
+    if (!res.ok || body.error) throw new Error(body.error || "The check failed.");
     $("error").hidden = true;
     render(body, "");
   } catch (err) {
@@ -320,6 +323,7 @@ async function runCheck(event) {
   } finally {
     $("go").disabled = false;
     $("go").textContent = "Check";
+    $("result").classList.remove("stale");
   }
 }
 
@@ -351,7 +355,8 @@ async function init() {
     chip.addEventListener("click", () => showExample(ex));
     $("chips").appendChild(chip);
   }
-  if (examples.length) showExample(examples[0]);
+  // Do not overwrite anything the visitor typed while the examples were loading.
+  if (examples.length && $("pattern").value === "") showExample(examples[0]);
 }
 init();
 </script>

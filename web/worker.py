@@ -1,0 +1,30 @@
+"""Run one check in its own process group, so the server can stop it as a whole.
+
+The server starts this module for every visitor check and kills the whole
+process group if it runs past the deadline: hangproof's own timing runs are
+child processes too, and they must die with it.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import asdict
+from enum import Enum
+
+from hangproof.api import check
+
+
+def _plain(value):
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError(f"cannot serialise {type(value).__name__}")
+
+
+def main() -> None:
+    request = json.loads(sys.stdin.read())
+    result = check(request["pattern"], mode=request["mode"], budget_s=request["budget_s"])
+    sys.stdout.write(json.dumps(asdict(result), default=_plain))
+
+
+if __name__ == "__main__":
+    main()

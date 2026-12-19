@@ -9,17 +9,17 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
 import threading
 import time
 from collections import defaultdict
-from dataclasses import asdict
 from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-
-from hangproof.api import check
 
 HERE = Path(__file__).resolve().parent
 PAGE = (HERE / "index.html").read_bytes()
@@ -29,6 +29,9 @@ MAX_PATTERN_CHARS = 2_000      # the famous outage regexes are all under 200 cha
 BUDGET_S = 1.0                 # a measured run this slow counts as a proven hang
 MAX_BODY_BYTES = 16_384
 REQUESTS_PER_MINUTE = 12       # per client address; one proof can use ~10 s of CPU
+# A whole check (analysis, proof and fix search) is stopped after this long, so
+# one hostile pattern cannot hold the single analysis slot for minutes.
+CHECK_DEADLINE_S = 45
 
 # One analysis at a time: the machine has one shared CPU, and timing runs that
 # compete for it would report inflated, unreproducible numbers.
@@ -88,8 +91,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             started = time.perf_counter()
-            result = check(request["pattern"], mode=request["mode"], budget_s=BUDGET_S)
-            body = asdict(result)
+            body = _run_check(request)
+            if body is None:
+                self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": (
+                    f"This pattern took more than {CHECK_DEADLINE_S} s to check on this small shared server, "
+                    "so the check was stopped. Run the command-line tool on your own machine for the full answer.")})
+                return
             body["elapsed_s"] = round(time.perf_counter() - started, 3)
             self._send_json(HTTPStatus.OK, body)
         finally:
@@ -132,6 +139,27 @@ class Handler(BaseHTTPRequestHandler):
         # Fly collects stdout; keep one short line per request and never log patterns,
         # which are visitor input.
         print(f"{self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}", flush=True)
+
+
+def _run_check(request: dict) -> dict | None:
+    """Run one check in a separate process group; None when it passed the deadline.
+
+    A new session makes the worker the leader of its own process group, so one
+    killpg also stops the timing runs it started.
+    """
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "web.worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, start_new_session=True, cwd=HERE.parent)
+    payload = json.dumps({**request, "budget_s": BUDGET_S}).encode("utf-8")
+    try:
+        out, _ = worker.communicate(payload, timeout=CHECK_DEADLINE_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(worker.pid, signal.SIGKILL)
+        worker.communicate()
+        return None
+    if worker.returncode != 0:
+        return {"error": "The check failed on the server."}
+    return json.loads(out)
 
 
 def main() -> None:
