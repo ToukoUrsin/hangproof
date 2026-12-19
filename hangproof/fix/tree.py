@@ -113,8 +113,9 @@ def with_children(op, av, kids: list[list]):
     return (op, av)
 
 
-def repeat_sites(items, location: tuple = ()):
-    """Locations of every greedy repeat, outermost first.
+def repeat_sites(items, location: tuple = (), skip: tuple = ()):
+    """Locations of every greedy repeat, outermost first, not looking inside
+    nodes whose opcode is in skip.
 
     A location alternates node indexes and child slots: (2, 0, 1) is node 1
     of the first child sequence of node 2.
@@ -123,8 +124,10 @@ def repeat_sites(items, location: tuple = ()):
         here = location + (index,)
         if op is C.MAX_REPEAT:
             yield here
+        if op in skip:
+            continue
         for slot, child in enumerate(children(op, av)):
-            yield from repeat_sites(child, here + (slot,))
+            yield from repeat_sites(child, here + (slot,), skip)
 
 
 def node_at(items, location: tuple):

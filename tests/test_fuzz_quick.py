@@ -1,0 +1,210 @@
+"""A seeded ten-second slice of the differential fuzzer (bench/fuzz.py).
+
+The full fuzz runs thousands of generated regexes in parallel and writes
+bench/fuzz.json; this slice keeps its core promises in the normal suite:
+no generated pattern crashes the analysis or breaks a static rule, the same
+pattern gets the same Result under another hash seed, and a fix called
+verified still agrees with the original on strings its own verifier never
+saw. The oracles themselves are tested first, on cases with a known answer,
+so that a silent slice means the promises hold, not that the checks are dead.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from bench.fuzz import (Case, Matcher, attack_generically, compare, compiles, fix_findings,
+                        fresh_sample, generate_cases, has_unanalysed_construct, hash_seed_fingerprint,
+                        static_findings, superlinear_growth)
+from hangproof.api import check
+from hangproof.fix import suggest
+from hangproof.model import Verdict
+
+ROOT = Path(__file__).resolve().parent.parent
+SEED = 20261219
+SLICE = 100
+HASH_SEED_SLICE = 25
+# The fixer's own search dominates this slice's time, so it gets few cases and
+# the sample size of tests/test_fix.py; the fresh sample is a tenth of the
+# full fuzz's.
+FIX_ATTEMPTS = 3
+FIXER_SAMPLES = 1_500
+QUICK_SAMPLE = 5_000
+
+
+class OracleTest(unittest.TestCase):
+    """Each oracle fires on a case whose answer is known."""
+
+    def test_the_matcher_kills_a_runaway_match_and_carries_on(self):
+        with Matcher() as matcher:
+            rows = matcher.run([("^(a+)+$", 0, "match")],
+                               [("a" * 40 + "!", "", 0, ""), ("aa", "", 0, "")], kill_s=0.2)
+        self.assertTrue(rows[0][0].killed)
+        self.assertEqual(rows[1][0].regs, ((0, 2), (0, 2)))
+
+    def test_generic_attacks_find_a_nested_quantifier_hang(self):
+        with Matcher() as matcher:
+            attacked = attack_generically("^(a+)+$", 0, "match", matcher)
+        self.assertIsNotNone(attacked.hang)
+        self.assertIn("'!'", attacked.hang)
+
+    def test_generic_attacks_leave_a_linear_pattern_alone(self):
+        with Matcher() as matcher:
+            attacked = attack_generically("a[bc]+", 0, "search", matcher)
+        self.assertEqual((attacked.hang, attacked.growth), (None, None))
+        self.assertGreater(attacked.attacks, 300)
+
+    def test_quadratic_growth_is_measured_before_it_reaches_a_second(self):
+        # re.search retries the lazy scan at every start: n^2/2 steps.
+        growth = superlinear_growth("[a-c]*?b", 0, "search", ("", "a", 8_000, ""))
+        self.assertIsNotNone(growth)
+        self.assertIsNone(superlinear_growth("a[bc]+", 0, "search", ("a", "b", 20_000, "")))
+
+    def test_comparison_finds_where_an_atomic_alternation_changes_meaning(self):
+        # (?>a|ab) commits to "a", so "abc" no longer matches: the kind of
+        # rewrite a fixer must never call equivalent.
+        original, rewrite = "(?:a|ab)c", "(?>a|ab)c"
+        texts = fresh_sample(original, rewrite, 0, (), 2_000, seed="oracle")
+        with Matcher() as matcher:
+            result = compare(original, rewrite, 0, "fullmatch", texts, matcher)
+        self.assertGreater(result.disagreed, 0)
+        self.assertEqual(result.counterexample, "abc")
+
+    def test_validity_comes_from_re_compile_itself(self):
+        self.assertTrue(compiles(Case(0, "(a)", 0, "search")))
+        self.assertFalse(compiles(Case(0, "(a", 0, "search")))
+        # Only the compiler, not the parser, rejects a variable-width look-behind.
+        self.assertFalse(compiles(Case(0, "(?<=a+)b", 0, "search")))
+
+    def test_backreferences_and_conditionals_are_found_at_any_depth(self):
+        for pattern, expected in (("(a)\\1", True), ("(?=(a)(?:b|\\1))", True),
+                                  ("(a)?(?(1)b|c)", True), ("(a)(?:b|c)*", False)):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(has_unanalysed_construct(Case(0, pattern, 0, "search")), expected)
+
+
+class GeneratorTest(unittest.TestCase):
+    def test_same_seed_same_cases_and_another_seed_other_cases(self):
+        self.assertEqual(generate_cases(SEED, 50), generate_cases(SEED, 50))
+        self.assertNotEqual(generate_cases(SEED, 50), generate_cases(SEED + 1, 50))
+
+    def test_the_slice_uses_every_construct_the_analysis_has_a_rule_for(self):
+        text = "".join(case.pattern for case in generate_cases(SEED, SLICE))
+        for construct in ("(?>", "(?=", "(?!", "(?<", "*?", "++", "{", "|", "\\b", "$", "\\1", "(?("):
+            with self.subTest(construct=construct):
+                self.assertIn(construct, text)
+
+
+class FuzzSliceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = generate_cases(SEED, SLICE)
+        cls.outcomes = [static_findings(case) for case in cls.cases]
+
+    def test_no_generated_pattern_crashes_or_breaks_a_static_promise(self):
+        findings = [finding for outcome in self.outcomes for finding in outcome.findings]
+        self.assertFalse(findings, f"{len(findings)} broken: {findings[:1]}")
+
+    def test_the_slice_reaches_every_verdict_a_generated_pattern_can_get(self):
+        verdicts = {outcome.result.verdict for outcome in self.outcomes if outcome.result}
+        self.assertLessEqual({Verdict.SAFE, Verdict.CAN_HANG, Verdict.UNSUPPORTED, Verdict.INVALID},
+                             verdicts)
+
+    def test_results_do_not_depend_on_the_hash_seed(self):
+        cases = self.cases[:HASH_SEED_SLICE]
+        here = [hash_seed_fingerprint(case) for case in cases]
+        for seed in ("1", "2"):
+            with self.subTest(PYTHONHASHSEED=seed):
+                there = _fingerprints_in_child(cases, seed)
+                differing = [case.pattern for case, a, b in zip(cases, here, there) if a != b]
+                self.assertFalse(differing, f"other Results under PYTHONHASHSEED={seed}")
+
+    def test_verified_fixes_agree_with_the_original_on_a_fresh_sample(self):
+        hanging = [(case, outcome.result) for case, outcome in zip(self.cases, self.outcomes)
+                   if outcome.result and outcome.result.verdict is Verdict.CAN_HANG]
+        rechecked = 0
+        with Matcher() as matcher:
+            for case, result in hanging[:FIX_ATTEMPTS]:
+                fix = suggest(case.pattern, case.flags, case.mode, result.pumps, samples=FIXER_SAMPLES)
+                if not (fix and fix.verified):
+                    continue
+                rechecked += 1
+                with self.subTest(pattern=case.pattern, rewrite=fix.pattern):
+                    stats, findings = fix_findings(case, replace(result, fix=fix), QUICK_SAMPLE, matcher)
+                    self.assertFalse(findings, f"{findings[:1]}")
+                    self.assertGreater(stats["compared"], QUICK_SAMPLE // 2)
+        self.assertGreater(rechecked, 0, f"none of the first {FIX_ATTEMPTS} can-hang cases got a verified fix")
+
+
+class FoundByFuzzingTest(unittest.TestCase):
+    """Broken promises the full fuzz found (bench/fuzz.json), kept as tests
+    until the analysis or the fixer is corrected. Times are CPython 3.12.3 on
+    the 2-vCPU sandbox, each the faster of two runs in a fresh interpreter."""
+
+    def assertNotSafe(self, pattern, flags, mode):
+        result = check(pattern, flags, mode, prove=False, fix=False)
+        self.assertNotEqual(result.verdict, Verdict.SAFE, f"{pattern!r} under re.{mode}")
+
+    def test_a_branch_that_cannot_start_does_not_hide_a_quadratic_scan(self):
+        # re.search on "c" * 20,000: 1.84 s ("c" * 10,000: 0.46 s), and
+        # [a-c]*?b alone is flagged; only the extra branch [ab] makes it "safe".
+        self.assertNotSafe("[ab]|[a-c]*?b", 0, "search")
+        # The same shape stays under a second at 20,000 characters but grows x4
+        # per doubling: 0.12 s at 10,000, 0.57 s at 20,000.
+        self.assertNotSafe("b|[bc]*b", 0, "search")
+
+    def test_a_later_branch_that_matches_does_not_stop_the_earlier_ones_backtracking(self):
+        # re.match on "a" * 20,000: 2.0 s. sre tries branches in order, so the
+        # quadratic first branch fails completely before "|a" matches.
+        self.assertNotSafe("a(?:a+){2}b|a", 0, "match")
+        self.assertNotSafe("a(?:(?!ca)|a+){2}?b|a", 0, "match")
+
+    def test_an_optional_atomic_prefix_does_not_hide_a_cubic_body(self):
+        # re.fullmatch on "0" * 2,500 runs past 4 s; the body alone is flagged
+        # cubic. Fuzz case 231 as generated.
+        self.assertNotSafe(r"(?>((?>c{2,}a|\B^).|a[ab](?!a|c{2}a(?<!b))|([bc]c{2,}[a-c]|c+(?<=a)b+?)?+)?"
+                           r"\d(?:(\ba*|\w{2,}){1,3}c{1,3}))\b", 0, "fullmatch")
+    def test_a_lookahead_that_scans_to_the_end_costs_linear_time_at_every_start(self):
+        # Fuzz case 837. re.search on "a" + "b" * n: 0.091 s at 10,000 and
+        # 0.363 s at 20,000 (x4.0). At every start (?=[ab]*) reads the rest
+        # of the run before \A fails, so the search is quadratic.
+        self.assertNotSafe(r"(?>(?=[ab]*)\Aa)?+\b", 0, "search")
+
+    def test_a_rewrite_called_safe_is_not_quadratic(self):
+        # Fuzz case 267: the fix for [ab]*(?>\s{2,})\B|(?<=a) reports the
+        # residual "safe", yet re.search on "b" + "\n" * n + "a" takes 0.124 s
+        # at 10,000 and 0.545 s at 20,000 (x4.4): (?>\s{2,}) reads the whole
+        # newline run at every start before \B fails.
+        self.assertNotSafe(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search")
+
+    def test_an_atomic_repeat_inside_a_lookahead_is_not_called_equivalent(self):
+        # Fuzz case 312: the atomic group stops the lookahead's repeat from
+        # giving back what b{2} needs, so on "abbbbabb" the original matches
+        # (regs ((0, 2), (1, 2), (1, 6))) and the suggested rewrite does not.
+        pattern = r"\b\w(a{1,3}+[bc]|(?=b$|\d[a-c]a|([bc]{2}b{1,3}+|[ab]{2}[bc][^a]\w)+b{2})[^a])"
+        fix = check(pattern, 0, "search", prove=False, fix=True).fix
+        if fix is not None and fix.verified:
+            old, new = re.search(pattern, "abbbbabb"), re.search(fix.pattern, "abbbbabb")
+            self.assertEqual(old and old.regs, new and new.regs, f"verified rewrite {fix.pattern!r}")
+
+
+def _fingerprints_in_child(cases, hash_seed: str) -> list[str]:
+    """hash_seed_fingerprint for each case, computed in a fresh interpreter whose
+    str hashing (and so set and dict order) is fixed by PYTHONHASHSEED."""
+    script = ("import json, sys\n"
+              "from bench.fuzz import Case, hash_seed_fingerprint\n"
+              "cases = [Case(*fields) for fields in json.load(sys.stdin)]\n"
+              "print(json.dumps([hash_seed_fingerprint(case) for case in cases]))\n")
+    fields = [[case.number, case.pattern, case.flags, case.mode] for case in cases]
+    done = subprocess.run([sys.executable, "-c", script], input=json.dumps(fields), cwd=ROOT,
+                          env={**os.environ, "PYTHONHASHSEED": hash_seed},
+                          capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

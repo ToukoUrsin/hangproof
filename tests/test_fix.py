@@ -275,6 +275,15 @@ class AtomicRewritesTest(unittest.TestCase):
         self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
                          [r"(?>(a+)b)+"])
 
+    def test_repeats_inside_lookarounds_are_left_alone(self):
+        # An atomic group there changes what the lookaround accepts, and a
+        # random sample rarely shows it (found by the differential fuzzer).
+        # (re's parser writes ab|a as a(?:b|).)
+        tree = parse_tree(r"(?=(?:ab|a)+b)x(?:cd|c)+", 0)
+        self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
+                         [r"(?=(?:a(?:b|))+b)x(?>c(?:d|))+"])
+        self.assertEqual(atomic_rewrites(parse_tree(r"(?!(?:ab|a)+c)x", 0)), [])
+
     def test_single_character_repeats_have_no_choices(self):
         self.assertEqual(atomic_rewrites(parse_tree(r"^a*[ab]+$", 0)), [])
 

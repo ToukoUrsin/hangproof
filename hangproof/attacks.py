@@ -140,25 +140,34 @@ class AttackBuilder:
         the pumps. Decided only when leads and endings are complete and
         simulation is exact, since a simulated match must then be a real one.
         """
-        scan = self.automaton.search_scan
-        leads, complete = self._leads()
-        if scan not in component or not complete or not self.automaton.exact:
+        if self.automaton.search_scan not in component or not self.automaton.exact:
             return False
-        for spelling in self._spellings(word):
-            for lead in leads:
-                body = lead + spelling * FAILURE_CHECK_PUMPS
-                alive = self._run(self.top_view, {START}, body + "\x00", 0, len(body), True,
-                                  last_start=len(lead))
-                if alive is None:
-                    continue   # the first starts succeed within the pumps already
-                endings, complete_endings = self._endings(self.top_view, alive, body)
-                if not complete_endings or not all(
-                        self._succeeds_from(self.top_view, alive, body, ending)
-                        for ending in endings):
-                    return False
+        spellings = self._spellings(word)
+        # no lead first: it usually settles the question without the full list
+        if not all(self._first_start_wins(spelling, "") for spelling in spellings):
+            return False
+        leads, complete = self._leads()
+        if not complete or not all(self._first_start_wins(spelling, lead)
+                                   for spelling in spellings for lead in leads[1:]):
+            return False
         self._note(f"re.search succeeds before reaching {self.spell(word)!r} * n whatever "
                    f"surrounds it, so trying later starts adds nothing")
         return True
+
+    def _first_start_wins(self, spelling: str, lead: str) -> bool:
+        """Does every ending let the match succeed at a start inside lead (or
+        right after it), so that re.search never retries inside the pumps?"""
+        body = lead + spelling * FAILURE_CHECK_PUMPS
+        alive = self._run(self.top_view, {START}, body + "\x00", 0, len(body), True,
+                          last_start=len(lead))
+        if alive is None:
+            return True   # it succeeded within the pumps already
+        if not all(self._succeeds_from(self.top_view, alive, body, ending)
+                   for ending in self.killers):
+            return False   # cheap: one ending that fails settles it
+        endings, complete = self._endings(self.top_view, alive, body)
+        return complete and all(self._succeeds_from(self.top_view, alive, body, ending)
+                                for ending in endings)
 
     def spell(self, word: tuple[int, ...], prefer: str | None = None) -> str:
         """One character per letter: prefer where the letter allows it, else
@@ -187,7 +196,14 @@ class AttackBuilder:
         what follows is not chosen yet."""
         if target == self.automaton.search_scan:
             return ""   # the scan stands for "any number of characters before the start"
-        allowed = self.automaton.allows_prefix(scope)
+        # Avoid positions where the match may already end when possible. When
+        # not, pass through them: the matcher tries its other options there
+        # before ending (a(?:a+a+b|) ends only after a+a+b has backtracked).
+        return (self._prefix_search(scope, target, self.top_view.dead)
+                or self._prefix_search(scope, target, frozenset()))
+
+    def _prefix_search(self, scope: int, target: int, avoid) -> str | None:
+        allowed = self.automaton.allows_prefix(scope) - (avoid - {target})
         parents = {(START, ""): None}
         queue = deque(parents)
         while queue:
@@ -209,7 +225,7 @@ class AttackBuilder:
         x, context = node
         positions = self.automaton.positions
         for y, by_scope in self.automaton.edges[x].items():
-            if y not in allowed or (y != target and y in self.top_view.dead):
+            if y not in allowed:
                 continue
             paths = reduce(Paths.plus, by_scope.values())
             candidates = [ch for ch in self.readable if positions[y].mask & self.automaton.bit(ch)]
@@ -240,16 +256,29 @@ class AttackBuilder:
         front of the prefix; the search scan lets a run reach the pump after
         any lead. Endings may need more than one character: after .*$ a
         lone newline lets $ match, a newline and one more character does not."""
-        leads = self._leads()[0] if view.scope == TOP_SCOPE else [""]
-        for lead in leads:
+        for lead in self._leads_cheapest_first(view):
             body = lead + prefix + word * FAILURE_CHECK_PUMPS
             alive = self._alive_after(view, position, lead + prefix, body)
             if alive is None:
                 continue
-            for ending in self._endings(view, alive, body)[0]:
+            for ending in self._endings_cheapest_first(view, alive, body):
                 if not self._succeeds_from(view, alive, body, ending):
                     return lead + prefix, ending
         return None
+
+    def _leads_cheapest_first(self, view: View):
+        """No lead first: it is almost always enough, and the full list of
+        leads costs a search of its own."""
+        yield ""
+        if view.scope == TOP_SCOPE:
+            yield from self._leads()[0][1:]
+
+    def _endings_cheapest_first(self, view: View, alive: set[int], body: str):
+        """Single characters and the end of the text first, then the longer
+        endings of _endings, which cost a search of their own."""
+        yield from self.killers
+        yield ""
+        yield from (ending for ending in self._endings(view, alive, body)[0] if len(ending) > 1)
 
     def slow_attack(self, view: View, position: int, pump: Pump) -> Pump:
         """The unconfirmed pump with the ending most likely to keep the matcher

@@ -42,11 +42,12 @@ from .views import View, components, shortest_path
 __all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
 
 MODES = ("search", "match", "fullmatch")
-# Calibrated on the development set (data/regexes.json), 413 regexes in all
-# three modes: the heaviest (ddtrace's query-string obfuscation rule) needs
-# 137,441 units, about a second on a 2.6 GHz core; the limit leaves twice that.
-# A unit is one state explored or one character simulated.
-DEFAULT_WORK_LIMIT = 300_000
+# A unit is about a microsecond of work on a 2.6 GHz core: one edge looked
+# at, a few for one successor tuple built (views.py, attacks.py). Calibrated on
+# the development set (data/regexes.json), 413 regexes in all three modes: the
+# heaviest (ddtrace's query-string obfuscation rule) needs 2,956,001 units
+# (0.9 s); at the limit an analysis stops after about 2 s on such a core.
+DEFAULT_WORK_LIMIT = 3_500_000
 TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"
 TIME_SAFETY_NET = "analysis stopped by the time safety net"
@@ -56,6 +57,8 @@ MAX_LINK_CANDIDATES = 8
 MAX_CHAIN_WORDS = 12
 MAX_CONFIRMED_CHAINS = 4   # confirmed polynomial chains ranked against each other
 MAX_PUMPS = 8
+EDA_SHARE = 0.5             # part of the work limit the exponential search may use
+QUICK_WORD_LENGTH = 2       # link words tried run by run before the triple product
 NEAREST_LOOPS = 6           # successor loops each loop is linked with
 STRAIGHT_NOTE = ("no repeat and no alternation: every start is matched in one way only, "
                  "so the time is linear in the input")
@@ -191,11 +194,31 @@ class _PumpFinder:
                 views.append(self._view(scope))
         self.attacks = AttackBuilder(self.automaton, self.mode, self.budget, views[TOP_SCOPE],
                                      self.notes)
-        pair_graphs = [self._exponential(view) for view in views]
+        pair_graphs = self._exponential_within_share(views)
         if any(p.kind == "exponential" for p in self.pumps):
             return   # nothing polynomial can be steeper than a confirmed exponential pump
         for view, pairs in zip(views, pair_graphs):
             self._polynomial(view, pairs)
+        if None in pair_graphs:
+            if not self.pumps and not self.unconfirmed:
+                raise BudgetExceeded("work")   # no pump, and the search was not finished
+            self._note("the search for exponential pumps ran out of its share of the work "
+                       "limit; a steeper pump than the one reported may exist")
+
+    def _exponential_within_share(self, views: list[View]) -> list[dict | None]:
+        """The pair graphs of the EDA search, which gets EDA_SHARE of the work
+        left: for patterns like a*a*...a* (x 300) the pair product is huge and
+        holds no EDA, while the IDA search still finds the polynomial pump.
+        None for the views it did not finish."""
+        graphs: list[dict | None] = [None] * len(views)
+        try:
+            with self.budget.portion(EDA_SHARE):
+                for index, view in enumerate(views):
+                    graphs[index] = self._exponential(view)
+        except BudgetExceeded as stop:
+            if stop.args != ("work",) or self.budget.exhausted():
+                raise
+        return graphs
 
     def _view(self, scope: int) -> View:
         if scope == TOP_SCOPE:
@@ -224,18 +247,20 @@ class _PumpFinder:
             # The scan is never re-entered, so no pair holding it lies on a
             # cycle with a diagonal pair; with it, a long literal would square
             # the pair space for nothing.
-            graph[state] = [step for step in view.successors(state) if scan not in step[1]]
+            graph[state] = [step for step in view.successors(state, through_dead=True)
+                            if scan not in step[1]]
             for _, nxt, _ in graph[state]:
                 if nxt not in seen:
                     if len(seen) >= MAX_PRODUCT_STATES:
                         raise BudgetExceeded("size")
                     seen.add(nxt)
                     queue.append(nxt)
-        for members in components(graph, lambda s: [n for _, n, _ in graph[s]]):
+        cycles = self._without_dead_ends(view, graph)
+        for members in components(cycles, lambda s: [n for _, n, _ in cycles[s]], self.budget):
             if len(self.pumps) >= MAX_PUMPS:
                 break
             self.budget.check()
-            cycle = self._eda_cycle(graph, set(members))
+            cycle = self._eda_cycle(cycles, set(members))
             # a cycle inside a lookahead body is reported by that body's own view
             if cycle is not None and cycle[0] in view.own:
                 position, letters = cycle
@@ -244,6 +269,17 @@ class _PumpFinder:
                 if found is not None:
                     self._keep(view, position, *found)
         return graph
+
+    @staticmethod
+    def _without_dead_ends(view: View, graph: dict) -> dict:
+        """The pair graph without positions where the match may end. Paths may
+        cross them (the matcher tries its other options there before ending:
+        a(?:(a+)+b|) explores (a+)+b before the empty branch), but a pump may
+        not cycle through them: there the next failure ends the match."""
+        def live(state):
+            return not any(x in view.dead for x in state)
+        return {state: [step for step in steps if live(step[1])]
+                for state, steps in graph.items() if live(state)}
 
     def _eda_cycle(self, graph: dict, members: set) -> tuple[int, tuple[int, ...]] | None:
         """(q, letters): a word leads from q back to q along two different paths."""
@@ -331,7 +367,7 @@ class _PumpFinder:
 
         live = [x for x in view.universe if x not in view.dead]
         found = []
-        for component in reversed(components(live, successors)):
+        for component in reversed(components(live, successors, self.budget)):
             self.budget.check()
             members = frozenset(component)
             if len(members) > 1 or members & set(successors(component[0])):
@@ -345,32 +381,89 @@ class _PumpFinder:
         for i, j in self._ordered_pairs(view, loops):
             for p, r in self._link_candidates(loops[i], loops[j], pairs):
                 self.budget.check()
-                word = shortest_path((p, p, r), (p, r, r),
-                                      lambda s: ((m, n) for m, n, _ in view.successors(s)),
-                                      MAX_LINK_SEARCH_STATES, self.budget)
+                word = self._quick_link_word(view, p, r) or shortest_path(
+                    (p, p, r), (p, r, r),
+                    lambda s: ((m, n) for m, n, _ in view.successors(s)),
+                    MAX_LINK_SEARCH_STATES, self.budget)
                 if word:
                     links[i, j] = word
                     break
         return links
 
+    def _quick_link_word(self, view: View, p: int, r: int) -> tuple[int, ...] | None:
+        """A short link word found run by run instead of in the triple product.
+
+        Outside atomic groups the three runs move independently once the word
+        is fixed, so a word links p to r when, read from p, it can end on p
+        and on r, and read from r it can end on r: three single-run
+        simulations instead of a product whose size is the cube of the
+        positions (the a*a*...a* case)."""
+        if not view.independent:
+            return None
+        # every single character that links, not just the first: the letter
+        # must keep them all, or the attack is spelled with one that another
+        # alternative matches at once ([ab]|[a-c]*?b and "a" versus "c")
+        single = 0
+        for ch in self.attacks.killers:
+            if self._links_run_by_run(view, p, r, ch):
+                single |= self.automaton.bit(ch)
+        if single:
+            return (single,)
+        words = [""]
+        for _ in range(QUICK_WORD_LENGTH):
+            words = [word + ch for word in words for ch in self.attacks.killers]
+            for word in words:
+                if len(word) > 1 and self._links_run_by_run(view, p, r, word):
+                    return self._widened(view, p, r, word)
+        return None
+
+    def _widened(self, view: View, p: int, r: int, word: str) -> tuple[int, ...]:
+        """word's letters, each widened to every character that keeps the link
+        with the others fixed: "<!" links like "<\n" in <[^>]+?>, and only the
+        newline escapes the other alternative [^<>\s]+."""
+        letters = []
+        for index in range(len(word)):
+            letter = 0
+            for ch in self.attacks.killers:
+                if self._links_run_by_run(view, p, r, word[:index] + ch + word[index + 1:]):
+                    letter |= self.automaton.bit(ch)
+            letters.append(letter)
+        return tuple(letters)
+
+    def _links_run_by_run(self, view: View, p: int, r: int, word: str) -> bool:
+        from_p = view.reach({p}, word)
+        return p in from_p and r in from_p and r in view.reach({r}, word)
+
     def _ordered_pairs(self, view: View, loops: list) -> list[tuple[int, int]]:
         """Pairs of loops where the second is reachable from the first, each
         loop paired with its NEAREST_LOOPS nearest successors only: a chain of
         k loops is built from links between neighbours, and pairing every loop
-        with every later one costs ~k^2 triple searches (a*a*...a* x 300)."""
-        component_of = {x: i for i, members in enumerate(loops) for x in members}
+        with every later one costs ~k^2 triple searches (a*a*...a* x 300).
+
+        The nearest successors of every component come from those of its
+        successor components, sinks first, so the whole costs one pass over
+        the edges instead of one search per loop."""
+        loop_of = {x: i for i, members in enumerate(loops) for x in members}
+        live = [x for x in view.universe if x not in view.dead]
+        nearest: dict[int, list[int]] = {}   # first member of a component -> loop indices
         pairs = []
-        for i, members in enumerate(loops):
-            seen, queue = set(members), deque(members)
-            while queue:
-                self.budget.check()
-                for edge in view.moves.get(queue.popleft(), ()):
-                    if edge.target not in seen:
-                        seen.add(edge.target)
-                        queue.append(edge.target)
-            pairs += sorted({(i, component_of[x]) for x in seen
-                             if component_of.get(x, i) != i})[:NEAREST_LOOPS]
-        return pairs
+        for component in components(live, lambda x: [e.target for e in view.moves.get(x, ())],
+                                    self.budget):
+            members = set(component)
+            reachable = set()
+            for x in component:
+                self.budget.spend(1 + len(view.moves.get(x, ())))
+                for edge in view.moves.get(x, ()):
+                    if edge.target not in members:
+                        reachable.update(nearest[edge.target])
+                        if edge.target in loop_of:
+                            reachable.add(loop_of[edge.target])
+            closest = sorted(reachable)[:NEAREST_LOOPS]
+            for x in component:
+                nearest[x] = closest
+            if component[0] in loop_of:
+                pairs += [(loop_of[component[0]], j) for j in closest]
+        return sorted(pairs)
 
     def _link_candidates(self, first: frozenset, second: frozenset, pairs: dict):
         """Pairs of positions (p in first, r in second) that two runs can occupy
@@ -379,7 +472,7 @@ class _PumpFinder:
         found = 0
         for p in sorted(first):
             for r in sorted(second):
-                if (p, r) in pairs or p == self.automaton.search_scan:
+                if pairs is None or (p, r) in pairs or p == self.automaton.search_scan:
                     yield p, r
                     found += 1
                     if found >= MAX_LINK_CANDIDATES:
@@ -404,6 +497,10 @@ class _PumpFinder:
     def _link_holds(self, view: View, first, second, word: tuple, pairs: dict) -> int | None:
         """A position p of first such that word loops at p, leads from p to some
         r of second and loops at r, all three runs reading it together."""
+        if view.independent:   # see _quick_link_word
+            spelled = self.attacks.spell(word)
+            return next((p for p, r in self._link_candidates(first, second, pairs)
+                         if self._links_run_by_run(view, p, r, spelled)), None)
         for p, r in self._link_candidates(first, second, pairs):
             states = {(p, p, r)}
             for mask in word:

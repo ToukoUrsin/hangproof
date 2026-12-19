@@ -2,7 +2,9 @@
 
 Unlike the other rules this one does not keep meaning in general, so it is
 tried last and its candidates count only if the differential test finds no
-disagreement; otherwise they are reported with a counterexample.
+disagreement; otherwise they are reported with a counterexample. Because the
+test is only a sample, the rule never reaches inside a lookaround (see
+atomic_rewrites).
 """
 from __future__ import annotations
 
@@ -21,9 +23,15 @@ def atomic_rewrites(tree: Tree) -> list[Rewrite]:
     engine never tries another way to cut that round, and a later part of the
     pattern may need one (^(.*a){3}$ does). It is offered because it defuses
     most exponential cases; only the differential test decides.
+
+    Repeats inside a lookaround body are left alone. There an atomic group
+    changes what the lookaround accepts (the body can no longer give back
+    what the rest of the body needs), and only strings that make the body
+    succeed by backtracking show it, which a random sample rarely contains:
+    the differential fuzzer found exactly such a "verified" rewrite.
     """
     rewrites = []
-    for location in repeat_sites(tree.items):
+    for location in repeat_sites(tree.items, skip=_LOOKAROUNDS):
         op, (low, high, body) = node_at(tree.items, location)
         if not _has_choices(body):
             continue
@@ -32,6 +40,9 @@ def atomic_rewrites(tree: Tree) -> list[Rewrite]:
                f"{write_node(*atomic, tree.group_names)}")
         rewrites.append(Rewrite(replace_at(tree.items, location, atomic), how))
     return rewrites
+
+
+_LOOKAROUNDS = (C.ASSERT, C.ASSERT_NOT)
 
 
 def _has_choices(body) -> bool:

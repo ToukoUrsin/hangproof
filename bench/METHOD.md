@@ -400,3 +400,81 @@ unchanged and still flagged, and this bench does not check what the fix changed 
 Other regexes the scan flags in these packages are counted per release (other_findings) and never
 named. They are static findings, not measured and not reviewed by a person, so they are not claims
 of new vulnerabilities.
+
+## Differential fuzzing and mutation testing (bench/fuzz.py, bench/mutation.py)
+
+The datasets above test hangproof on regexes people wrote. These two commands test it on inputs
+nobody chose, and test the test suite itself.
+
+    python3 -m bench.fuzz --patterns 5000 --workers 8     # writes bench/fuzz.json
+    python3 -m bench.mutation --mutants 300 --workers 8   # writes bench/mutation.json
+
+Both are seeded (20261219 by default), so a rerun on the same code generates the same patterns and
+the same mutants. Timings differ between machines; the counts of findings should not.
+
+**The fuzzer** generates random regexes over the letters a, b, c with every construct the analysis
+has a rule for: classes (\w \W \d \s . [^a] [a-c]), alternation, capturing, non-capturing and atomic
+groups, greedy, lazy and possessive quantifiers including {m,n}, anchors (^ $ \A \Z), \b and \B,
+lookaheads and fixed-width lookbehinds, plus the backreferences and conditionals hangproof must
+refuse. Each pattern gets random flags (none, IGNORECASE, MULTILINE, DOTALL, ASCII) and a random call
+mode. Every claim hangproof makes about it is then checked by something hangproof does not control:
+
+| claim | check | finding |
+|---|---|---|
+| any verdict | check(prove=False, fix=False) twice in one process and once in an interpreter with another PYTHONHASHSEED | crash, nondeterministic, nondeterministic_across_hash_seeds |
+| any verdict | the static analysis takes at most its 10 s time safety net plus 2 s | over_time_limit |
+| INVALID | re.compile itself rejects the pattern, and accepts every pattern not called INVALID | invalid_mismatch |
+| SAFE | CPython's own parse tree has no backreference or conditional | unanalysed_called_safe |
+| SAFE | 344 generic attacks (each of a b c A 0 space newline, and each ordered pair of letters, repeated to 20,000 characters after a head of "", a, b or c and before a killer of "", !, newline, a, b, c or 0), each in a killable interpreter; a run of 1 s or more is confirmed with bench.measure.time_call in a fresh interpreter (the faster of two runs, or one run killed at 2 s) | false_safe |
+| SAFE | the slowest attack, if it takes 0.05 s or more, is timed at half its length (faster of two runs each); a ratio of 3 or more is quadratic-or-worse growth that has not reached 1 s yet | superlinear_safe |
+| a verified fix | rewrite and original compared on 50,000 fresh strings: every string over "ab" up to 10 characters, over "abc" up to 6 and over the 8-character alphabet up to 3; each pump's attack at 0-23 pumps with each killer; one or two random edits of walks of either pattern (hangproof.generate under a seed the fixer never uses); random strings. A different match, span or group span, or no answer from the rewrite within 0.5 s where the original answered, is a disagreement | false_fix_disagrees |
+| a verified fix | each of the first 3 pumps' attack at 20,000 characters (four times the length the fixer measured) on the rewrite; 1 s or more, confirmed as above | false_fix_slow |
+| a fix whose residual is "safe" | the generic attacks and the growth check above, on the rewrite | false_safe_in_fix, superlinear_safe_in_fix |
+
+The interpreter that runs the attacks and comparisons is bench.fuzz.Matcher, not hangproof's own
+ChildMatcher: an oracle that shared its timing code with the tool it checks would share its bugs.
+tests/test_fuzz_quick.py first proves each oracle fires on a case with a known answer (a nested
+quantifier hang, a quadratic lazy scan, a non-equivalent atomic rewrite, a runaway match killed),
+then runs a seeded slice of 100 patterns in the normal suite.
+
+Limits: the generic attacks are a fixed family. A SAFE pattern whose hang needs a prefix outside it
+(two or more specific characters before the pump, say) is not attacked hard enough, so "no false
+safe" means none in this family, not none at all. The fresh sample is large but finite: a
+rewrite that differs only on strings longer than any walk can still pass. Strings on which the
+original itself took over 0.5 s cannot be compared and are counted as undecided.
+
+**Mutation testing** asks whether the fast tests would notice if hangproof's code were wrong. A
+mutant is hangproof with one deliberate change made on its syntax tree: a comparison flipped (< to
+<=, == to !=, in to not in, is to is not), an integer constant moved by one, "and" swapped with "or",
+an if/while condition negated or a not removed, a return value replaced by None, or a statement inside
+a function replaced by pass. The sample is drawn uniformly from every possible mutant in
+hangproof/*.py and hangproof/fix/**/*.py. Each mutant runs in its own copy of the checkout (the
+source files of the checkout are never written) against the fast tests: tests/test_model,
+test_engine, test_fix, test_prove, test_scan and test_cli, minus the slow tests listed in
+bench/mutation.py (each spends a second or more timing a real hang or waiting out a deadline). A
+mutant is killed when any test fails or the run passes three times the unmutated run's time.
+
+Before any mutant runs, the unmutated copies run the same tests twice: once alone, so that a test
+already failing on the current code is left out and listed (tests.failing_unmutated) instead of
+killing every mutant, and once in every copy at the same time, so that a test that only fails under
+load stops the run instead of killing mutants by noise. Bytecode caching is off, because a mutant of
+the same size written in the same second would otherwise run as the cached original.
+
+A surviving mutant is either a bug the fast tests would miss or an equivalent change (moving a
+limit such as MAX_LINK_CANDIDATES from 8 to 9 changes no answer on any test input). bench/mutation.json
+lists every survivor with its file, line, change and the original line, so a reader can tell which.
+
+**Reading the committed files.** bench/fuzz.json gives, for the committed run, the number of
+patterns, the verdicts they got, every finding kind with its count (0 is the expected value of each),
+and up to five counterexamples per kind with pattern, flags, mode and the measurement. Every
+counterexample the fuzz has found so far is also a test in tests/test_fuzz_quick.py
+(FoundByFuzzingTest), with its measured times in the test's comment; those tests fail until the
+analysis or the fixer is corrected, so a fixed bug cannot come back unnoticed. The kinds found so
+far: an extra alternative that cannot start on the pump character hiding a quadratic search scan
+([ab]|[a-c]*?b); a later alternative that matches hiding the backtracking of an earlier one under
+re.match (a(?:a+){2}b|a; sre tries alternatives in order); a lookahead or atomic group whose body
+reads to the end of a run at every start position under re.search ((?>(?=[ab]*)\Aa)?+\b, and a
+rewrite whose residual was reported "safe" for the same reason); and one verified rewrite that made
+a repeat inside a lookahead atomic and so changed the match. bench/mutation.json gives the mutants
+run, killed, survived and timed out, the score overall, per module and per kind of change, the
+tests used (and any left out because they already failed), and every survivor.

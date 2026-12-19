@@ -19,7 +19,9 @@ from pathlib import Path
 from unittest import mock
 
 from hangproof import api, report, syntax
+from hangproof import prove as proving
 from hangproof.ambiguity import Analysis
+from hangproof.fix import FixSearch
 from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, python_version_problem
 from hangproof.model import Fix, Proof, Pump, Result, Verdict
 
@@ -36,13 +38,15 @@ PROVEN = Proof("re.search", ((21, 0.01), (31, 1.5)), True, "x2.0 per +2 chars")
 UNPROVEN = Proof("re.search", ((20, 0.01), (100_000, 0.2)), False, "~n^1.1")
 
 
-def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=()) -> dict:
+def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=(),
+                  fix_stopped_after=None) -> dict:
     """Replace every analysis stage; returns the mocks by stage name."""
     found = Analysis(tuple(pumps), tuple(unsupported), ())
     mocks = {
         "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=found),
         "prove": mock.patch("hangproof.prove.prove", side_effect=list(proofs)),
-        "suggest": mock.patch("hangproof.fix.suggest", return_value=fix),
+        "search": mock.patch("hangproof.fix.search",
+                             return_value=FixSearch(fix, stopped_after=fix_stopped_after)),
     }
     return {name: stack.enter_context(patcher) for name, patcher in mocks.items()}
 
@@ -68,7 +72,7 @@ class CheckPipelineTest(unittest.TestCase):
         result = self.check("", pumps=[])
         self.assertIs(result.verdict, Verdict.SAFE)
         self.stages["prove"].assert_not_called()
-        self.stages["suggest"].assert_not_called()
+        self.stages["search"].assert_not_called()
 
     def test_without_proof_a_pump_is_only_can_hang(self):
         result = self.check(pumps=[EXPONENTIAL], prove=False)
@@ -127,13 +131,27 @@ class CheckPipelineTest(unittest.TestCase):
         rewrite = Fix("(?>a+)+$", "atomic group", 0.0001, 500, 0)
         result = self.check(pumps=[QUADRATIC, EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite)
         self.assertIs(result.fix, rewrite)
-        suggest = self.stages["suggest"].call_args
-        self.assertEqual(suggest.args[3], (EXPONENTIAL, QUADRATIC))
+        search = self.stages["search"].call_args
+        self.assertEqual(search.args[3], (EXPONENTIAL, QUADRATIC))
         # The fix is verified at the very length that proved the hang.
-        self.assertEqual(suggest.kwargs["attack_chars"], PROVEN.curve[-1][0])
+        self.assertEqual(search.kwargs["attack_chars"], PROVEN.curve[-1][0])
         result = self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite, fix=False)
         self.assertIsNone(result.fix)
-        self.stages["suggest"].assert_not_called()
+        self.stages["search"].assert_not_called()
+
+    def test_a_fix_search_cut_short_by_its_deadline_says_so_in_the_report(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack, pumps=[EXPONENTIAL], fix_stopped_after=30.0)
+            result = api.check("x", prove=False)
+        stopped = "fix search stopped after 30 s: rewrites not yet checked were not tried"
+        self.assertIn(stopped, result.notes)
+        self.assertIn("note     " + stopped, report.render_text(result, width=100))
+
+    def test_all_proof_attempts_share_one_deadline(self):
+        self.check(pumps=[EXPONENTIAL, CUBIC], proofs=[UNPROVEN, UNPROVEN])
+        deadlines = [call.kwargs["deadline_s"] for call in self.stages["prove"].call_args_list]
+        self.assertTrue(all(0 < deadline <= proving.PROOF_DEADLINE_S for deadline in deadlines))
+        self.assertLessEqual(deadlines[1], deadlines[0])
 
     def test_a_missing_fix_is_said_out_loud(self):
         result = self.check(pumps=[EXPONENTIAL], prove=False, fix=True)

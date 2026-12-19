@@ -24,6 +24,7 @@ the automaton reads are the samples of alphabet.py.
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import reduce
 
@@ -65,6 +66,19 @@ class Budget:
     def check(self) -> None:
         """Spend one unit of work."""
         self.spend(1)
+
+    def exhausted(self) -> bool:
+        return self.used > self.work_limit
+
+    @contextmanager
+    def portion(self, fraction: float):
+        """Within the block, only fraction of the work left may be spent."""
+        saved = self.work_limit
+        self.work_limit = min(saved, self.used + int((saved - self.used) * fraction))
+        try:
+            yield
+        finally:
+            self.work_limit = saved
 
     def spend(self, units: int) -> None:
         """Spend units of work at once: the inner loops (edges looked at,

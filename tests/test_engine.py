@@ -9,6 +9,7 @@ grow the input until the smaller run takes ~25 ms so timer noise is small,
 take the fastest of three runs (a busy machine only ever adds time), and ask
 for a growth ratio well clear of linear.
 """
+import math
 import os
 import re
 import subprocess
@@ -18,41 +19,64 @@ import unittest
 
 from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT
+from hangproof.prove import ChildMatcher
 from hangproof.syntax import InvalidPattern, parse, render
 
 GROWTH_TARGET_S = 0.025       # the smaller input must take this long before sizes are compared
 MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not hang
 SLOWEST_EXPECTED_S = 3.0      # upper bound for work that takes milliseconds on a normal machine
+ATTACK_TIMEOUT_S = 10.0       # a run of re on an attack string is killed after this long
 
 CLOUDFLARE_2019 = (r"(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|"
                    + chr(96) + r"|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))")
 
 
-def _timed(regex, mode, subject):
-    start = time.perf_counter()
-    getattr(regex, mode)(subject)
-    return time.perf_counter() - start
+# Every re call on an attack string runs in a child process that is killed
+# after ATTACK_TIMEOUT_S: an attack can hang re, and a hang inside the test
+# process could not be stopped. One child serves every call of the module.
+_MATCHER = ChildMatcher()
 
 
-def _best_time(regex, mode, subject, runs=3):
-    """The fastest of a few runs: noise from a busy machine only ever adds time."""
-    return min(_timed(regex, mode, subject) for _ in range(runs))
+def tearDownModule():
+    _MATCHER.close()
 
 
-def _growth(regex, mode, pump):
+def _in_child(pattern, flags, mode, subject):
+    """re.<mode>(pattern, subject, flags) in the killable child: a MatchRun."""
+    return _MATCHER.time(pattern, flags, mode, subject, ATTACK_TIMEOUT_S)
+
+
+def _best_time(pattern, flags, mode, subject, runs=3):
+    """The fastest of a few runs: noise from a busy machine only ever adds time.
+    A run killed at the timeout is the time (a lower bound) and ends the series."""
+    times = []
+    for _ in range(runs):
+        run = _in_child(pattern, flags, mode, subject)
+        times.append(run.seconds)
+        if run.timed_out:
+            return run.seconds
+    return min(times)
+
+
+def _growth(pattern, flags, mode, pump):
     """(seconds at the larger size, how many times slower than the smaller).
 
     Polynomial pumps are compared at n and 2n (quadratic: x4, linear: x2);
     exponential ones at n and n + 2 (x2.6 even for the slowest base, the
     golden ratio of (a|aa)*). n grows until the smaller input takes
-    GROWTH_TARGET_S, so that both timings are far above timer noise."""
+    GROWTH_TARGET_S, so that both timings are far above timer noise. An
+    input that already runs into the timeout hangs: infinite growth."""
     step = (lambda n: n + 2) if pump.kind == "exponential" else (lambda n: 2 * n)
     n = 1
-    while (_timed(regex, mode, pump.attack(n)) < GROWTH_TARGET_S
-           and len(pump.attack(step(n))) <= MAX_ATTACK_CHARS):
+    while True:
+        run = _in_child(pattern, flags, mode, pump.attack(n))
+        if run.timed_out:
+            return run.seconds, math.inf
+        if run.seconds >= GROWTH_TARGET_S or len(pump.attack(step(n))) > MAX_ATTACK_CHARS:
+            break
         n = step(n)
-    small = _best_time(regex, mode, pump.attack(n))
-    large = _best_time(regex, mode, pump.attack(step(n)))
+    small = _best_time(pattern, flags, mode, pump.attack(n))
+    large = _best_time(pattern, flags, mode, pump.attack(step(n)))
     return large, large / max(small, 1e-9)
 
 
@@ -61,7 +85,7 @@ class EngineCase(unittest.TestCase):
 
     def assertAttackGrows(self, pattern, flags, mode, pump):
         """The attack really slows CPython's re down faster than the input grows."""
-        large, ratio = _growth(re.compile(pattern, flags), mode, pump)
+        large, ratio = _growth(pattern, flags, mode, pump)
         self.assertGreater(large, 2 * GROWTH_TARGET_S,
                            f"{pump} stays fast up to {MAX_ATTACK_CHARS:,} chars")
         self.assertGreater(ratio, 1.8 if pump.kind == "exponential" else 2.5,
@@ -90,8 +114,9 @@ class EngineCase(unittest.TestCase):
     def assertAttackFails(self, pattern, pump, flags=0, mode="search", repeats=6):
         """The suffix must make the real matcher fail, or it would not backtrack."""
         attack = pump.attack(repeats)
-        self.assertIsNone(getattr(re.compile(pattern, flags), mode)(attack),
-                          f"{pattern!r} matched its own attack {attack!r}")
+        run = _in_child(pattern, flags, mode, attack)
+        self.assertFalse(run.timed_out, f"{pattern!r} did not finish on {attack!r}")
+        self.assertIsNone(run.regs, f"{pattern!r} matched its own attack {attack!r}")
 
 
 class ExponentialTest(EngineCase):
@@ -164,9 +189,8 @@ class SafeTest(EngineCase):
         self.assertSafe(r"^(\d|\w)+$")
 
     def test_merged_class_really_runs_fast(self):
-        start = time.perf_counter()
-        re.search(r"^(\d|\w)+$", "1" * 5000 + "!")
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        run = _in_child(r"^(\d|\w)+$", 0, "search", "1" * 5000 + "!")
+        self.assertLess(run.seconds, SLOWEST_EXPECTED_S)
 
     def test_plus_then_literal_is_safe_under_match(self):
         self.assertSafe(r"a+b", mode="match")
@@ -490,7 +514,8 @@ class SearchLeadTest(EngineCase):
 
     def test_trailing_whitespace_attack_also_works_after_a_non_space(self):
         pump = analyse(r"\s+$").pumps[0]
-        self.assertIsNone(re.search(r"\s+$", "x" + pump.pump * 50 + pump.suffix))
+        run = _in_child(r"\s+$", 0, "search", "x" + pump.pump * 50 + pump.suffix)
+        self.assertIsNone(run.regs)
 
     def test_late_success_does_not_hide_the_quadratic_scan(self):
         # every ending lets \s\S match at the last space, after n failed starts
@@ -511,9 +536,8 @@ class LookaroundEvaluationTest(EngineCase):
         self.assertSafe(self.STACK_OVERFLOW_REWRITE)
 
     def test_stack_overflow_rewrite_really_runs_fast(self):
-        start = time.perf_counter()
-        re.search(self.STACK_OVERFLOW_REWRITE, "x" + " " * 20_000 + "x")
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        run = _in_child(self.STACK_OVERFLOW_REWRITE, 0, "search", "x" + " " * 20_000 + "x")
+        self.assertLess(run.seconds, SLOWEST_EXPECTED_S)
 
     def test_negative_lookbehind_guard_makes_trailing_whitespace_safe(self):
         self.assertSafe(r"(?<!\s)\s+$")
@@ -593,6 +617,82 @@ class DeterminismTest(EngineCase):
         self.assertIn(TIME_SAFETY_NET, result.unsupported)
         self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
         self.assertFalse(result.safe)
+
+
+class JudgeRoundOneTest(EngineCase):
+    """Inputs a judge fed the engine, each named after what it got wrong."""
+
+    # setuptools/wheel filename regex, CVE-2022-40898:
+    # https://github.com/pypa/wheel/blob/c716c87ffa528ac9a31de3ed3217058848dc2cd2/src/wheel/wheelfile.py#L30
+    WHEEL_FILENAME = (r"^(?P<namever>(?P<name>.+?)-(?P<ver>.+?))(-(?P<build>\d[^-]*))?" "\n"
+                      r"     -(?P<pyver>.+?)-(?P<abi>.+?)-(?P<plat>.+?)\.whl$")
+
+    def assertFlaggedWithinTheWorkLimit(self, pattern, flags=0, mode="search"):
+        start = time.perf_counter()
+        result = analyse(pattern, flags, mode)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertEqual(result.unsupported, ())
+        self.assertTrue(result.pumps, f"{pattern!r}: no pump; notes: {result.notes}")
+        return result
+
+    def test_positive_lookbehind_before_nested_plus_is_exponential(self):
+        # the attack must carry the x the lookbehind looks for; without it the
+        # pump was never reached and was dropped as "linear"
+        result = self.assertExponential(r"(?<=x)(a+)+$")
+        self.assertTrue(result.pumps[0].prefix.startswith("x"))
+        self.assertAttackGrows(r"(?<=x)(a+)+$", 0, "search", result.pumps[0])
+
+    def test_lookbehind_class_before_word_loop_is_exponential(self):
+        result = self.assertExponential(r"(?<=[=:])(\w+\s?)*;")
+        self.assertIn(result.pumps[0].prefix[:1], "=:")
+        self.assertAttackGrows(r"(?<=[=:])(\w+\s?)*;", 0, "search", result.pumps[0])
+
+    def test_lookbehind_before_overlapping_alternatives_is_exponential(self):
+        result = self.assertExponential(r"(?<=x)(a|aa)+$")
+        self.assertAttackGrows(r"(?<=x)(a|aa)+$", 0, "search", result.pumps[0])
+
+    def test_counting_repeat_gets_an_attack_that_really_fails(self):
+        # a pump of "a"s satisfies (.*a){6} after six of them; the attack must avoid "a"
+        result = self.assertFlaggedWithinTheWorkLimit(r"(.*a){6}")
+        self.assertNotIn("a", result.pumps[0].pump)
+        self.assertAttackFails(r"(.*a){6}", result.pumps[0], repeats=12)
+        self.assertAttackGrows(r"(.*a){6}", 0, "search", result.pumps[0])
+
+    def test_lazy_counting_repeat_is_flagged_within_the_work_limit(self):
+        result = self.assertFlaggedWithinTheWorkLimit(r"(.*?,){11}P")
+        # twelve pumps hold eleven commas: enough for every group, still fast
+        self.assertAttackFails(r"(.*?,){11}P", result.pumps[0], repeats=12)
+
+    def test_twelve_dot_star_groups_are_flagged_within_the_work_limit(self):
+        result = self.assertFlaggedWithinTheWorkLimit(r"(.*a){12}")
+        self.assertAttackGrows(r"(.*a){12}", 0, "search", result.pumps[0])
+
+    def test_three_hundred_stars_are_polynomial_within_the_work_limit(self):
+        result = self.assertFlaggedWithinTheWorkLimit("a*" * 300 + "b")
+        self.assertEqual(result.pumps[0].kind, "polynomial")
+        self.assertGreater(result.pumps[0].degree, 2)
+
+    def test_long_literal_is_safe_at_once_in_every_mode(self):
+        for mode in ("search", "match", "fullmatch"):
+            with self.subTest(mode=mode):
+                start = time.perf_counter()
+                result = self.assertSafe("a" * 99_999, mode=mode)
+                self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+                self.assertTrue(any("one way only" in note for note in result.notes))
+
+    def test_alternation_without_repeat_still_gets_the_full_analysis(self):
+        # (a|a) twice has no loop but two parses per pair: not the literal fast path
+        result = analyse("(?:a|ab)(?:a|ab)c")
+        self.assertFalse(any("one way only" in note for note in result.notes))
+
+    def test_two_hundred_nested_groups_are_safe_at_once(self):
+        start = time.perf_counter()
+        self.assertSafe("(" * 200 + "a" + ")" * 200)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+
+    def test_wheel_filename_regex_is_analysed_within_the_work_limit(self):
+        result = self.assertFlaggedWithinTheWorkLimit(self.WHEEL_FILENAME, re.VERBOSE, "match")
+        self.assertAttackGrows(self.WHEEL_FILENAME, re.VERBOSE, "match", result.pumps[0])
 
 
 class BenchRegressionTest(EngineCase):

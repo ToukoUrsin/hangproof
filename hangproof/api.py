@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from collections.abc import Iterable
 from dataclasses import replace
 
@@ -90,9 +91,12 @@ def _check(pattern: str, flags: int, mode: str, prove: bool, fix: bool,
         # Verify the fix at the length that hung, so "now fast" is measured on
         # the very input that proved the hang.
         attack_chars = proof.curve[-1][0] if proof is not None and proof.curve else 5_000
-        suggestion = fixing.suggest(pattern, flags, mode, ranked, attack_chars=attack_chars)
+        found = fixing.search(pattern, flags, mode, ranked, attack_chars=attack_chars)
+        suggestion = found.fix
         if suggestion is None:
             notes.append("no rewrite found that hangproof could verify")
+        if found.note:
+            notes.append(found.note)
     verdict = Verdict.HANGS_PROVEN if proof is not None and proof.proven else Verdict.CAN_HANG
     return replace(base, verdict=verdict, pumps=ranked, proof=proof, fix=suggestion,
                    notes=tuple(notes))
@@ -173,8 +177,14 @@ def _prove_steepest(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...
     is the honest evidence of how close it came.
     """
     attempts: list[tuple[Pump, Proof]] = []
+    # One time budget for all attempts together, so trying three pumps can
+    # never take three times the longest single proof.
+    give_up_at = time.monotonic() + proving.PROOF_DEADLINE_S
     for pump in ranked[:MAX_PUMPS_TO_PROVE]:
-        proof = proving.prove(pattern, flags, mode, pump, budget_s=budget_s)
+        remaining = give_up_at - time.monotonic()
+        if remaining <= 0:
+            break
+        proof = proving.prove(pattern, flags, mode, pump, budget_s=budget_s, deadline_s=remaining)
         attempts.append((pump, proof))
         if proof.proven:
             break

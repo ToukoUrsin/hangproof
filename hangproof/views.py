@@ -46,17 +46,33 @@ def shortest_path(source, goal, neighbours, limit: int,
     return None
 
 
-def components(nodes, successors) -> list[list]:
+def _members(bits: int) -> set[int]:
+    """The positions in a bit set."""
+    found = set()
+    while bits:
+        low = bits & -bits
+        found.add(low.bit_length() - 1)
+        bits ^= low
+    return found
+
+
+def components(nodes, successors, budget: Budget) -> list[list]:
     """Strongly connected components (iterative Tarjan, so deep automata cannot
     overflow the stack), sinks first."""
     index, low, on_stack, stack, found = {}, {}, set(), [], []
+
+    def visit(node):
+        following = list(successors(node))
+        budget.spend(1 + len(following))
+        return iter(following)
+
     for root in nodes:
         if root in index:
             continue
         index[root] = low[root] = len(index)
         stack.append(root)
         on_stack.add(root)
-        work = [(root, iter(successors(root)))]
+        work = [(root, visit(root))]
         while work:
             node, pending = work[-1]
             for nxt in pending:
@@ -64,7 +80,7 @@ def components(nodes, successors) -> list[list]:
                     index[nxt] = low[nxt] = len(index)
                     stack.append(nxt)
                     on_stack.add(nxt)
-                    work.append((nxt, iter(successors(nxt))))
+                    work.append((nxt, visit(nxt)))
                     break
                 if nxt in on_stack:
                     low[node] = min(low[node], index[nxt])
@@ -107,19 +123,20 @@ class View:
         self.budget = budget
         self.accepting = accepting
         # The matcher's work includes the sub-searches its lookaheads run: a
-        # loop in a lookahead body costs ~n at every start, like a loop in the
-        # pattern. So a view also stands on the lookahead bodies inside it,
-        # where reaching the body's end stops that sub-search. They never lead
+        # loop in a lookahead body reads its run at every start, like a loop in
+        # the pattern, even when the body then succeeds ((?=[ab]*)\A: the
+        # success only ends the sub-search, and \A then fails the start). So a
+        # view also stands on the lookahead bodies inside it. They never lead
         # back into the pattern, so they cannot make it match.
         lookaheads = nfa.lookaheads_within(scope)
         self.own = nfa.universe(scope)
         self.universe = self.own.union(*(nfa.universe(s) for s in lookaheads))
-        self.dead = dead | {x for s in lookaheads
-                            for x, paths in nfa.scope_exit[s].items() if paths.free}
+        self.dead = dead
         self.group = {x: self._atomic_group(x) for x in self.universe}
         self.edges = {x: self._edges_from(x) for x in self.universe}
         self.moves = {x: [e for e in edges if e.target not in self.dead]
                       for x, edges in self.edges.items()}
+        self._targets: dict[tuple, int] = {}
 
     def _atomic_group(self, x: int) -> int | None:
         """The atomic group directly inside this view that contains x, if any."""
@@ -151,21 +168,60 @@ class View:
             found.append(Edge(y, mask, count, paths, exits))
         return found
 
-    def successors(self, state: tuple, mask: int = -1) -> list[tuple[int, tuple, bool]]:
+    def successors(self, state: tuple, mask: int = -1,
+                   through_dead: bool = False) -> list[tuple[int, tuple, bool]]:
         """Every way the runs in state can read one more character together:
         (characters, next state, twin), where twin marks two runs on one
-        position taking the same edge by two different parses. Charged to the
+        position taking the same edge by two different parses. through_dead
+        also steps onto positions where the match may end, which is right for
+        exploring what is reachable but not for pumping. Charged to the
         budget by the edges looked at, which is what it costs."""
+        self._steps = self.edges if through_dead else self.moves
         self._edges_seen = 0
         found = list(self._extend(state, 0, mask, []))
-        self.budget.spend(1 + self._edges_seen)
+        # building a successor tuple (and checking it for twins) costs a few
+        # times more than looking at an edge
+        self.budget.spend(1 + self._edges_seen + 4 * len(found))
         return found
+
+    @property
+    def independent(self) -> bool:
+        """No atomic group inside: runs in lockstep then only share the
+        characters they read, so a product on a fixed word splits into
+        single runs."""
+        return all(group is None for group in self.group.values())
+
+    def reach(self, states: set[int], word: str) -> set[int]:
+        """Positions one run can stand on after reading word (assertions
+        assumed to pass, as in the products)."""
+        for ch in word:
+            bit = self.nfa.bit(ch)
+            self.budget.spend(1 + len(states))
+            found = 0
+            for x in states:
+                found |= self._targets_on(x, bit, live_only=True, plain_only=False)
+            states = _members(found)
+        return states
+
+    def _targets_on(self, x: int, bit: int, live_only: bool, plain_only: bool) -> int:
+        """The targets of x's edges that accept the character bit, as one bit
+        set (cached): in a*a*...a* every position has hundreds of edges, and
+        set unions of them were the cost of every simulation step."""
+        key = (x, bit, live_only, plain_only)
+        if key not in self._targets:
+            edges = self.moves.get(x, ()) if live_only else self.edges[x]
+            found = 0
+            for edge in edges:
+                if edge.mask & bit and not (plain_only and edge.paths.gates):
+                    found |= 1 << edge.target
+            self._targets[key] = found
+        return self._targets[key]
 
     def _extend(self, state: tuple, i: int, mask: int, picks: list):
         if i == len(state):
             yield mask, tuple(edge.target for edge in picks), self._twin(state, picks)
             return
-        moves = self.moves.get(state[i], ())
+        moves = self._steps.get(state[i], ())
         self._edges_seen += len(moves)
         for edge in moves:
             narrowed = mask & edge.mask
@@ -200,9 +256,21 @@ class View:
     def step(self, states, subject: str, index: int) -> set[int]:
         """Exact simulation: positions reachable by reading subject[index]."""
         bit = self.nfa.bit(subject[index])
-        self.budget.spend(1 + sum(len(self.edges[x]) for x in states))
-        return {edge.target for x in states for edge in self.edges[x]
-                if edge.mask & bit and self.parses(edge, subject, index)}
+        self.budget.spend(1 + len(states))
+        found = 0
+        for x in states:
+            found |= self._targets_on(x, bit, live_only=False, plain_only=True)
+            for edge in self._gated(x):
+                if edge.mask & bit and self.parses(edge, subject, index):
+                    found |= 1 << edge.target
+        return _members(found)
+
+    def _gated(self, x: int) -> list[Edge]:
+        """x's edges that cross an assertion: those are evaluated one by one."""
+        key = (x, "gated")
+        if key not in self._targets:
+            self._targets[key] = [edge for edge in self.edges[x] if edge.paths.gates]
+        return self._targets[key]
 
     def parses(self, edge: Edge, subject: str, index: int) -> int:
         """Parses along edge whose assertions hold at index: never more than the

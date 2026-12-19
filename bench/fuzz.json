@@ -1,0 +1,85 @@
+{
+  "command": "python3 -m bench.fuzz --patterns 1200 --seed 20261219 --workers 4 --sample 50000",
+  "python": "3.12.3",
+  "seconds": 205.4,
+  "counts": {
+    "patterns": 1200,
+    "verdicts": {
+      "safe": 872,
+      "can-hang": 215,
+      "unsupported": 82,
+      "invalid": 31
+    },
+    "budget_stops": 7,
+    "safe_patterns_attacked": 872,
+    "generic_attacks_run": 298976,
+    "fixes_suggested": 128,
+    "fixes_checked": 109,
+    "fix_strings_compared": 5218324,
+    "fix_strings_undecided": 211,
+    "crash": 0,
+    "nondeterministic": 0,
+    "nondeterministic_across_hash_seeds": 0,
+    "over_time_limit": 0,
+    "stuck": 0,
+    "invalid_mismatch": 0,
+    "unanalysed_called_safe": 0,
+    "false_safe": 3,
+    "superlinear_safe": 2,
+    "false_fix_disagrees": 0,
+    "false_fix_slow": 0,
+    "false_safe_in_fix": 0,
+    "superlinear_safe_in_fix": 1,
+    "false_fix": 0
+  },
+  "counterexamples": {
+    "false_safe": [
+      {
+        "number": 119,
+        "pattern": "a(?:(?!ca)|a+){2}?b((?:\\s[bc]+(?:b|[a-c]{2})+a|\\W(\\b){0,2}\\s){1,3}(?<!b))?|a",
+        "flags": 0,
+        "mode": "match",
+        "detail": "re.match took 2.00 s on '' + 'a' * 20000 + ''"
+      },
+      {
+        "number": 231,
+        "pattern": "(?>((?>c{2,}a|\\B^).|a[ab](?!a|c{2}a(?<!b))|([bc]c{2,}[a-c]|c+(?<=a)b+?)?+)?\\d(?:(\\ba*|\\w{2,}){1,3}c{1,3}))\\b",
+        "flags": 0,
+        "mode": "fullmatch",
+        "detail": "re.fullmatch took 2.00 s on '' + '0' * 20000 + ''"
+      },
+      {
+        "number": 524,
+        "pattern": "[ab]|[a-c]*?b",
+        "flags": 8,
+        "mode": "search",
+        "detail": "re.search took 1.97 s on '' + 'c' * 20000 + ''"
+      }
+    ],
+    "superlinear_safe": [
+      {
+        "number": 367,
+        "pattern": "(?>(b?+(?>\\Zb*)(b.{0,2}|(?<!b)c*?)+|(?>\\Z)b)[a-c]b(?>\\s|b{2}){2,})+c(?!(?<!b)a{0,2})|(?!b*+b{0,2}+)|bc",
+        "flags": 0,
+        "mode": "search",
+        "detail": "re.search took 0.032 s on 'a' + 'b' * 9999 + 'c' and 0.132 s on 'a' + 'b' * 19998 + 'c': x4.2 for twice the length"
+      },
+      {
+        "number": 837,
+        "pattern": "(?>(?=[ab]*)\\Aa)?+\\b",
+        "flags": 0,
+        "mode": "search",
+        "detail": "re.search took 0.091 s on 'a' + 'b' * 9999 + '' and 0.363 s on 'a' + 'b' * 19999 + '': x4.0 for twice the length"
+      }
+    ],
+    "superlinear_safe_in_fix": [
+      {
+        "number": 267,
+        "pattern": "[ab]*(?>\\s{2,})\\B|(?<=a)",
+        "flags": 0,
+        "mode": "search",
+        "detail": "rewrite '(?<![ab])[ab]*(?>\\\\s{2,})\\\\B|(?<=a)': re.search took 0.124 s on 'b' + '\\n' * 9999 + 'a' and 0.545 s on 'b' + '\\n' * 19998 + 'a': x4.4 for twice the length"
+      }
+    ]
+  }
+}

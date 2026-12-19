@@ -12,7 +12,9 @@ hangproof does not control:
   pair of letters, after a few heads and before a few killers, about 20,000
   characters each) are timed in a separate interpreter that is killed when a
   run overruns. A run of 1 s or more, confirmed twice by bench.measure in a
-  fresh interpreter, is a FALSE SAFE.
+  fresh interpreter, is a FALSE SAFE. Short of that, if the slowest attack
+  takes three times as long at 20,000 characters as at 10,000, the pattern
+  is SUPERLINEAR: SAFE promises linear time, and that growth is quadratic.
 * A verified fix. The rewrite and the original are compared again on 50,000
   fresh strings (another seed, plus strings hangproof's own sampler never
   makes: every short string over the alphabet, random strings, and one or two
@@ -81,6 +83,13 @@ SCREEN_KILL_S = 1.5
 # this many unconfirmed ones the rest are noise of the same kind.
 MAX_CONFIRMATIONS = 3
 CONFIRM_KILL_S = 2 * HANG_SECONDS
+# Below this a run's time is mostly timer and interpreter noise, so a growth
+# ratio means nothing; a linear match of 20,000 characters takes well under it.
+GROWTH_FLOOR_S = 0.05
+SUPERLINEAR_RATIO = 3.0
+
+# How long Matcher.close() waits for its reader thread after the kill.
+READER_JOIN_S = 1.0
 
 FRESH_SAMPLE = 50_000
 COMPARE_KILL_S = 0.5
@@ -104,7 +113,8 @@ HASH_SEEDS = ("1", "2")
 
 FINDING_KINDS = ("crash", "nondeterministic", "nondeterministic_across_hash_seeds",
                  "over_time_limit", "stuck", "invalid_mismatch", "unanalysed_called_safe",
-                 "false_safe", "false_fix_disagrees", "false_fix_slow", "false_safe_in_fix")
+                 "false_safe", "superlinear_safe", "false_fix_disagrees", "false_fix_slow",
+                 "false_safe_in_fix", "superlinear_safe_in_fix")
 
 
 @dataclass(frozen=True)
@@ -286,6 +296,7 @@ class Matcher:
     def __init__(self) -> None:
         self._process: subprocess.Popen | None = None
         self._lines: queue.Queue | None = None
+        self._reader: threading.Thread | None = None
 
     def __enter__(self) -> Matcher:
         return self
@@ -298,9 +309,12 @@ class Matcher:
             return
         self._process.kill()
         self._process.wait()
+        # The kill ends the child's output, so the reader stops; closing the
+        # pipe under a reader still inside readline() would raise in its thread.
+        self._reader.join(READER_JOIN_S)
         self._process.stdin.close()
         self._process.stdout.close()
-        self._process = self._lines = None
+        self._process = self._lines = self._reader = None
 
     def run(self, calls, shapes, kill_s: float, max_kills: int | None = None) -> list[list]:
         """For each shape, one Run per call, in order.
@@ -314,7 +328,7 @@ class Matcher:
         kills = 0
         while len(rows) < len(shapes):
             pending = shapes[len(rows):]
-            self._send([list(map(list, calls)), [list(shape) for shape in pending]])
+            self._send([calls, pending])
             for _ in pending:
                 row = self._read_row(len(calls), kill_s)
                 rows.append(row)
@@ -350,8 +364,9 @@ class Matcher:
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL)
         self._lines = queue.Queue()
-        threading.Thread(target=_copy_lines, args=(self._process.stdout, self._lines),
-                         daemon=True).start()
+        self._reader = threading.Thread(target=_copy_lines, args=(self._process.stdout, self._lines),
+                                        daemon=True)
+        self._reader.start()
 
     def _next_line(self, kill_s: float) -> bytes | None:
         """The next answer, or None when none came within kill_s."""
@@ -421,15 +436,34 @@ def _subpatterns(value):
             yield from _subpatterns(item)
 
 
-def static_findings(case: Case) -> tuple[Result | None, list[Finding]]:
+@dataclass(frozen=True)
+class Static:
+    """One case's static check: its Result (None when it crashed), the
+    fingerprint the hash-seed comparison uses, and the promises it broke."""
+
+    result: Result | None
+    fingerprint: str
+    findings: tuple[Finding, ...]
+
+
+def _check_static(case: Case) -> Result:
+    return check(case.pattern, case.flags, case.mode, prove=False, fix=False)
+
+
+def _crash_fingerprint(error: Exception) -> str:
+    return f"crash: {type(error).__name__}"
+
+
+def static_findings(case: Case) -> Static:
     """check(prove=False, fix=False) twice, and every promise a verdict makes."""
     try:
         start = time.perf_counter()
-        first = check(case.pattern, case.flags, case.mode, prove=False, fix=False)
+        first = _check_static(case)
         seconds = time.perf_counter() - start
-        second = check(case.pattern, case.flags, case.mode, prove=False, fix=False)
-    except Exception:   # any exception escaping check() is a crash, whatever its type
-        return None, [Finding("crash", case, traceback.format_exc(limit=-4))]
+        second = _check_static(case)
+    except Exception as error:   # any exception escaping check() is a crash, whatever its type
+        return Static(None, _crash_fingerprint(error),
+                      (Finding("crash", case, traceback.format_exc(limit=-4)),))
     findings = []
     if fingerprint(first) != fingerprint(second):
         findings.append(Finding("nondeterministic", case, "two calls in one process differ"))
@@ -441,15 +475,15 @@ def static_findings(case: Case) -> tuple[Result | None, list[Finding]]:
                                                           f"it, verdict {first.verdict.value}"))
     if first.verdict is Verdict.SAFE and has_unanalysed_construct(case):
         findings.append(Finding("unanalysed_called_safe", case, "backreference or conditional called safe"))
-    return first, findings
+    return Static(first, fingerprint(first), tuple(findings))
 
 
 def hash_seed_fingerprint(case: Case) -> str:
     """The static Result's fingerprint, or the crash's type, for the hash-seed comparison."""
     try:
-        return fingerprint(check(case.pattern, case.flags, case.mode, prove=False, fix=False))
+        return fingerprint(_check_static(case))
     except Exception as error:   # a crash is compared like any other outcome
-        return f"crash: {type(error).__name__}"
+        return _crash_fingerprint(error)
 
 
 # --- promise 2: SAFE ----------------------------------------------------------
@@ -463,34 +497,83 @@ def attack_shapes(chars: int = ATTACK_CHARS) -> list[tuple[str, str, int, str]]:
     return shapes
 
 
-def hang_on_generic_attacks(pattern: str, flags: int, mode: str, matcher: Matcher,
-                            chars: int = ATTACK_CHARS) -> tuple[int, str | None]:
-    """(attacks run, description of a confirmed hang or None).
+@dataclass(frozen=True)
+class AttackReport:
+    """What the generic attacks did to one pattern."""
+
+    attacks: int
+    hang: str | None      # a confirmed run of HANG_SECONDS or more
+    growth: str | None    # else: the slowest attack's time grew super-linearly with its length
+
+
+def attack_generically(pattern: str, flags: int, mode: str, matcher: Matcher,
+                       chars: int = ATTACK_CHARS) -> AttackReport:
+    """Every attack shape on pattern, then a confirmed hang or growth if any.
 
     Screening stops at the first killed run: a pattern that one attack hangs
     needs no second counterexample.
     """
     shapes = attack_shapes(chars)
     rows = matcher.run([(pattern, flags, mode)], shapes, SCREEN_KILL_S, max_kills=1)
-    slow = [(shape, row[0]) for shape, row in zip(shapes, rows) if row[0].seconds >= HANG_SECONDS]
-    for shape, screened in sorted(slow, key=lambda item: -item[1].seconds)[:MAX_CONFIRMATIONS]:
-        seconds = confirmed_seconds(pattern, flags, mode, shape_text(shape))
-        if seconds >= HANG_SECONDS:
-            head, unit, count, tail = shape
-            return len(rows), (f"re.{mode} took {seconds:.2f} s on {head!r} + {unit!r} * {count} "
-                               f"+ {tail!r}")
-    return len(rows), None
+    slowest_first = sorted(((row[0].seconds, shape) for shape, row in zip(shapes, rows)), reverse=True)
+    for seconds, shape in slowest_first[:MAX_CONFIRMATIONS]:
+        if seconds < HANG_SECONDS:
+            break
+        confirmed = confirmed_seconds(pattern, flags, mode, shape_text(shape))
+        if confirmed >= HANG_SECONDS:
+            return AttackReport(len(rows), f"re.{mode} took {confirmed:.2f} s on {_spell(shape)}", None)
+    growth = None
+    if slowest_first and slowest_first[0][0] >= GROWTH_FLOOR_S:
+        growth = superlinear_growth(pattern, flags, mode, slowest_first[0][1])
+    return AttackReport(len(rows), None, growth)
+
+
+def superlinear_growth(pattern: str, flags: int, mode: str, shape) -> str | None:
+    """How the attack's time grew from half its length to its full length,
+    when it grew by SUPERLINEAR_RATIO or more; else None.
+
+    A linear matcher doubles its time when the input doubles, a quadratic
+    one quadruples it. A SAFE verdict promises the former, so a measured
+    ratio of 3 or more breaks it even before any run reaches a second.
+    """
+    head, unit, count, tail = shape
+    half = (head, unit, count // 2, tail)
+    long_s = _best_of_two(pattern, flags, mode, shape_text(shape))
+    if long_s < GROWTH_FLOOR_S:
+        return None
+    short_s = _best_of_two(pattern, flags, mode, shape_text(half))
+    if long_s < SUPERLINEAR_RATIO * short_s:
+        return None
+    return (f"re.{mode} took {short_s:.3f} s on {_spell(half)} and {long_s:.3f} s on "
+            f"{_spell(shape)}: x{long_s / short_s:.1f} for twice the length")
+
+
+def _best_of_two(pattern: str, flags: int, mode: str, text: str) -> float:
+    """At a few hundredths of a second one busy tick is a large share of a
+    run, so a growth ratio is taken from the faster of two runs at each length."""
+    return min(time_call(pattern, flags, mode, text, kill_seconds=CONFIRM_KILL_S).seconds
+               for _ in range(2))
+
+
+def _spell(shape) -> str:
+    head, unit, count, tail = shape
+    return f"{head!r} + {unit!r} * {count} + {tail!r}"
 
 
 # --- promise 3: a verified fix -------------------------------------------------
 
+SHORT_STRINGS = (("ab", 10), (LETTERS, 6), (ALPHABET, 3))
+
+
 def _short_strings() -> list[str]:
-    """Every string over 'ab' up to 10 characters, over LETTERS up to 6, and over
-    ALPHABET up to 3: where most disagreements between two regexes first show."""
+    """Every string over each alphabet of SHORT_STRINGS up to its length, the
+    shortest first, so that a smaller sample keeps the shortest of every
+    alphabet: most disagreements between two regexes show on short strings."""
     found = []
-    for letters, longest in (("ab", 10), (LETTERS, 6), (ALPHABET, 3)):
-        for length in range(longest + 1):
-            found += map("".join, itertools.product(letters, repeat=length))
+    for length in range(max(longest for _, longest in SHORT_STRINGS) + 1):
+        for letters, longest in SHORT_STRINGS:
+            if length <= longest:
+                found += map("".join, itertools.product(letters, repeat=length))
     return found
 
 
@@ -618,11 +701,19 @@ def fix_findings(case: Case, result: Result, sample_size: int, matcher: Matcher)
                                                         f"{slowest:.2f} s on the original attack at "
                                                         f"{FIX_ATTACK_CHARS:,} chars"))
     if fix.residual == "safe":
-        attacks, hang = hang_on_generic_attacks(fix.pattern, case.flags, case.mode, matcher)
-        stats["generic_attacks"] = attacks
-        if hang:
-            findings.append(Finding("false_safe_in_fix", case, f"rewrite {fix.pattern!r}: {hang}"))
+        attacked = attack_generically(fix.pattern, case.flags, case.mode, matcher)
+        stats["generic_attacks"] = attacked.attacks
+        findings += _attack_findings(attacked, case, "_in_fix", f"rewrite {fix.pattern!r}: ")
     return stats, findings
+
+
+def _attack_findings(attacked: AttackReport, case: Case, kind_suffix: str = "",
+                     prefix: str = "") -> list[Finding]:
+    if attacked.hang:
+        return [Finding("false_safe" + kind_suffix, case, prefix + attacked.hang)]
+    if attacked.growth:
+        return [Finding("superlinear_safe" + kind_suffix, case, prefix + attacked.growth)]
+    return []
 
 
 def _slowest_attack_on(rewrite: str, case: Case, pumps, matcher: Matcher) -> float:
@@ -642,18 +733,19 @@ def _slowest_attack_on(rewrite: str, case: Case, pumps, matcher: Matcher) -> flo
 
 def examine(case: Case, sample_size: int = FRESH_SAMPLE) -> dict:
     """Every check that applies to one case; the report is plain JSON."""
-    result, findings = static_findings(case)
+    static = static_findings(case)
+    result, findings = static.result, list(static.findings)
     report = {"case": dataclasses.asdict(case), "findings": findings, "attacks": 0, "fix": None,
               "verdict": result.verdict.value if result else "crash",
               "budget_stop": bool(result and {BUDGET_EXCEEDED, TIME_SAFETY_NET} & set(result.unsupported)),
-              "fingerprint": fingerprint(result) if result else "crash"}
+              "fingerprint": static.fingerprint}
     if result is None:
         return report
     with Matcher() as matcher:
         if result.verdict is Verdict.SAFE:
-            report["attacks"], hang = hang_on_generic_attacks(case.pattern, case.flags, case.mode, matcher)
-            if hang:
-                findings.append(Finding("false_safe", case, hang))
+            attacked = attack_generically(case.pattern, case.flags, case.mode, matcher)
+            report["attacks"] = attacked.attacks
+            findings += _attack_findings(attacked, case)
         elif result.verdict is Verdict.CAN_HANG:
             report["fix"] = _fix_report(case, sample_size, matcher, findings)
     return report
