@@ -9,8 +9,8 @@ import re
 import unittest
 
 from hangproof.__main__ import CLOUDFLARE_2019
-from hangproof.fix import (FAST_S, atomic_rewrites, collapse_rewrite, possessive_rewrite,
-                           search_start_rewrite, suggest, write_pattern)
+from hangproof.fix import (FAST_S, atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
+                           possessive_rewrite, search_start_rewrite, suggest, write_pattern)
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
 
@@ -158,6 +158,28 @@ class AbsorbingFollowerTest(unittest.TestCase):
                 self.assertEqual(rewritten(possessive_rewrite, pattern), expected)
 
 
+class FirstDelimiterRewriteTest(unittest.TestCase):
+    def test_lazy_scan_stops_at_the_first_delimiter(self):
+        cases = [
+            (r"(.+?)\((.*)\)", re.S, "match", r"(.[^\(]*+)\((.*)\)"),       # configobj
+            (r"^.+? (.*) (\d+)", 0, "search", r"^.[^\ \x0a]*+\ (.*)\ (\d+)"),  # GitPython
+            (r"<s_(.*?)>", re.I, "search", r"<s_([^>\x0a]*+)>"),
+            (r"a[\d.]*?b.*", 0, "match", r"a(?:(?!b)[\d\.])*+b.*"),
+        ]
+        for pattern, flags, mode, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(first_delimiter_rewrite, pattern, mode, flags=flags), expected)
+
+    def test_rest_that_could_succeed_only_after_a_later_delimiter_is_left_alone(self):
+        # fullmatch needs the end after the delimiter; " c" and \d+ do not
+        # absorb a delimiter; .* cannot take the newline [^"] can; a backreference.
+        cases = [(r"a.*?b", "fullmatch"), (r"a.*?b c", "search"), (r"a.*?b\d+", "search"),
+                 (r'[^"]*?"(.*)', "search"), (r"(a).*?b.*\1", "search")]
+        for pattern, mode in cases:
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(first_delimiter_rewrite, pattern, mode))
+
+
 class CollapseRewriteTest(unittest.TestCase):
     def test_redundancy_is_collapsed(self):
         cases = [
@@ -169,6 +191,42 @@ class CollapseRewriteTest(unittest.TestCase):
         for pattern, expected in cases:
             with self.subTest(pattern=pattern):
                 self.assertEqual(rewritten(collapse_rewrite, pattern), expected)
+
+    def test_shadowed_alternatives_are_dropped(self):
+        cases = [
+            (r"(?:[^'\\]|\\\\|\\.)*?'", r"(?:[^'\\]|\\.)*?'"),   # python-ldap's tokenizer
+            (r"(?:xb|ya|x.)", r"ya|x."),       # the later x. matches whatever xb does
+            (r"(?:x.|ya|xb)", r"x.|ya"),       # an earlier x. already tried xb's text
+        ]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(collapse_rewrite, pattern), expected)
+
+    def test_shadowing_needs_a_clear_path_no_groups_and_one_length(self):
+        # .a in between could match where xb does; (b) holds a group; lengths differ.
+        for pattern in (r"(?:xb|.a|x.)", r"(?:x(b)|x.)", r"(?:xb|x..)"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(collapse_rewrite, pattern))
+
+    def test_lone_character_merges_with_its_repeat(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"\s\s*$"), r"\s+$")
+        self.assertIsNone(rewritten(collapse_rewrite, r"aa"))   # nothing ambiguous to merge
+
+    def test_optional_between_two_stars_of_one_class_is_folded(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"\s*#?\s*$"), r"\s*(?:\#\s*)?$")
+        # A middle that could start inside the run, or be empty, is left alone.
+        for pattern in (r"\s*(?:\s#)?\s*$", r"\s*(?:#?)?\s*$"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(collapse_rewrite, pattern))
+
+    def test_class_at_both_ends_of_a_repeated_body_is_hoisted(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:[^\d]*(\d+)[^\d]*)+"),
+                         r"[^\d]*(?:(\d+)[^\d]*)+")   # python-semver's last-number regex
+
+    def test_hoisting_needs_a_round_and_a_middle_that_cannot_start_in_the_run(self):
+        for pattern in (r"(?:a*b*a*)+", r"(?:a*[ab]b*a*)+", r"(?:a*ba*)*"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(collapse_rewrite, pattern))
 
     def test_rewrites_that_could_change_groups_are_not_made(self):
         # (a*)+ may end on an empty round; (a+)* may leave the group unset;
@@ -187,6 +245,7 @@ class SearchStartRewriteTest(unittest.TestCase):
 
     def test_guard_goes_inside_leading_groups_and_into_each_alternative(self):
         cases = [(r"^\s+|\s+$", r"^\s+|(?<!\s)\s+$"), (r"(?:a|bc)+x", r"(?<!a)(?:a|bc)+x"),
+                 (r"[\r\n \t][ \t]*(\d+)", r"(?:(?<![\x0d\x0a\ \x09])|(?![\ \x09]))[\x0d\x0a\ \x09][\ \x09]*(\d+)"),
                  (r"(\s+)x", r"((?<!\s)\s+)x"), (r"(?i:a+)b", r"(?i:(?<!a)a+)b")]
         for pattern, expected in cases:
             with self.subTest(pattern=pattern):
@@ -238,6 +297,7 @@ VERIFIED = [
     (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(?>(a(?:|a)))+$"),
     (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(?>(\d+))*$"),
     (r"^(x+x+)+y$", 0, "match", ("", "x", "!"), r"^(?>(x+x+))+y$"),
+    (r"(.+?)\((.*)\)", re.S, "match", ("x", "(", ""), r"(.[^\(]*+)\((.*)\)"),
 ]
 
 # Hangs with no meaning-preserving rewrite among our strategies: the later part
@@ -252,13 +312,6 @@ DISAGREEING = [
 # Stack Overflow's outage of 20 July 2016: a 20,000-space line in a post.
 STACK_OVERFLOW_2016 = r"^[\s\u200c]+|[\s\u200c]+$"
 
-# What the general rewrites make of the Cloudflare rule: the start guarded,
-# .*(?:.*=.*) collapsed, and the leading alternation, ")*", ";?", the
-# alternation inside group 1 and the last .* made possessive.
-CLOUDFLARE_FIXED = (r"""(?<!["'\]\}\\\d`\-\+])"""
-                    r"""(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++"""
-                    r"""\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)""")
-
 
 class FlagshipTest(unittest.TestCase):
     """The two outages the demos show, fixed by the general rules above."""
@@ -266,19 +319,25 @@ class FlagshipTest(unittest.TestCase):
     def test_cloudflare_2019(self):
         attack = Pump("polynomial", 4, '""', '"', "\n", "test")
         fix = suggest(CLOUDFLARE_2019, 0, "search", [attack], samples=TEST_SAMPLES, attack_chars=515)
-        self.assertEqual(fix.pattern, CLOUDFLARE_FIXED, fix.how)
-        self.assertTrue(fix.verified, fix.how)
-        self.assertLess(fix.attack_seconds_after, FAST_S)
-        self.assertTrue(fix.residual)
+        self.assert_honest_fix(fix)
 
     def test_stack_overflow_2016(self):
         attack = Pump("polynomial", 2, "x", " ", "x", "test")
         fix = suggest(STACK_OVERFLOW_2016, 0, "search", [attack], samples=TEST_SAMPLES,
                       attack_chars=20_000)
-        self.assertEqual(fix.pattern, r"^[\s\u200c]+|(?<![\s\u200c])[\s\u200c]+$", fix.how)
+        self.assert_honest_fix(fix)
+
+    def assert_honest_fix(self, fix):
+        """Several rewrites can be equally valid, so the properties are checked:
+        equivalent on every sample, fast on the attack that hung, and a residual
+        that is "safe", names the measured time of what is left, or says the
+        analysis could not finish."""
+        self.assertIsNotNone(fix)
         self.assertTrue(fix.verified, fix.how)
         self.assertLess(fix.attack_seconds_after, FAST_S)
-        self.assertTrue(fix.residual)
+        measured = " ms at " in fix.residual or " s at " in fix.residual
+        unfinished = fix.residual.startswith("not fully analysed")
+        self.assertTrue(fix.residual == "safe" or measured or unfinished, fix.residual)
 
 
 
