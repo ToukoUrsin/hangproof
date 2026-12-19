@@ -61,8 +61,16 @@ def _allowed(client: str) -> bool:
         return True
 
 
+def _refund(client: str) -> None:
+    with _rate_lock:
+        if _recent_requests.get(client):
+            _recent_requests[client].pop()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "hangproof-demo"
+    # A client that sends less body than it announced must not hold a thread forever.
+    timeout = 15
 
     def do_GET(self) -> None:
         path = urlparse(self.path).path
@@ -89,12 +97,18 @@ class Handler(BaseHTTPRequestHandler):
                             {"error": "Too many checks from your address. Try again in a minute."})
             return
         if not _analysis_lock.acquire(timeout=30):
+            _refund(client)  # a check that never ran must not use up the visitor's quota
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE,
                             {"error": "Another visitor's check is running. Try again in a few seconds."})
             return
         try:
             started = time.perf_counter()
-            body = _run_check(request)
+            try:
+                body = _run_check(request)
+            except RuntimeError:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
+                                {"error": "The check failed on the server. Try the command-line tool."})
+                return
             if body is None:
                 self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": (
                     f"This pattern took more than {CHECK_DEADLINE_S} s to check on this small shared server, "
@@ -161,7 +175,7 @@ def _run_check(request: dict) -> dict | None:
         worker.communicate()
         return None
     if worker.returncode != 0:
-        return {"error": "The check failed on the server."}
+        raise RuntimeError(f"worker exited with {worker.returncode}")
     return json.loads(out)
 
 
