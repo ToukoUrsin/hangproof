@@ -31,7 +31,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0072,
+      "attack_seconds": 0.0066,
       "attack_hangs": false
      }
     },
@@ -69,7 +69,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0007,
+      "attack_seconds": 0.0008,
       "attack_hangs": false
      }
     },
@@ -107,7 +107,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0083,
+      "attack_seconds": 0.0071,
       "attack_hangs": false
      }
     },
@@ -366,7 +366,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 32769,
-      "attack_seconds": 1.3467,
+      "attack_seconds": 1.3255,
       "attack_hangs": true
      },
      "regexploit": {
@@ -442,7 +442,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16385,
-      "attack_seconds": 1.0273,
+      "attack_seconds": 1.0358,
       "attack_hangs": true
      },
      "regexploit": {
@@ -456,7 +456,7 @@
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 16386,
-      "attack_seconds": 1.0442,
+      "attack_seconds": 1.036,
       "attack_hangs": true
      }
     },
@@ -534,7 +534,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0,
+      "attack_seconds": 0.0001,
       "attack_hangs": false
      }
     }
@@ -552,7 +552,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16385,
-      "attack_seconds": 1.0046,
+      "attack_seconds": 1.0076,
       "attack_hangs": true
      },
      "recheck": {
@@ -577,14 +577,14 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 3075,
-      "attack_seconds": 1.5526,
+      "attack_seconds": 1.5318,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "3rd degree polynomial",
       "attack_chars": 99999,
-      "attack_seconds": 0.0005,
+      "attack_seconds": 0.0006,
       "attack_hangs": false
      }
     }
@@ -602,14 +602,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16389,
-      "attack_seconds": 1.9464,
+      "attack_seconds": 2.0554,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 100000,
-      "attack_seconds": 0.0007,
+      "attack_seconds": 0.0006,
       "attack_hangs": false
      }
     }
@@ -627,7 +627,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16398,
-      "attack_seconds": 1.9404,
+      "attack_seconds": 1.9524,
       "attack_hangs": true
      },
      "recheck": {
@@ -652,7 +652,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 57359,
-      "attack_seconds": 3.4094,
+      "attack_seconds": 3.4292,
       "attack_hangs": true
      },
      "recheck": {
@@ -727,7 +727,7 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1029,
-      "attack_seconds": 1.4327,
+      "attack_seconds": 1.4142,
       "attack_hangs": true
      },
      "recheck": {
@@ -777,7 +777,7 @@
       "status": "flagged",
       "detail": "polynomial degree 5",
       "attack_chars": 130,
-      "attack_seconds": 1.4566,
+      "attack_seconds": 1.4335,
       "attack_hangs": true
      },
      "recheck": {
@@ -802,7 +802,7 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1048,
-      "attack_seconds": 1.4879,
+      "attack_seconds": 1.4843,
       "attack_hangs": true
      },
      "recheck": {
@@ -827,14 +827,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 99995,
-      "attack_seconds": 0.3287,
+      "attack_seconds": 0.3184,
       "attack_hangs": false
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 99994,
-      "attack_seconds": 0.3247,
+      "attack_seconds": 0.3272,
       "attack_hangs": false
      }
     }
@@ -852,7 +852,7 @@
       "status": "flagged",
       "detail": "polynomial degree 6",
       "attack_chars": 70,
-      "attack_seconds": 2.0683,
+      "attack_seconds": 2.0528,
       "attack_hangs": true
      },
      "recheck": {
@@ -877,32 +877,7 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1032,
-      "attack_seconds": 1.4997,
-      "attack_hangs": true
-     },
-     "recheck": {
-      "status": "abstain",
-      "detail": "invalid: parsing failure (at 3)",
-      "attack_chars": null,
-      "attack_seconds": null,
-      "attack_hangs": null
-     }
-    }
-   },
-   {
-    "id": "giskard-url-regex",
-    "dataset": "heldout",
-    "lang": "python",
-    "mode": "search",
-    "cpython_hangs": true,
-    "recheck_wrong": "no verdict on a regex that hangs CPython",
-    "hangproof_wrong": null,
-    "tools": {
-     "hangproof": {
-      "status": "flagged",
-      "detail": "exponential",
-      "attack_chars": 40,
-      "attack_seconds": 5.0,
+      "attack_seconds": 1.5702,
       "attack_hangs": true
      },
      "recheck": {
@@ -927,7 +902,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 32827,
-      "attack_seconds": 3.7588,
+      "attack_seconds": 3.9774,
       "attack_hangs": true
      },
      "recheck": {
@@ -977,14 +952,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 99996,
-      "attack_seconds": 0.8498,
+      "attack_seconds": 0.7659,
       "attack_hangs": false
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 57344,
-      "attack_seconds": 2.2043,
+      "attack_seconds": 2.2203,
       "attack_hangs": true
      }
     }
@@ -1016,8 +991,8 @@
    }
   ],
   "tally": {
-   "rows": 20,
-   "hangproof_right_recheck_wrong": 17,
+   "rows": 19,
+   "hangproof_right_recheck_wrong": 16,
    "recheck_right_hangproof_wrong": 2,
    "both_wrong": 1
   }

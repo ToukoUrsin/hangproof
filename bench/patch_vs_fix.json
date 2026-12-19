@@ -5,8 +5,8 @@
   "errors": 0,
   "patch_changes_results": 14,
   "patch_changes_results_share": 0.824,
-  "patch_fast_on_original_attack": 16,
-  "original_attack_measured": 16,
+  "patch_fast_on_original_attack": 17,
+  "original_attack_measured": 17,
   "hangproof_fix_found": 13,
   "hangproof_fix_verified": 11,
   "hangproof_fix_changes_results_on_these_strings": 2,
@@ -26,8 +26,8 @@
    "attack_chars": 32770,
    "published_patch": {
     "pattern": "([^\\(\\)]+?)\\((.*)\\)",
-    "strings": 2936,
-    "differ": 217,
+    "strings": 2947,
+    "differ": 203,
     "example": "(()",
     "original_gives": [
      0,
@@ -35,20 +35,20 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.00016,
+     "seconds": 0.000213,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2936,
+    "strings": 2947,
     "differ": 0,
     "pattern": "(.[^\\(]*+)\\((.*)\\)",
-    "how": "lazy .+? stops at the first \\(: -> .[^\\(]*+",
+    "how": "first delimiter: .+? -> .[^\\(]*+ (what follows cannot match after a later \\( unless it matches after the first)",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000175,
+     "seconds": 0.000526,
      "killed": false,
      "fast": true
     }
@@ -63,16 +63,16 @@
    "attack_chars": 16386,
    "published_patch": {
     "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
-    "strings": 2377,
-    "differ": 850,
-    "example": "0\u00008",
+    "strings": 2418,
+    "differ": 842,
+    "example": "0\t0",
     "original_gives": [
      0,
      3
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.00044,
+     "seconds": 0.000509,
      "killed": false,
      "fast": true
     }
@@ -84,18 +84,23 @@
    "advisory_url": "https://github.com/advisories/GHSA-2ww3-fxvq-293j",
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
-   "original_verdict": "can-hang",
-   "attack_chars": null,
+   "original_verdict": "hangs-proven",
+   "attack_chars": 99999,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
-    "strings": 2286,
-    "differ": 35,
+    "strings": 2402,
+    "differ": 20,
     "example": "(\n)",
     "original_gives": null,
     "other_gives": [
      0,
      3
-    ]
+    ],
+    "on_attack": {
+     "seconds": 0.001381,
+     "killed": false,
+     "fast": true
+    }
    },
    "hangproof_fix": null
   },
@@ -108,29 +113,29 @@
    "attack_chars": 27,
    "published_patch": {
     "pattern": "^#+ (?:[\\d+\\.]+|[ixv\\.]+)?\\s*(?:$|\\n\\s*)",
-    "strings": 2679,
-    "differ": 1129,
-    "example": "# +",
+    "strings": 2868,
+    "differ": 1180,
+    "example": "# .",
     "original_gives": null,
     "other_gives": [
      0,
      3
     ],
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2679,
+    "strings": 2868,
     "differ": 0,
     "pattern": "^\\#+\\ (?>\\.?[\\dixv]+)*\\s*(?:$|\\x0a\\s*)",
     "how": "atomic group: (?:\\.?[\\dixv]+)* -> (?>\\.?[\\dixv]+)*",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -145,27 +150,27 @@
    "attack_chars": 91,
    "published_patch": {
     "pattern": "^(\\^)?([1-9][0-9]*(?:\\.[1-9][0-9]*)*)(?= |$)",
-    "strings": 2805,
-    "differ": 1376,
-    "example": "1é9",
+    "strings": 2769,
+    "differ": 1495,
+    "example": "1\f2",
     "original_gives": [
      0,
      3
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 2e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2805,
+    "strings": 2769,
     "differ": 0,
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)*",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars)",
     "on_attack": {
      "seconds": 7e-06,
      "killed": false,
@@ -182,16 +187,16 @@
    "attack_chars": 28,
    "published_patch": {
     "pattern": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*\\b)*\\])*$",
-    "strings": 2210,
+    "strings": 2409,
     "differ": 0,
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2210,
+    "strings": 2409,
     "differ": 0,
     "pattern": "^[a-zA-Z_\\$][a-zA-Z_\\$0-9]*(\\[(?>([1-9]\\d*))*\\])*$",
     "how": "atomic group: ([1-9]\\d*)* -> (?>([1-9]\\d*))*",
@@ -213,32 +218,32 @@
    "attack_chars": 1541,
    "published_patch": {
     "pattern": "-\\*-\\s*(?:(\\S[^\\r\\n]*?)([\\r\\n]\\s*)?)?-\\*-",
-    "strings": 2622,
-    "differ": 3,
-    "example": "-*--*-*-",
+    "strings": 2676,
+    "differ": 124,
+    "example": "-*--*--*-",
     "original_gives": [
      0,
      6
     ],
     "other_gives": [
      0,
-     8
+     9
     ],
     "on_attack": {
-     "seconds": 4.6e-05,
+     "seconds": 5.4e-05,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2622,
+    "strings": 2676,
     "differ": 0,
     "pattern": "\\-\\*\\-\\s*+([^\\x0d\\x0a]*?)\\s*+\\-\\*\\-",
-    "how": "possessive \\s* -> \\s*+ (what follows still matches from the end of the full run); \\s* -> \\s*+ (nothing after it can start with a character it matches)",
+    "how": "possessive: \\s* -> \\s*+ (what follows still matches from the end of the full run); possessive: \\s* -> \\s*+ (nothing after it can start with a character it matches)",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -253,38 +258,38 @@
    "attack_chars": 44,
    "published_patch": {
     "pattern": "(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\\2",
-    "strings": 2839,
-    "differ": 1645,
-    "example": "\b\tReALm=",
+    "strings": 2842,
+    "differ": 1728,
+    "example": "\u000bm \trEALm=",
     "original_gives": null,
     "other_gives": [
      0,
-     8
+     10
     ],
     "on_attack": {
-     "seconds": 5e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2839,
-    "differ": 44,
-    "example": "\u001f\u0000m,  é,\tReaLm=''",
+    "strings": 2842,
+    "differ": 64,
+    "example": ", \t,   \tREaLm=\"\"",
     "original_gives": [
      0,
-     17
+     16
     ],
     "other_gives": [
-     4,
-     17
+     1,
+     16
     ],
     "pattern": "(?>.*,)*[\\ \\x09]*([^\\ \\x09]+)[\\ \\x09]+realm=([\"'])(.*?)(?:\\2)",
-    "how": "atomic group: (?:.*,)* -> (?>.*,)*; NOT equivalent: on the counterexample the original gives span (0, 14), groups [(2, 3), (10, 11), (11, 13)], the rewrite gives span (0, 14), groups [(0, 3), (10, 11), (11, 13)]",
+    "how": "atomic group: (?:.*,)* -> (?>.*,)*; NOT equivalent: on the counterexample the original gives span (0, 13), groups [(2, 4), (11, 12), (12, 12)], the rewrite gives span (0, 13), groups [(0, 4), (11, 12), (12, 12)]",
     "verified": false,
-    "residual": "exponential (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "residual": "static: exponential; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 3.1e-05,
+     "seconds": 6e-05,
      "killed": false,
      "fast": true
     }
@@ -299,16 +304,16 @@
    "attack_chars": 92,
    "published_patch": {
     "pattern": "^<(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)>.+<\\/(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)?>$",
-    "strings": 2497,
-    "differ": 786,
-    "example": "<>\u0000</>",
+    "strings": 2499,
+    "differ": 849,
+    "example": "<>\t</>",
     "original_gives": [
      0,
      6
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 2e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -324,27 +329,27 @@
    "attack_chars": 52,
    "published_patch": {
     "pattern": "^(?P<local>[^@]*[^@.])@(?P<server>[^@\\.]+(?:\\.[^@\\.]+)*)$",
-    "strings": 2759,
-    "differ": 376,
-    "example": "٣@.",
+    "strings": 2874,
+    "differ": 248,
+    "example": "\t@Ω.",
     "original_gives": [
      0,
-     3
+     4
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2759,
+    "strings": 2874,
     "differ": 0,
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)*",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite runs its attack in 297 ms at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (326 ms at 50,000 chars)",
     "on_attack": {
      "seconds": 6e-06,
      "killed": false,
@@ -361,29 +366,29 @@
    "attack_chars": 194,
    "published_patch": {
     "pattern": "^(?P<namever>(?P<name>[^-]+?)-(?P<ver>[^-]+?))(-(?P<build>\\d[^-]*))?\n     -(?P<pyver>[^-]+?)-(?P<abi>[^-]+?)-(?P<plat>[^.]+?)\\.whl$",
-    "strings": 2955,
-    "differ": 442,
-    "example": "I---K-Gz-a.whl",
+    "strings": 2998,
+    "differ": 693,
+    "example": "--_ -K-0g-i.whl",
     "original_gives": [
      0,
-     14
+     15
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2955,
+    "strings": 2998,
     "differ": 0,
     "pattern": "^(?P<namever>(?P<name>.[^\\-\\x0a]*+)\\-(?P<ver>.+?))(\\-(?P<build>\\d[^\\-]*))?\\-(?P<pyver>.[^\\-\\x0a]*+)\\-(?P<abi>.[^\\-\\x0a]*+)\\-(?P<plat>.+?)\\.whl$",
-    "how": "lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+; lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+; lazy .+? stops at the first \\-: -> .[^\\-\\x0a]*+",
+    "how": "first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first); first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first); first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first)",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 9.4e-05,
+     "seconds": 0.000109,
      "killed": false,
      "fast": true
     }
@@ -398,27 +403,27 @@
    "attack_chars": 54,
    "published_patch": {
     "pattern": "\n            \\<%     # opening tag\n\n            ([\\w\\.\\:]+)   # keyword\n\n            ((?:\\s+\\w+|\\s*=\\s*|\"[^\"]*?\"|'[^']*?'|\\s*,\\s*)*)  # attrname, = \\\n                                               #        sign, string expression\n                                               # comma is for backwards compat\n                                               # identified in #366\n\n            \\s*     # more whitespace\n\n            (/)?>   # closing\n\n        ",
-    "strings": 2541,
-    "differ": 178,
-    "example": "<%Z\n,/>",
+    "strings": 2866,
+    "differ": 109,
+    "example": "<%0_ ,　\n>",
     "original_gives": null,
     "other_gives": [
      0,
-     7
+     9
     ],
     "on_attack": {
-     "seconds": 1.1e-05,
+     "seconds": 5.3e-05,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2541,
-    "differ": 142,
-    "example": "<%Z\t=\f_>",
+    "strings": 2866,
+    "differ": 162,
+    "example": "<%9é\"\"😀\">",
     "original_gives": [
      0,
-     8
+     9
     ],
     "other_gives": null,
     "pattern": "<%([\\w\\.:]+)((?>(?:\\s+\\w+|\\s*=\\s*|\".*?\"|'.*?'))*)\\s*(/)?>",
@@ -426,7 +431,7 @@
     "verified": false,
     "residual": "safe",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 8e-06,
      "killed": false,
      "fast": true
     }
@@ -441,8 +446,8 @@
    "attack_chars": 68,
    "published_patch": {
     "pattern": "^(  # consider a style attribute value as composed of:\n[/:,#%!.\\s\\w]    # a non-newline character\n|\\w-\\w           # 3 characters in the form \\w-\\w\n|'[\\s\\w]+'\\s*    # a single quoted string of [\\s\\w]+ with trailing space\n|\"[\\s\\w]+\"       # a double quoted string of [\\s\\w]+\n|\\([\\d,%\\.\\s]+\\) # a parenthesized string of one or more digits, commas, periods, percent signs, or whitespace e.g. from 'color: hsl(30,100%,50%)''\n)*$",
-    "strings": 2583,
-    "differ": 377,
+    "strings": 2655,
+    "differ": 348,
     "example": "\"",
     "original_gives": [
      0,
@@ -450,20 +455,20 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2583,
+    "strings": 2655,
     "differ": 0,
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*",
     "verified": true,
-    "residual": "static: exponential; its attack measured 4.16 ms at 50,000 chars (not reproduced)",
+    "residual": "static: exponential; measured growth ~n^1.2 (4.7 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -478,23 +483,23 @@
    "attack_chars": 25,
    "published_patch": {
     "pattern": "[+-]?\\d*\\.\\d+%?",
-    "strings": 2605,
+    "strings": 2723,
     "differ": 0,
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2605,
+    "strings": 2723,
     "differ": 0,
     "pattern": "[\\+\\-]?(?>(\\d+))*\\.\\d+%?",
     "how": "atomic group: (\\d+)* -> (?>(\\d+))*",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -509,23 +514,23 @@
    "attack_chars": 16385,
    "published_patch": {
     "pattern": "\\b(\\w+):(\\w+|\"[^\"]+\"|\\'[^\\']+\\')",
-    "strings": 2357,
+    "strings": 2420,
     "differ": 0,
     "on_attack": {
-     "seconds": 0.0005,
+     "seconds": 0.000488,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2357,
+    "strings": 2420,
     "differ": 0,
     "pattern": "((?<!\\w)\\w+):((?:\\w+|\"[^\"]+\"|'[^']+'))",
-    "how": "search starts only where a run of the leading repeat begins: (?<!\\w) before \\w+",
+    "how": "search start: \\w+ -> (?<!\\w)\\w+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000522,
+     "seconds": 0.000531,
      "killed": false,
      "fast": true
     }
@@ -540,9 +545,9 @@
    "attack_chars": 16385,
    "published_patch": {
     "pattern": "(\\d+)",
-    "strings": 2938,
-    "differ": 2763,
-    "example": "\u00009",
+    "strings": 2950,
+    "differ": 2765,
+    "example": "\u00000",
     "original_gives": [
      0,
      2
@@ -552,20 +557,20 @@
      2
     ],
     "on_attack": {
-     "seconds": 0.000202,
+     "seconds": 0.00029,
      "killed": false,
      "fast": true
     }
    },
    "hangproof_fix": {
-    "strings": 2938,
+    "strings": 2950,
     "differ": 0,
     "pattern": "(?<![^\\d])[^\\d]*+(?:(\\d+)[^\\d]*+)+",
-    "how": "collapsed (?:[^\\d]*(\\d+)[^\\d]*)+ -> [^\\d]*(?:(\\d+)[^\\d]*)+; then search starts only where a run of the leading repeat begins: (?<![^\\d]) before [^\\d]*; then possessive [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches)",
+    "how": "hoist: (?:[^\\d]*(\\d+)[^\\d]*)+ -> [^\\d]*(?:(\\d+)[^\\d]*)+ (the next round cannot start inside the run, so one star is enough); search start: [^\\d]* -> (?<![^\\d])[^\\d]* (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); possessive: [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000424,
+     "seconds": 0.000369,
      "killed": false,
      "fast": true
     }
@@ -577,19 +582,19 @@
    "mode": "match",
    "original": "^https:\\/\\/[0-9A-z.]+.[0-9A-z.]+.[a-z]+\\/.*\\.json$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 1546,
+   "attack_chars": 2058,
    "published_patch": {
     "pattern": "^https:\\/\\/[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*\\/[0-9A-Za-z_\\/]*\\.json$",
-    "strings": 2492,
-    "differ": 1254,
-    "example": "https://B/.json",
+    "strings": 2491,
+    "differ": 1533,
+    "example": "https://8/.json",
     "original_gives": null,
     "other_gives": [
      0,
      15
     ],
     "on_attack": {
-     "seconds": 5.7e-05,
+     "seconds": 6.4e-05,
      "killed": false,
      "fast": true
     }
