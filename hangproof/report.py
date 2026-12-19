@@ -12,7 +12,7 @@ import re
 import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
-from .model import EXPONENTIAL, Fix, Proof, Pump, Result, Verdict
+from .model import EXPONENTIAL, Fix, FixStep, Proof, Pump, Result, Verdict
 
 JSON_SCHEMA_VERSION = 1
 
@@ -29,13 +29,6 @@ MIN_FIT_WIDTH = 20
 
 # A fix made of more rewrite steps than this is summarised; JSON keeps every step.
 MAX_FIX_STEPS = 4
-
-# fix's account of a rewrite: steps joined by "; then ", the changes within one
-# step by "; ", each change written "before -> after"; the verifier appends its
-# verdict, which the report already shows on its own row.
-_STEP_SEPARATOR = "; then "
-_CHANGE_SEPARATOR = "; "
-_VERIFIER_REMARKS = ("NOT equivalent", "not verified")
 
 _FLAG_NAMES = (
     ("ASCII", re.ASCII), ("IGNORECASE", re.IGNORECASE), ("LOCALE", re.LOCALE),
@@ -157,7 +150,9 @@ def result_to_json(result: Result) -> dict:
                  means the last run was killed at the time limit, its seconds a lower bound
     fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified,
                          counterexample (str | null), residual ("safe", a growth, or ""),
-                         verified_for (call shapes the rewrite was checked in)}
+                         verified_for (call shapes the rewrite was checked in),
+                         steps [{rule, before, after, reason}], shortfall (str | null:
+                         why the agreement is too little evidence)}
     unsupported  [str], constructs that stopped the analysis
     notes        [str]
     """
@@ -305,7 +300,7 @@ def _curve_rows(proof: Proof) -> list[str]:
 
 def _fix_rows(fix: Fix, width: int) -> list[str]:
     """A verified rewrite: ready to paste as P, with its evidence."""
-    rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.how, width)
+    rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.steps, width)
     after = format_duration(fix.attack_seconds_after)
     rows.append(f"evidence: the attack now runs in {after}; same result as the original "
                 f"on all {fix.agreed + fix.disagreed:,} test strings")
@@ -342,48 +337,21 @@ def _rejected_rows(fix: Fix, width: int) -> list[str]:
         example = f" e.g. on {fix.counterexample!r}" if fix.counterexample is not None else ""
         verdict = (f"candidate rewrite, NOT equivalent: differs{example} "
                    f"({fix.disagreed:,} of {compared:,} test strings)")
+    elif fix.shortfall:
+        verdict = f"candidate rewrite, NOT verified: {fix.shortfall}"
     else:
         verdict = "candidate rewrite, NOT verified: no test strings were compared"
     candidate = "not a fix, do not copy: " + _display_literal(fix.pattern)
-    return [verdict, candidate] + _step_rows(fix.how, width)
+    return [verdict, candidate] + _step_rows(fix.steps, width)
 
 
-def _step_rows(how: str, width: int) -> list[str]:
-    """The rewrite as a numbered list: one step a line, each cut to the terminal width."""
-    steps = [_short_step(step) for step in how.split(_STEP_SEPARATOR)]
-    rows = [_fit(f"{number}. {step}", width)
+def _step_rows(steps: tuple[FixStep, ...], width: int) -> list[str]:
+    """The rewrite as a numbered list: one change a line, each cut to the terminal width."""
+    rows = [_fit(f"{number}. {step.rule}: {step.before} -> {step.after}", width)
             for number, step in enumerate(steps[:MAX_FIX_STEPS], start=1)]
     if len(steps) > MAX_FIX_STEPS:
-        rows.append(f"... {len(steps) - MAX_FIX_STEPS} more steps (--json has the full text)")
+        rows.append(f"... {len(steps) - MAX_FIX_STEPS} more steps (--json has every step)")
     return rows
-
-
-def _short_step(step: str) -> str:
-    """"rule: part touched, ...": the rule's name and the left side of each change."""
-    changes = [change for change in step.split(_CHANGE_SEPARATOR)
-               if not change.startswith(_VERIFIER_REMARKS)]
-    if not changes:
-        return step
-    rule, first = _rule_and_rest(changes[0])
-    touched = [part for part in (_before_arrow(first), *map(_before_arrow, changes[1:])) if part]
-    return f"{rule}: {', '.join(touched)}" if touched else rule
-
-
-def _rule_and_rest(change: str) -> tuple[str, str]:
-    # Rules name themselves either before a colon ("atomic group: x -> y") or
-    # as the first word ("possessive x -> y").
-    colon, arrow = change.find(": "), change.find(" -> ")
-    if colon >= 0 and (arrow < 0 or colon < arrow):
-        return change[:colon], change[colon + 2:]
-    rule, _, rest = change.partition(" ")
-    return rule, rest
-
-
-def _before_arrow(change: str) -> str:
-    # "lazy x stops at the first =: -> y" leaves "-> y" after its rule name: no left side.
-    if change.startswith("-> "):
-        return ""
-    return change.split(" -> ")[0].strip()
 
 
 def _fit(text: str, width: int) -> str:
@@ -474,7 +442,10 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
             "attack_seconds_after": fix.attack_seconds_after,
             "agreed": fix.agreed, "disagreed": fix.disagreed, "verified": fix.verified,
             "counterexample": fix.counterexample, "residual": fix.residual,
-            "verified_for": list(fix.verified_for)}
+            "verified_for": list(fix.verified_for),
+            "steps": [{"rule": step.rule, "before": step.before, "after": step.after,
+                       "reason": step.reason} for step in fix.steps],
+            "shortfall": fix.shortfall}
 
 
 def _site_to_json(site, result: Result) -> dict:

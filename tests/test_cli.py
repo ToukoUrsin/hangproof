@@ -23,7 +23,7 @@ from hangproof import prove as proving
 from hangproof.ambiguity import Analysis
 from hangproof.fix import FixSearch
 from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, main, python_version_problem
-from hangproof.model import Fix, Proof, Pump, Result, Verdict
+from hangproof.model import Fix, FixStep, Proof, Pump, Result, Verdict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCAN_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "scan"
@@ -428,44 +428,58 @@ class TextReportTest(unittest.TestCase):
         self.assertIn("rejected candidate rewrite, NOT verified: no test strings were compared",
                       report.render_text(a_result(fix=untested), width=100))
 
-    FIVE_STEPS = ("possessive \\s* -> \\s*+ (nothing after it overlaps); .* -> .*+ (end)"
-                  "; then atomic group: (a+)+ -> (?>a+)+"
-                  "; then collapsed x|x -> x"
-                  "; then lazy .*? stops at the first =: -> [^=]*="
-                  "; then search starts only where a run of the leading repeat begins: "
-                  "(?<!a) before a+")
+    def test_too_little_evidence_is_said_with_the_real_count(self):
+        thin = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 1240, 0,
+                   shortfall="checked on 1,240 strings (below the 2,000 minimum)")
+        text = report.render_text(a_result(fix=thin), width=100)
+        self.assertIn("rejected candidate rewrite, NOT verified: checked on 1,240 strings "
+                      "(below the 2,000 minimum)", text)
+        self.assertNotIn("no test strings", text)
+        document = report.result_to_json(a_result(fix=thin))["fix"]
+        self.assertEqual((document["agreed"], document["verified"]), (1240, False))
+        self.assertEqual(document["shortfall"],
+                         "checked on 1,240 strings (below the 2,000 minimum)")
 
-    def test_fix_steps_are_a_short_numbered_list_and_json_keeps_the_full_text(self):
-        rewrite = Fix("x", self.FIVE_STEPS, 0.0001, 900, 0, residual="safe")
+    FIVE_STEPS = (FixStep("possessive", r"\s*", r"\s*+", "nothing after it overlaps"),
+                  FixStep("atomic group", "(a+)+", "(?>a+)+"),
+                  FixStep("duplicate alternative", "x|x", "x", "both match the same text"),
+                  FixStep("first delimiter", ".*?=", "[^=]*=", "stops at the first ="),
+                  FixStep("search start", "a+", "(?<!a)a+", "a run starts only once"))
+
+    def test_fix_steps_are_a_short_numbered_list_and_json_keeps_every_step(self):
+        rewrite = Fix("x", "(how)", 0.0001, 900, 0, residual="safe", steps=self.FIVE_STEPS)
         rows = report.render_text(a_result(fix=rewrite), width=100).splitlines()
         start = rows.index("fix      P = r'x'")
         self.assertEqual(rows[start + 1:start + 6], [
-            "         1. possessive: \\s*, .*",
-            "         2. atomic group: (a+)+",
-            "         3. collapsed: x|x",
-            "         4. lazy .*? stops at the first =",
-            "         ... 1 more steps (--json has the full text)",
+            r"         1. possessive: \s* -> \s*+",
+            "         2. atomic group: (a+)+ -> (?>a+)+",
+            "         3. duplicate alternative: x|x -> x",
+            "         4. first delimiter: .*?= -> [^=]*=",
+            "         ... 1 more steps (--json has every step)",
         ])
-        self.assertEqual(report.result_to_json(a_result(fix=rewrite))["fix"]["how"],
-                         self.FIVE_STEPS)
+        steps = report.result_to_json(a_result(fix=rewrite))["fix"]["steps"]
+        self.assertEqual(len(steps), 5)
+        self.assertEqual(steps[0], {"rule": "possessive", "before": r"\s*", "after": r"\s*+",
+                                    "reason": "nothing after it overlaps"})
 
     def test_fix_steps_are_cut_to_the_terminal_width(self):
-        rewrite = Fix("x", "possessive " + " -> y; ".join(["a" * 30] * 5) + " -> y", 0.1, 9, 0)
+        long_step = FixStep("possessive", "a" * 80, "y")
+        rewrite = Fix("x", "(how)", 0.1, 9, 0, steps=(long_step,))
         step = [row for row in report.render_text(a_result(fix=rewrite), width=60).splitlines()
                 if "1. possessive" in row][0]
         self.assertEqual(len(step), 60)
         self.assertTrue(step.endswith("..."))
 
     def test_a_tiny_terminal_still_gets_a_readable_step(self):
-        rewrite = Fix("x", "possessive " + "a" * 60 + " -> y", 0.1, 9, 0)
+        rewrite = Fix("x", "(how)", 0.1, 9, 0, steps=(FixStep("possessive", "a" * 60, "y"),))
         step = [row for row in report.render_text(a_result(fix=rewrite), width=5).splitlines()
                 if "1. possessive" in row][0]
         self.assertEqual(step, "         1. possessive: aa...")
 
-    def test_the_verifiers_remark_is_not_repeated_as_a_step(self):
+    def test_the_free_text_how_is_never_parsed_into_steps(self):
         rewrite = Fix("x", "collapsed a|a -> a; NOT equivalent: 'b' matches only one", 0.1, 5, 1)
         text = report.render_text(a_result(fix=rewrite), width=100)
-        self.assertIn("1. collapsed: a|a\n", text)
+        self.assertNotIn("1. ", text)
         self.assertNotIn("matches only one", text)
 
     def test_a_fix_that_only_defuses_this_attack_says_it_is_still_not_linear(self):

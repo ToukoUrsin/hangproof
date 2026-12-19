@@ -276,7 +276,9 @@ function render(r, cachedNote) {
       : "";
     $("fixline").textContent = verified
       ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." + residual + dropIn
-      : "Candidate only: it gives a different result from the original on " + (fix.counterexample != null ? pyRepr(fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";
+      : fix.shortfall && !fix.disagreed
+        ? "Candidate only, not verified: " + fix.shortfall + "."
+        : "Candidate only: it gives a different result from the original on " + (fix.counterexample != null ? pyRepr(fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";
   }
   const notes = [...(r.unsupported || []).map(u => "not analysed: " + u), ...(r.notes || [])].filter(Boolean);
   $("notesBlock").hidden = notes.length === 0 || r.verdict === "invalid";
