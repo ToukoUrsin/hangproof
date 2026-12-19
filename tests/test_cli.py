@@ -460,7 +460,14 @@ class TextReportTest(unittest.TestCase):
         steps = report.result_to_json(a_result(fix=rewrite))["fix"]["steps"]
         self.assertEqual(len(steps), 5)
         self.assertEqual(steps[0], {"rule": "possessive", "before": r"\s*", "after": r"\s*+",
-                                    "reason": "nothing after it overlaps"})
+                                    "reason": "nothing after it overlaps", "exact": True})
+
+    def test_a_step_only_the_tests_vouch_for_is_marked(self):
+        atomic = FixStep("atomic group", "(a+)+", "(?>a+)+", "tested, not proven", exact=False)
+        rewrite = Fix("(?>a+)+", "(how)", 0.0001, 900, 0, steps=(atomic,))
+        self.assertIn("1. atomic group (tested, not proven): (a+)+ -> (?>a+)+",
+                      report.render_text(a_result(fix=rewrite), width=100))
+        self.assertFalse(report.result_to_json(a_result(fix=rewrite))["fix"]["steps"][0]["exact"])
 
     def test_fix_steps_are_cut_to_the_terminal_width(self):
         long_step = FixStep("possessive", "a" * 80, "y")

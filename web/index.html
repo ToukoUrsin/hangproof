@@ -275,7 +275,8 @@ function render(r, cachedNote) {
         (missing.length ? " Not a drop-in for: " + missing.map(s => shapeWords[s]).join(", ") + "." : "")
       : "";
     $("fixline").textContent = verified
-      ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." + residual + dropIn
+      ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." +
+        ((fix.steps || []).some(step => step.exact === false) ? " (tested on " + fix.agreed.toLocaleString() + " strings, not proven by a rule)" : "") + residual + dropIn
       : fix.shortfall && !fix.disagreed
         ? "Candidate only, not verified: " + fix.shortfall + "."
         : "Candidate only: it gives a different result from the original on " + (fix.counterexample != null ? pyRepr(fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";
