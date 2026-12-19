@@ -18,7 +18,9 @@ import time
 import unittest
 
 from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
-from hangproof.nfa import REPEAT_EXPANSION_LIMIT
+from hangproof.attacks import AttackBuilder
+from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, Budget, build
+from hangproof.views import View
 from hangproof.prove import ChildMatcher
 from hangproof.syntax import InvalidPattern, parse, render
 
@@ -693,6 +695,80 @@ class JudgeRoundOneTest(EngineCase):
     def test_wheel_filename_regex_is_analysed_within_the_work_limit(self):
         result = self.assertFlaggedWithinTheWorkLimit(self.WHEEL_FILENAME, re.VERBOSE, "match")
         self.assertAttackGrows(self.WHEEL_FILENAME, re.VERBOSE, "match", result.pumps[0])
+
+
+class InternalsTest(EngineCase):
+    """Small facts the analysis rests on, tested directly so that a slip in
+    one of them cannot hide behind the end-to-end verdicts."""
+
+    def test_negated_class_matches_what_the_class_does_not(self):
+        charset = parse("[^ab]").root.charset
+        self.assertTrue(charset.matches("c"))
+        self.assertFalse(charset.matches("a"))
+
+    def automaton(self, pattern):
+        return build(parse(pattern), search=False, budget=Budget(10**6, 10.0))
+
+    def test_lookahead_body_is_simulated_past_its_first_character(self):
+        nfa = self.automaton("(?=ab)")
+        empty_match = nfa.final[START]
+        self.assertEqual(nfa.parses(empty_match, "ab", 0), 1)
+        self.assertEqual(nfa.parses(empty_match, "ac", 0), 0)
+
+    def test_lookaround_bodies_are_outside_the_main_search(self):
+        nfa = self.automaton("a(?=b)")
+        main = {x for x, pos in enumerate(nfa.positions) if pos.text == "a"}
+        island = {x for x, pos in enumerate(nfa.positions) if pos.text == "b"}
+        self.assertTrue(main <= nfa.universe(TOP_SCOPE))
+        self.assertFalse(island & nfa.universe(TOP_SCOPE))
+
+    def test_assertions_at_the_end_of_a_text_look_at_its_last_character(self):
+        nfa = build(parse(r"\b"), search=True, budget=Budget(10**6, 10.0))
+        budget = Budget(10**6, 10.0)
+        view = View(nfa, TOP_SCOPE, set(), nfa.final, budget)
+        attacks = AttackBuilder(nfa, "search", budget, view, [])
+        self.assertEqual(attacks._look_back("a!"), attacks._look_back("!"))
+        self.assertNotEqual(attacks._look_back("!a"), attacks._look_back("!"))
+
+
+class FuzzFoundTest(EngineCase):
+    """False "safe" verdicts the differential fuzzer (bench/fuzz.py) found,
+    each named after the rule that was wrong."""
+
+    def test_an_alternative_that_matches_the_readable_letter_does_not_hide_the_pump(self):
+        # [ab] matches "a" at once, but "c" * n makes [a-c]*?b retry at every start
+        for pattern in ("[ab]|[a-c]*?b", "b|[bc]*b", "[ab]|[a-c]*b"):
+            with self.subTest(pattern=pattern):
+                result = self.assertPolynomial(pattern, 2)
+                self.assertAttackGrows(pattern, 0, "search", result.pumps[0])
+
+    def test_a_later_branch_that_matches_does_not_stop_an_earlier_ones_backtracking(self):
+        # sre tries a+a+b fully before the empty branch the parser left after "a"
+        for pattern in ("a(?:a+){2}b|a", "aa+a+b|a"):
+            with self.subTest(pattern=pattern):
+                result = self.assertPolynomial(pattern, 2, mode="match")
+                self.assertAttackGrows(pattern, 0, "match", result.pumps[0])
+
+    def test_a_loop_behind_an_unreachable_one_still_starts_a_chain(self):
+        # a* comes after a \b that no word character before it passes
+        result = self.assertPolynomial(r"\d(?:(\ba*|\w{2,}){1,3}c{1,3})", 2, mode="fullmatch")
+        self.assertNotIn("a*", result.pumps[0].where)
+
+    def test_a_cubic_body_inside_an_optional_atomic_prefix_is_found(self):
+        pattern = (r"(?>((?>c{2,}a|\B^).|a[ab](?!a|c{2}a(?<!b))|([bc]c{2,}[a-c]|c+(?<=a)b+?)?+)?"
+                   r"\d(?:(\ba*|\w{2,}){1,3}c{1,3}))\b")
+        self.assertFalse(analyse(pattern, 0, "fullmatch").safe)
+
+    def test_a_lookahead_that_reads_the_run_costs_a_degree_under_search(self):
+        # (?=[ab]*) reads the rest of the run at every start before \A fails
+        result = analyse(r"(?>(?=[ab]*)\Aa)?+\b")
+        self.assertTrue(result.pumps)
+        self.assertEqual(result.pumps[0].degree, 2)
+
+    def test_an_atomic_loop_that_reads_the_run_costs_a_degree_under_search(self):
+        result = analyse(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)")
+        self.assertTrue(result.pumps)
+        self.assertAttackGrows(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search", result.pumps[0])
 
 
 class BenchRegressionTest(EngineCase):

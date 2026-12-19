@@ -32,7 +32,7 @@ import math  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 
-from hangproof import api, report  # noqa: E402
+from hangproof import api, diff, report  # noqa: E402
 from hangproof.model import Result, Verdict  # noqa: E402
 from hangproof.scan import ScanReport, Skipped, scan  # noqa: E402
 
@@ -163,7 +163,11 @@ def _build_parser() -> argparse.ArgumentParser:
     scan_command.add_argument("--prove", action="store_true",
                               help="also measure each hang and verify fixes (slow)")
     _add_budget(scan_command)
-    scan_command.add_argument("--json", action="store_true", help="print JSON instead of text")
+    output = scan_command.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="print JSON instead of text")
+    output.add_argument("--diff", action="store_true",
+                        help="print a unified diff that applies every verified fix to a proven "
+                             "hang (implies --prove; files are never edited)")
     scan_command.set_defaults(run=_run_scan)
 
     demo = commands.add_parser("demo", help="run a famous real-world case",
@@ -222,15 +226,30 @@ def _run_scan(args: argparse.Namespace) -> int:
         found = scan(args.path)
     except FileNotFoundError as error:
         raise UsageError(str(error)) from None
-    checked, too_long = _check_sites(found, prove=args.prove, budget_s=args.budget)
+    checked, too_long = _check_sites(found, prove=args.prove or args.diff, budget_s=args.budget)
     skipped = found.skipped + too_long
-    if args.json:
+    if args.diff:
+        _print_diff(args.path, checked, skipped)
+    elif args.json:
         _print_json(report.scan_to_json(args.path, checked, skipped))
     else:
         text = report.render_scan_text(checked, skipped, found.files_scanned,
                                        colour=report.use_colour(sys.stdout))
         sys.stdout.write(text)
     return _scan_exit_code(checked, skipped)
+
+
+def _print_diff(root: str, checked, skipped) -> None:
+    """The diff alone on stdout, so it pipes straight into git apply; the account on stderr."""
+    patch, outcomes = diff.plan(root, checked)
+    sys.stdout.write(patch)
+    for outcome in outcomes:
+        action = "rewritten" if outcome.rewritten else f"not rewritten: {outcome.reason}"
+        print(f"{outcome.file}:{outcome.line}  {outcome.verdict.value}  {action}",
+              file=sys.stderr)
+    for item in skipped:
+        where = f"{item.file}:{item.line}" if item.line else item.file
+        print(f"{where}  skipped  {item.reason}", file=sys.stderr)
 
 
 def _check_sites(found: ScanReport, prove: bool, budget_s: float):

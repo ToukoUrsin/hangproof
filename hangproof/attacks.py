@@ -57,6 +57,7 @@ class AttackBuilder:
         self.notes = notes
         self._lead_cache: tuple[list[str], bool] | None = None
         self._ending_cache: dict[tuple, tuple[list[str], bool]] = {}
+        self._prefix_cache: dict[tuple[int, int], str | None] = {}
         self.killers = self._distinct_characters()
         self.readable = sorted(self.killers, key=automaton.alphabet.index)
         self.preferred = list(dict.fromkeys(["\n", " "] + self.killers))
@@ -187,13 +188,22 @@ class AttackBuilder:
                 spellings.append(spelling)
         return spellings
 
+    def reachable(self, scope: int, target: int) -> bool:
+        """Does some string bring a run to target (see _prefix)?"""
+        return self._prefix(scope, target) is not None
+
     def _prefix(self, scope: int, target: int) -> str | None:
-        r"""Shortest string that brings a run from the start to target without
-        passing a position where the match could already succeed, and that
-        gets past every assertion on the way: (?<=x)(a+)+$ is reached only
+        r"""Shortest string that brings a run from the start to target,
+        preferably without passing a position where the match could already
+        succeed, and that gets past every assertion on the way: (?<=x)(a+)+$ is reached only
         through an x. The search keeps the last characters read, as many as
         the widest lookbehind reads; lookaheads are assumed to pass, since
         what follows is not chosen yet."""
+        if (scope, target) not in self._prefix_cache:
+            self._prefix_cache[scope, target] = self._shortest_prefix(scope, target)
+        return self._prefix_cache[scope, target]
+
+    def _shortest_prefix(self, scope: int, target: int) -> str | None:
         if target == self.automaton.search_scan:
             return ""   # the scan stands for "any number of characters before the start"
         # Avoid positions where the match may already end when possible. When
@@ -297,16 +307,21 @@ class AttackBuilder:
         successes are a small part of what has to be tried first. For
         ^([\s\S]*?)([^/]+?|)/*$ an ending "/a" leaves almost no split that
         succeeds, where "!" lets every split succeed at once."""
-        alive = self._alive_after(view, position, prefix, prefix + word * FAILURE_CHECK_PUMPS)
-        endings = self._endings(view, alive, prefix + word * FAILURE_CHECK_PUMPS)[0] if alive is not None else [""]
+        checked = prefix + word * FAILURE_CHECK_PUMPS
+        alive = self._alive_after(view, position, prefix, checked)
+        explored = self._endings(view, alive, checked)[0] if alive is not None else []
         # one ending per state is enough to decide failure, not to rank: "a"
         # and "/a" leave the same positions alive but kill different runs
-        singles = [e for e in endings if len(e) == 1]
-        endings = list(dict.fromkeys(endings + [a + b for a in singles for b in singles]))
+        singles = list(dict.fromkeys(self.killers + [e for e in explored if len(e) == 1]))
+        endings = list(dict.fromkeys([""] + explored + singles
+                                     + [a + b for a in singles for b in singles]))
         body = prefix + word * GROWTH_PUMPS
+        # atomic groups hold on as long as they can: counted otherwise, (?>\s{2,})\B
+        # would seem to succeed inside every run of spaces
+        commit = any(scope.kind == "atomic" for scope in self.automaton.scopes)
         scored = []
         for ending in endings:
-            total, succeeded, _ = self._work(view, position, prefix, body + ending)
+            total, succeeded, _ = self._work(view, position, prefix, body + ending, commit)
             scored.append((total / (1 + succeeded), -len(ending), ending))
         return prefix, max(scored)[2]
 
@@ -434,7 +449,8 @@ class AttackBuilder:
             reached = reached or (index >= len(prefix) and position in counts)
             if anywhere or index + 1 == len(subject):
                 succeeded += sum(runs for x, runs in counts.items() if x in view.accepting
-                                 and self.automaton.parses(view.accepting[x], subject, index + 1))
+                                 and self.automaton.parses(view.accepting[x], subject, index + 1)
+                                 and not (commit and view.holds_on(x, subject, index + 1)))
         return total, succeeded, reached
 
     def _run(self, view: View, states: set[int], subject: str, start: int, stop: int,

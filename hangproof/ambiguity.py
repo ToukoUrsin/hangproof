@@ -328,6 +328,11 @@ class _PumpFinder:
                 break
             if self.attacks.scan_is_idle(loops[chain[0]], word):
                 chain = chain[1:]
+            # a loop no string can reach (a* behind a \b that a word character
+            # before it never passes) cannot start the chain; the rest still can
+            while len(chain) >= 2 and not self.attacks.reachable(view.scope,
+                                                                 holding[chain[0], chain[1]]):
+                chain = chain[1:]
             if len(chain) < 2:
                 continue
             start = holding[chain[0], chain[1]]
@@ -381,9 +386,12 @@ class _PumpFinder:
         for i, j in self._ordered_pairs(view, loops):
             for p, r in self._link_candidates(loops[i], loops[j], pairs):
                 self.budget.check()
+                # the scan reads anything and stays put, so a run on it adds
+                # nothing to the search: two runs are enough
+                source, goal = ((p, r), (r, r)) if p == self.automaton.search_scan \
+                    else ((p, p, r), (p, r, r))
                 word = self._quick_link_word(view, p, r) or shortest_path(
-                    (p, p, r), (p, r, r),
-                    lambda s: ((m, n) for m, n, _ in view.successors(s)),
+                    source, goal, lambda s: ((m, n) for m, n, _ in view.successors(s)),
                     MAX_LINK_SEARCH_STATES, self.budget)
                 if word:
                     links[i, j] = word
@@ -463,7 +471,25 @@ class _PumpFinder:
                 nearest[x] = closest
             if component[0] in loop_of:
                 pairs += [(loop_of[component[0]], j) for j in closest]
-        return sorted(pairs)
+        return sorted(set(pairs) | self._scan_pairs(view, loops, loop_of))
+
+    def _scan_pairs(self, view: View, loops: list, loop_of: dict) -> set[tuple[int, int]]:
+        """The search scan paired with every loop it reaches, not only the
+        nearest: re.search retrying at every start adds a degree to any of
+        them, and the one that matters may be far down another branch."""
+        scan = self.automaton.search_scan
+        if scan not in loop_of:
+            return set()
+        seen, queue = {scan}, deque([scan])
+        while queue:
+            x = queue.popleft()
+            self.budget.spend(1 + len(view.moves.get(x, ())))
+            for edge in view.moves.get(x, ()):
+                if edge.target not in seen:
+                    seen.add(edge.target)
+                    queue.append(edge.target)
+        start = loop_of[scan]
+        return {(start, loop_of[x]) for x in seen if x in loop_of and loop_of[x] != start}
 
     def _link_candidates(self, first: frozenset, second: frozenset, pairs: dict):
         """Pairs of positions (p in first, r in second) that two runs can occupy

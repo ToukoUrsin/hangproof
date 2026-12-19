@@ -247,11 +247,19 @@ class View:
     def committed_edges(self, x: int, subject: str, index: int) -> list[Edge]:
         """The edges a run at x inside an atomic group takes when the group
         holds on as long as it can: leaving only if staying is impossible."""
+        return self._staying(x, subject, index) or self.edges[x]
+
+    def holds_on(self, x: int, subject: str, index: int) -> bool:
+        """Would a run at x stay inside its atomic group on subject[index]?
+        Then the group has not finished there, so the match cannot end there."""
+        return (self.group[x] is not None and index < len(subject)
+                and bool(self._staying(x, subject, index)))
+
+    def _staying(self, x: int, subject: str, index: int) -> list[Edge]:
         bit = self.nfa.bit(subject[index])
         group = self.group[x]
-        staying = [e for e in self.edges[x] if self.group.get(e.target) == group
-                   and e.mask & bit and self.parses(e, subject, index)]
-        return staying or self.edges[x]
+        return [e for e in self.edges[x] if self.group.get(e.target) == group
+                and e.mask & bit and self.parses(e, subject, index)]
 
     def step(self, states, subject: str, index: int) -> set[int]:
         """Exact simulation: positions reachable by reading subject[index]."""
