@@ -1,6 +1,6 @@
 # hangproof
 
-**Can this regular expression hang your Python service? hangproof answers with a measurement, not a warning, and then proves its fix.**
+**Can this regular expression hang your Python service? hangproof answers with a measurement, not a warning, and then writes a fix that it proves.**
 
 Live demo: **https://hk-codeolympics-com-winte.fly.dev** · Discipline: **Precision** · Python 3.11+, standard library only, zero dependencies
 
@@ -11,30 +11,30 @@ git clone https://github.com/ToukoUrsin/hangproof && cd hangproof
 python3 -m hangproof demo cloudflare
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). A string of 193 dashes keeps `re.search` busy for seconds (3.30 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
+Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.60 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.30 s on a 193-character input (polynomial, degree 4)
+HANGS: re.search took 3.60 s on a 513-character input (polynomial, degree 4)
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
-attack   re.search(P, '-' + '-' * 192)
-where    (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then (?:\s|\-|\~|!|\{\}|\|\||\+)* then .* then .*
+attack   re.search(P, '"' * 512 + '!')
+where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 curve        chars        time
-               ...  (1 shorter inputs not shown)
-                 3   < 0.01 ms
+               ...  (2 shorter inputs not shown)
                  5   < 0.01 ms
-                 9     0.02 ms
-                17     0.14 ms
-                33        1 ms
-                65       24 ms
-               129      523 ms
-               193      3.30 s  <- hang
-growth   ~n^4.3
+                 9     0.01 ms
+                17     0.04 ms
+                33     0.19 ms
+                65        2 ms
+               129       18 ms
+               257      247 ms
+               513      3.60 s  <- hang
+growth   ~n^3.6
 fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)'''
          1. collapsed: .*.*
          2. search starts only where a run of the leading repeat begins: (?<!["'\]\}\\\d`\-\+]) b...
          3. possessive: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)...
-         evidence: the attack now runs in 0.01 ms; same result as the original on all 5,975 test strings
+         evidence: the attack now runs in 0.02 ms; same result as the original on all 5,968 test strings
          residual worst case: polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars): defuses this attack, still not linear
 ```
 
@@ -42,20 +42,20 @@ Your own pattern (exit code 1 means it can hang; `--json` for machines):
 
 ```
 $ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
-HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
+HANGS: re.fullmatch took 1.17 s on a 25-character input (exponential)
 pattern  P = r'^(\w+\s?)*$'
-attack   re.fullmatch(P, 'a' + 'a' * 23 + '!')
+attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
 where    (\w+\s?)*
 curve        chars        time
                ...  (15 shorter inputs not shown)
                 18        9 ms
-                19       19 ms
-                20       35 ms
-                21       68 ms
-                22      137 ms
-                23      279 ms
-                24      569 ms
-                25      1.16 s  <- hang
+                19       18 ms
+                20       37 ms
+                21       73 ms
+                22      146 ms
+                23      294 ms
+                24      588 ms
+                25      1.17 s  <- hang
 growth   x2.0 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
          1. atomic group: (\w+\s?)*
@@ -71,9 +71,27 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 
 1. **Finds the attack.** It analyses the pattern *as CPython's own parser compiles it* (`re._parser`), builds the backtracking automaton and looks for exponential (EDA) and polynomial (IDA, degree k) ambiguity, then constructs a prefix, a pump and a suffix that force the engine to try every path.
 2. **Proves it.** It runs the attack in a separate Python process against the real `re` module, growing the input until a run takes longer than the budget (1 s by default), and prints the measured curve and a reproduction you can paste into a Python prompt. **It never says "hangs" without a measured run.**
-3. **Proves the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left.
+3. **Proves the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left.
 
-`python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, and checks it.
+`python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, and checks it. `--diff` turns the verified fixes into a patch.
+
+## Fix a codebase: `scan --diff`
+
+`python3 -m hangproof scan PATH --diff` prints a unified diff that replaces each proven-hanging regex literal with its verified rewrite, in the literal's own quoting style; apply it with `git apply`. It never edits files, and it leaves alone every site it cannot rewrite exactly (concatenated or f-string literals, patterns passed through a name, sites called in more than one mode), saying why on stderr. On configobj 5.0.8, the release with CVE-2023-26112, the hunk for the advisory's regex is:
+
+```
+--- a/src/configobj/validate.py
++++ b/src/configobj/validate.py
+@@ -541,7 +541,7 @@
+     """
+ 
+     # this regex does the initial parsing of the checks
+-    _func_re = re.compile(r'(.+?)\((.*)\)', re.DOTALL)
++    _func_re = re.compile(r'(.[^\(]*+)\((.*)\)', re.DOTALL)
+ 
+     # this regex takes apart keyword arguments
+     _key_arg = re.compile(r'^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$',  re.DOTALL)
+```
 
 ## Run the tests (Precision)
 
@@ -81,97 +99,108 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 python3 -m unittest discover -s tests
 ```
 
-One command, standard library only, about 340 tests in a minute or so. Exit codes of the CLI: 0 safe, 1 can hang, 2 usage error or invalid pattern, 3 not fully analysed.
+One command, standard library only, about 440 tests in two to three minutes. Exit codes of the CLI: 0 safe, 1 can hang, 2 usage error or invalid pattern, 3 not fully analysed.
 
 ## Edge cases, named and tested
 
-Every item below is a test you can find by its name. The engine's timing tests compare growth between two input sizes on the best of three runs, so a busy laptop does not make them flaky; the prover's tests use small fixed budgets with wide margins.
+Every item below is a test you can find by its name. Every `re` call on an attack string inside the tests runs in a child process that is killed after 10 s, and timing tests compare growth between two input sizes on the best of three runs, so a slow or busy laptop neither hangs the suite nor makes it flaky.
 
 - **Exponential structures:** nested repeats `(a+)+`, duplicate alternatives `(a|a)*` (which CPython rewrites to `a(?:|)` before matching), overlapping alternatives of different lengths, `(\w+\s?)*`; attacks are checked to make `re` fail, and to really hang it (`ExponentialTest`).
 - **Polynomial structures and their degree:** `\s+$` under `re.search`, chains like `.*a.*b.*c` and `a*a*a*`, `\d+\d+`, the steepest of several chains (`PolynomialTest`).
 - **The call mode:** the same pattern is safe under `match` and exponential under `fullmatch`; `search` adds a degree (`ModeTest`, `SearchLeadTest`). The Stack Overflow 2016 regex is quadratic only under `search`, and only after a non-space character, which the attack includes.
+- **Branch order:** CPython tries alternatives in order, so a later branch that matches does not stop an earlier one from backtracking (`a(?:a+){2}b|a`), and a branch that cannot start does not hide a pump in another (`FuzzFoundTest`).
 - **What CPython really compiles:** `(\d|\w)+` is merged into one class and is safe in Python (measured), unlike in JavaScript (`SafeTest`).
-- **Possessive quantifiers and atomic groups** (Python 3.11+) remove backtracking inside them, but not the restarts of `re.search` (`PossessiveAndAtomicTest`).
-- **Assertions and lookarounds:** `^`, `$`, `\Z` and `\b` with and without MULTILINE; lookaheads and fixed-width lookbehinds evaluated exactly when an attack is checked (`AssertionTest`, `LookaroundTest`, `LookaroundEvaluationTest`).
+- **Possessive quantifiers and atomic groups** (Python 3.11+) remove backtracking inside them, but not the restarts of `re.search`, and a loop inside them still costs a pass per start (`PossessiveAndAtomicTest`, `FuzzFoundTest`).
+- **Assertions and lookarounds:** `^`, `$`, `\Z` and `\b` with and without MULTILINE; lookaheads and fixed-width lookbehinds evaluated exactly when an attack is checked, and attack prefixes that satisfy a lookbehind (`AssertionTest`, `LookaroundTest`, `LookaroundEvaluationTest`, `JudgeRoundOneTest`).
 - **Flags:** IGNORECASE including Unicode folds (the Kelvin sign folds into `k`, but not under ASCII), DOTALL, MULTILINE, VERBOSE, inline flags (`FlagsTest`).
 - **Unicode:** Arabic-Indic digits match `\d` unless ASCII is set, accented letters match `\w`, astral-plane characters (`UnicodeTest`).
-- **Hostile input to the tool itself:** the empty pattern (valid, safe), whitespace and NUL bytes from stdin kept exactly, a pattern starting with `-`, invalid UTF-8 on stdin or argv, patterns over the size limit, 10,000-character patterns, deeply nested groups, large repeat bounds such as `{1,1000}`, a named pipe or binary file inside a scanned folder (`CommandLineUsageTest`, `CommandLineVerdictTest`, `BudgetTest`, `BoundedRepeatTest`, `tests/test_scan.py`).
-- **The same verdict on any machine:** the analysis budget counts units of work, not seconds (`DeterminismTest`).
+- **Hostile input to the tool itself:** the empty pattern (valid, safe), whitespace and NUL bytes from stdin kept exactly, a pattern starting with `-`, invalid UTF-8 on stdin or argv, patterns over the size limit, a 99,999-character literal, deeply nested groups, `a*` repeated 300 times, large repeat bounds such as `{1,1000}`, a named pipe or binary file inside a scanned folder, regexes pasted with their source notation (`/^(a+)+$/`, `r'...'`, doubled backslashes) (`CommandLineUsageTest`, `CommandLineVerdictTest`, `BudgetTest`, `BoundedRepeatTest`, `SourceNotationTest`, `tests/test_scan.py`).
+- **The tool never hangs itself:** Russ Cox's `(a?){25}a{25}` finishes the whole check, proof and fix search, within its deadlines and says what it could not do (`tests/test_fix.py`, `tests/test_prove.py`).
+- **The same verdict on any machine:** the analysis budget counts units of real work, not seconds (`DeterminismTest`).
 - **Invalid regexes** are answered by `re.compile` itself, with the position: unbalanced parentheses, reversed ranges, nothing to repeat, variable-width lookbehind, bytes patterns, the LOCALE flag on a str pattern (`InvalidPatternTest`).
-- **Real regexes as regressions:** 14 real regexes that an earlier version missed or attacked too weakly (9 from published advisories, 5 from CPython, Django, Markdown, requests and a published fix), each with its source (`BenchRegressionTest`).
-- **Fixes:** every rewrite rule has positive and negative cases, including patterns where no rewrite keeps the meaning and the tool must say so with a counterexample (`tests/test_fix.py`).
+- **Real regexes as regressions:** 14 real regexes that an earlier version missed or attacked too weakly (9 from published advisories, 5 from CPython, Django, Markdown, requests and a published fix), each with its source (`BenchRegressionTest`), and every false verdict the fuzzer below ever found (`FoundByFuzzingTest`).
+- **Fixes:** every rewrite rule has positive and negative cases, including patterns where no rewrite keeps the meaning and the tool must say so with a counterexample; rewrites never reach inside a lookaround body by sampling alone (`tests/test_fix.py`).
+- **The live demo's server:** input limits, plain-sentence errors, the rate limit, and the per-check deadline (`tests/test_web.py`).
+
+## Testing the tester
+
+- **Differential fuzzing** (`python3 -m bench.fuzz`): random patterns with lookarounds, atomic groups and possessive repeats. Every pattern called safe is attacked with generic attacks; every verified fix is re-checked against the original on a fresh, larger sample. The first run (1,200 patterns, 298,976 attacks, 5,218,324 fresh strings for 109 fixes) found no crash and no nondeterminism, but it did find 5 patterns wrongly called safe and 1 wrong fix. All six were fixed at the root and are now regression tests (`FoundByFuzzingTest`). Results: `bench/fuzz.json`.
+- **Mutation testing** (`python3 -m bench.mutation`): the source is changed one operator or constant at a time and the fast tests must catch it. A first sample of 100 mutants scored 0.82; the surviving mutants pointed at untested lines, and each of those now has a test that kills it. Results: `bench/mutation.json`.
 
 ## What it does not handle
 
 - **Backreferences and conditionals** (`\1`, `(?(1)a|b)`) are reported as unsupported, and a pattern containing them is never called safe; pumps elsewhere in the pattern are still found.
 - **Lookarounds whose body contains an atomic group, a backreference or a very large repeat** are assumed to pass; the output says so in a note.
 - **Large bounded repeats** (e.g. `{1,1000}`) are analysed as unbounded, with a note; the measured proof still runs the real pattern.
+- **The static degree is an upper bound.** The proof measures the real growth; some pumps are reported as "unconfirmed" when no attack makes the whole match fail, and they are never used to call a pattern safe.
 - **Analysis budget.** A pattern whose analysis runs out of its work budget is reported as not fully analysed, never as safe.
-- **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists.
+- **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists. The fix search stops after 10 s and says so.
 - **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time, passed through a wrapper function or stored in a lexer's token table is not seen.
-- **CPython only.** The analysis models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
+- **Platforms.** It uses only portable standard-library calls (processes, threads and queues; no `select`), but it has been run on Linux only. It models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
 
 ## Measured against other tools
 
-The table numbers come from `bench/numbers.json`, written by `bash bench/run.sh` (it installs the two comparison tools into `bench/_work/` only; hangproof itself needs nothing); the real-release numbers come from `bench/scan_known.json`. `python3 -m bench.readme_numbers` prints them. Method, noise and failure cases: [bench/METHOD.md](bench/METHOD.md).
+The table numbers come from `bench/numbers.json`, written by `bash bench/run.sh` (it installs the two comparison tools into `bench/_work/` only; hangproof itself needs nothing); the real-release numbers come from `bench/scan_known.json` and `bench/patch_vs_fix.json`. `python3 -m bench.readme_numbers` prints every number below. Method, noise and failure cases: [bench/METHOD.md](bench/METHOD.md).
 
 **The question each tool answers:** given a regex and the way the code calls it, can some input make CPython's `re` take more than 1 second? A tool's attack counts only if the bench, timing it again in a separate process, sees `re` pass 1 second on at most 100,000 characters.
 
-**Development set** (`data/regexes.json`): 413 real regexes that compile in Python, each copied from its cited source (`python3 -m bench.verify_sources` re-fetches every source and finds every literal). 191 come from published ReDoS advisories; the rest are published fixes and regexes from popular Python projects.
+**Development set** (`data/regexes.json`): 413 real regexes that compile in Python, each copied from its cited source. 191 come from published ReDoS advisories; the rest are published fixes and regexes from popular Python projects.
 
 | tool | recall on advisory regexes | precision vs advisory labels | advisory regexes with a measured hang | median seconds per regex |
 |---|---|---|---|---|
-| **hangproof** | 0.963 | 0.763 | 182 | 0.0029 |
-| recheck 4.6.2 | 0.948 | 0.784 | 171 | 0.0177 |
+| **hangproof** | 0.969 | 0.752 | 184 | 0.0027 |
+| recheck 4.6.2 | 0.948 | 0.784 | 171 | 0.0225 |
 | regexploit 1.0.0 | 0.209 | 0.909 | 39 | 0.0003 |
 | safe-regex rule (star height) | 0.482 | 0.487 | 0 | 0.0001 |
 
-- hangproof proved a hang on **182 of 191** advisory regexes; replaying recheck's attacks in Python gave 171. Paired bootstrap of the difference: +0.058 of the 191 (95% CI 0.026 to 0.094, 10,000 resamples).
-- Precision against the published labels looks low for hangproof and recheck because the labels are not the truth for Python: 49 of the regexes labelled safe (23 of 88 published fixes and 26 of 134 regexes from popular Python projects) measurably hang CPython's `re` under the call mode recorded for them, so a tool that flags them is right about Python and still counted wrong (many are JavaScript fixes, or quadratic only under `re.search`). Against measured hangs, hangproof's static verdict has recall 0.996 and precision 0.959.
+- hangproof proved a hang on **184 of 191** advisory regexes; replaying recheck's attacks in Python gave 171. Paired bootstrap of the difference: +0.068 of the 191 (95% CI 0.037 to 0.105). The static recall difference is +0.021 (95% CI 0.005 to 0.042).
+- Precision against the published labels looks low for hangproof and recheck because the labels are not the truth for Python: 49 of the regexes labelled safe (23 of 88 published fixes and 26 of 134 regexes from popular Python projects) measurably hang CPython's `re` under the call mode recorded for them. Against measured hangs, hangproof's static verdict has recall 1.000 and precision 0.947. Those 49 are counted but not named in this public repository: they may be unreported problems in current releases.
 
-**Held-out set** (`data/heldout.json`): 80 regexes, 40 from advisories published 2024 to 2026, collected and labelled by a separate agent that never saw hangproof, committed before hangproof first ran on them, and never used to tune it.
+**Held-out set** (`data/heldout.json`): 80 regexes, 40 from advisories published 2024 to 2026, collected and labelled by a separate agent that never saw hangproof, and committed before hangproof first ran on them. No change to hangproof was made from its rows; the changes since the first run came from judges' hostile inputs and the fuzzer. It has been run on two versions: the first (19 December, 08:37 UTC) had recall 0.850 against recheck's 0.825, a tie.
 
 | tool | recall on advisory regexes | precision vs advisory labels | advisory regexes with a measured hang | median seconds per regex |
 |---|---|---|---|---|
-| **hangproof** | 0.850 | 1.000 | 31 | 0.0016 |
-| recheck 4.6.2 | 0.825 | 1.000 | 32 | 0.0059 |
+| **hangproof** | 0.925 | 1.000 | 35 | 0.0016 |
+| recheck 4.6.2 | 0.825 | 1.000 | 32 | 0.0053 |
 | regexploit 1.0.0 | 0.250 | 1.000 | 3 | 0.0002 |
 | safe-regex rule (star height) | 0.375 | 0.625 | 0 | 0.0001 |
 
-On the held-out set hangproof and recheck are level: both confidence intervals include zero. regexploit, the tool a Python user would `pip install`, proves 3 of 40.
+On the held-out set the static recall difference is +0.1 (95% CI 0.025 to 0.2); for proven hangs (35 against 32) the interval (-0.025 to 0.2) includes zero. regexploit, the tool a Python user would `pip install`, proves 3 of 40.
 
-**Its own claims.** Of the 261 times hangproof printed HANGS (dev and held-out), the bench's independent re-measurement confirmed 260. The one it could not confirm is listed in `numbers.json`: the bench's static pass ran out of analysis budget on it, so the bench had no attack of its own to replay.
+**Its own claims.** All 268 times hangproof printed HANGS (development and held-out), the bench's independent re-measurement confirmed the hang.
 
-**Real releases.** `python3 -m bench.scan_known` downloads 31 old PyPI releases that shipped a published ReDoS regex and runs `hangproof scan` on the unpacked source. It found the advisory regex at its exact file and line in 24, proved 23 of those 24 hangs with a measured run (the 24th is quadratic and reached 0.8 s at the 100,000-character cap), and produced a verified fix for 16. The 7 misses are regexes the scanner cannot see as a literal `re` call (lexer token tables, wrapper functions); the scanner does not follow values across functions, by design. Results: [bench/scan_known.json](bench/scan_known.json).
+**Real releases.** `python3 -m bench.scan_known` downloads 31 old PyPI releases that shipped a published ReDoS regex and runs `hangproof scan` on the unpacked source. It found the advisory regex at its exact file and line in 24, proved all 24 hangs with a measured run, and produced a verified fix for 16. The 7 misses are regexes the scanner cannot see as a literal `re` call (lexer token tables, wrapper functions); the scanner does not follow values across functions, by design. Results: [bench/scan_known.json](bench/scan_known.json).
+
+**The maintainers' patch, or a fix that keeps the meaning.** For the 17 of those advisories whose patch replaced the regex with another regex, `python3 -m bench.patch_vs_fix` compares the published patch and hangproof's fix with the original on the same generated strings. Every published patch was fast on the original attack, and 14 of 17 changed what the regex matches (sometimes on purpose: nltk's patch, for example, escapes a dot that was meant to be literal). hangproof verified a fix for 11 of them; on strings it had never seen, 0 of those 11 changed a single result, and all ran the original attack in under 10 ms. Results: [bench/patch_vs_fix.json](bench/patch_vs_fix.json).
 
 ## How it works, and why
 
 ```
 pattern ─► syntax ─► nfa ─► ambiguity ─► prove ─► fix/ ─► report
-           CPython's  position  EDA / IDA   child-process  rewrite, verify,  text / JSON
+           CPython's  position  EDA / IDA   child-process  rewrite, verify,  text / JSON / diff
            own parser automaton pumps,      timing of re   re-analyse
                                 attacks
 ```
 
 - **Analyse what CPython runs, not what you typed.** `syntax.py` parses with `re._parser`, the parser `re.compile` itself uses. It rewrites patterns before matching: `(a|a)*` becomes `a(?:|)` inside the loop, and `(\d|\w)+` becomes the single class `[\d\w]+`. A tool that reads the pattern text, or that follows JavaScript's semantics, gets these cases wrong in both directions: the first hangs Python in seconds on under 30 characters, the second is linear in Python. Relying on a private module is a deliberate trade: it is the only exact source of truth, it has had its current name since 3.11 (it was `sre_parse` before), and the test suite pins the behaviour we rely on.
-- **Find the attack, not just a smell.** `nfa.py` builds a position automaton whose edges count distinct parse paths; `views.py`, `attacks.py` and `ambiguity.py` look for the two structures that make a backtracking engine blow up (Weideman et al., 2016): two different loops through the same state on the same word (exponential, EDA) and a chain of k loops that can trade characters (polynomial of degree k, IDA). They then build a prefix that reaches the loop, the pump, and a suffix that makes the overall match fail so the engine has to try every path. Each candidate attack is re-simulated with the assertions and lookarounds evaluated exactly (except the lookarounds listed under limits) before it is reported.
-- **The call mode changes the answer.** `re.search` retries from every start position, `re.match` and `re.fullmatch` do not, and `match` stops at the first accepting state while `fullmatch` cannot. The same pattern can be linear under one and exponential under another, so every verdict names its mode, and `scan` works out the mode from the call site.
-- **The same answer on every machine.** The analysis budget counts units of work (states explored, characters simulated), not seconds, so a slow laptop gets the same verdict as a fast one; a 10-second wall-clock safety net is reported separately if it ever fires.
-- **Measure before claiming.** `prove.py` runs the attack in a separate interpreter (`python -I`) and kills it at a hard deadline, so a runaway match can never hang hangproof itself. It grows the input (pump by pump for exponential, doubling for polynomial, bisecting back when a run overshoots) until a completed run passes the budget, and fits the growth from the measured times.
-- **A fix is a claim too.** `fix/` first tries rewrites that preserve meaning by construction (each rule's docstring holds the argument) and an atomic group last, then checks every candidate anyway: the attack must now run in under 10 ms, and the original and the rewrite must agree on match, span and group spans for thousands of generated strings (seeded, so reproducible). A rewrite that disagrees is shown as a candidate with the shortest counterexample, never as a fix. The rewrite is analysed again and the remaining worst case is reported.
+- **Find the attack, not just a smell.** `nfa.py` builds a position automaton whose edges count distinct parse paths; `views.py`, `attacks.py` and `ambiguity.py` look for the two structures that make a backtracking engine blow up (Weideman et al., 2016): two different loops through the same state on the same word (exponential, EDA) and a chain of k loops that can trade characters (polynomial of degree k, IDA). They then build a prefix that reaches the loop (satisfying any lookbehind on the way), the pump, and a suffix that makes the overall match fail so the engine has to try every path. Each candidate attack is re-simulated with the assertions and lookarounds evaluated exactly (except the lookarounds listed under limits) before it is reported.
+- **The call mode changes the answer.** `re.search` retries from every start position, `re.match` and `re.fullmatch` do not, and `match` stops at the first accepting state while `fullmatch` cannot. CPython also tries alternatives in order. The same pattern can be linear under one mode and exponential under another, so every verdict names its mode, and `scan` works out the mode from the call site.
+- **The same answer on every machine.** The analysis budget counts units of real work (edges examined, states built, characters simulated), not seconds, so a slow laptop gets the same verdict as a fast one; a 10-second wall-clock safety net is reported separately if it ever fires.
+- **Measure before claiming, and never hang.** `prove.py` runs the attack in a separate interpreter (`python -I`) read through a thread and a queue, and kills it at a hard per-run limit, so a runaway match can never hang hangproof itself. It grows the input (pump by pump for exponential, doubling for polynomial, bisecting back when a run overshoots) until a completed run passes the budget, and fits the growth from the measured times. The whole proof stops after 60 s and the fix search after 10 s; the report says when a limit cut something short.
+- **A fix is a claim too.** `fix/` first tries rewrites that preserve meaning by construction (each rule's docstring holds the argument) and an atomic group last, never inside a lookaround, then checks every candidate anyway: the attack must now run in under 10 ms, and the original and the rewrite must agree on match, span and group spans for thousands of generated strings (seeded, so reproducible). A rewrite that disagrees is shown as a rejected candidate with the shortest counterexample, never as a fix. The rewrite is analysed again and the remaining worst case is reported.
 
 ## How AI tools were used
 
-Built by AI agents (Claude) run by Touko Ursin, during the event window (18 to 21 December 2026). Agents wrote the code, the tests and the dataset collection under a written design contract (module boundaries, the result model, and the rule that no verdict is printed without a measurement), and separate agents fact-checked this README against the code, the tests and the cited sources before submission. Every regex in `data/` was copied from its cited source, and `python3 -m bench.verify_sources` re-fetches every source and finds it there (all 423 development rows verbatim; 71 of the 80 held-out rows verbatim and the other 9 after undoing string-literal escaping or joining adjacent string pieces, as documented in `bench/METHOD.md`). The held-out set was collected by a separate agent before hangproof first ran on it.
+Built by AI agents (Claude) run by Touko Ursin, during the event window (18 to 21 December 2026). Agents wrote the code, the tests and the dataset collection under a written design contract (module boundaries, the result model, and the rule that no verdict is printed without a measurement). Separate agents, which had not written the code, acted as hostile testers: they fact-checked this README against the code, the tests and the cited sources, typed 30 regexes a real user would paste into the live demo, and wrote the fuzzer and mutation tester above. Every regex in `data/` was copied from its cited source, and `python3 -m bench.verify_sources` re-fetches every source and finds it there (all 423 development rows verbatim; 71 of the 80 held-out rows verbatim and the other 9 after undoing string-literal escaping or joining adjacent string pieces, as documented in `bench/METHOD.md`).
 
 ## Layout
 
 ```
-hangproof/   the tool: syntax, nfa, paths, views, alphabet, attacks, ambiguity (analysis); prove; fix/ (rules, writer, verify); scan; report; api; __main__
+hangproof/   the tool: syntax, nfa, paths, views, alphabet, attacks, ambiguity (analysis); prove; fix/ (rules, writer, verify); scan; diff; notation; report; api; __main__
 tests/       unittest suite (one command, above)
 data/        regexes.json (development set) and heldout.json, every row with its source URL
-bench/       run.sh, bench.py, scan_known.py, METHOD.md, numbers.json, scan_known.json
-web/         the live demo (standard library http.server) and its page
+bench/       run.sh, bench.py, scan_known.py, patch_vs_fix.py, fuzz.py, mutation.py, METHOD.md and their JSON results
+web/         the live demo (standard library http.server, one process group per check) and its page
 docs/        the demo outputs shown above and the submission text
 ```
 
