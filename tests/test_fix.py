@@ -324,7 +324,6 @@ VERIFIED = [
     (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*\w+))*$"),
     (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(?>(a(?:|a)))+$"),
     (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(?>(\d+))*$"),
-    (r"^(x+x+)+y$", 0, "match", ("", "x", "!"), r"^(?>(x+x+))+y$"),
     (r"(.+?)\((.*)\)", re.S, "match", ("x", "(", ""), r"(.[^\(]*+)\((.*)\)"),
 ]
 
@@ -525,6 +524,15 @@ class SuggestTest(unittest.TestCase):
                 self.assertLess(fix.attack_seconds_after, FAST_S)
                 self.assertIsNone(fix.counterexample)
                 self.assertTrue(fix.residual)
+
+    def test_too_slow_an_original_leaves_a_rewrite_unverified(self):
+        # (x+x+)+ is exponential on the very x-runs its test strings are made
+        # of; with a quarter of them unanswered there is too little evidence
+        # for the atomic rewrite, which is what the fix must say.
+        fix = suggest(r"^(x+x+)+y$", 0, "match", [pump("", "x", "!")], samples=TEST_SAMPLES)
+        self.assertIsNotNone(fix)
+        self.assertFalse(fix.verified)
+        self.assertIn("gave no answer", fix.how)
 
     def test_meaning_changing_rewrite_is_never_called_verified(self):
         for pattern, flags, mode, (prefix, repeated, suffix) in DISAGREEING:

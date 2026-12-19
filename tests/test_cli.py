@@ -343,6 +343,14 @@ class TextReportTest(unittest.TestCase):
         document = report.result_to_json(a_result(Verdict.HANGS_PROVEN, proof=stopped))
         self.assertTrue(document["proof"]["stopped"])
 
+    def test_unanalysed_constructs_are_listed_even_beside_a_measured_hang(self):
+        result = a_result(Verdict.HANGS_PROVEN, proof=PROVEN, unsupported=("backreference \\1",))
+        self.assertIn("limits   not analysed: backreference \\1 (a hang elsewhere was still "
+                      "measured)", report.render_text(result, width=100))
+        unsupported = a_result(Verdict.UNSUPPORTED, pumps=(), unsupported=("conditional",))
+        self.assertIn("limits   not analysed: conditional\n",
+                      report.render_text(unsupported, width=100))
+
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]
         self.assertEqual(

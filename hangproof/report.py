@@ -250,9 +250,22 @@ def _evidence_lines(result: Result, width: int) -> list[str]:
         lines += _labelled("fix", _fix_rows(result.fix, width - _LABEL_WIDTH))
     elif result.fix:
         lines += _labelled("rejected", _rejected_rows(result.fix, width - _LABEL_WIDTH))
+    lines += _labelled("limits", _unsupported_rows(result))
     for note in result.notes:
         lines += _labelled("note", [note])
     return lines
+
+
+def _unsupported_rows(result: Result) -> list[str]:
+    """One row per construct the analysis skipped, under any verdict.
+
+    A hang found elsewhere in the pattern does not cover the skipped part,
+    which may hide a worse one; the reader must see both.
+    """
+    elsewhere = {Verdict.HANGS_PROVEN: " (a hang elsewhere was still measured)",
+                 Verdict.CAN_HANG: " (a hang elsewhere was still found)"}
+    suffix = elsewhere.get(result.verdict, "")
+    return [f"not analysed: {construct}{suffix}" for construct in result.unsupported]
 
 
 def _labelled(label: str, rows: list[str]) -> list[str]:
