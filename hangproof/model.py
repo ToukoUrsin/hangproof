@@ -1,0 +1,64 @@
+"""Result types shared by every stage of the analysis.
+
+They are frozen dataclasses so a Result can be hashed, compared in tests and
+serialised to JSON without any stage mutating another stage's output.
+"""
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass, field
+
+
+class Verdict(str, enum.Enum):
+    SAFE = "safe"
+    CAN_HANG = "can-hang"            # static finding; no measured proof (yet)
+    HANGS_PROVEN = "hangs-proven"    # a measured run in CPython's re passed the time budget
+    UNSUPPORTED = "unsupported"      # a construct we cannot analyse soundly (named in Result.unsupported)
+    INVALID = "invalid"              # not a valid Python regular expression
+
+
+@dataclass(frozen=True)
+class Pump:
+    kind: str                 # "exponential" or "polynomial"
+    degree: int | None        # polynomial degree k (time ~ n^k); None for exponential
+    prefix: str
+    pump: str
+    suffix: str
+    where: str                # human-readable location in the pattern
+
+    def attack(self, n: int) -> str:
+        return self.prefix + self.pump * n + self.suffix
+
+
+@dataclass(frozen=True)
+class Proof:
+    call: str                                  # e.g. "re.search"
+    curve: tuple[tuple[int, float], ...]       # (input length in chars, seconds)
+    proven: bool
+    growth: str                                # e.g. "x2.0 per +2 chars" or "~n^3.8"
+
+
+@dataclass(frozen=True)
+class Fix:
+    pattern: str
+    how: str
+    attack_seconds_after: float
+    agreed: int
+    disagreed: int
+
+    @property
+    def verified(self) -> bool:
+        return self.disagreed == 0 and self.agreed > 0
+
+
+@dataclass(frozen=True)
+class Result:
+    pattern: str
+    flags: int
+    mode: str
+    verdict: Verdict
+    pumps: tuple[Pump, ...] = ()
+    proof: Proof | None = None
+    fix: Fix | None = None
+    unsupported: tuple[str, ...] = ()
+    notes: tuple[str, ...] = field(default_factory=tuple)
