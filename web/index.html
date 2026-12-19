@@ -168,6 +168,7 @@ function growTextarea() {
 
 function reproduceLine(r) {
   const pump = r.pumps[0];
+  if (pump.kind === "finite") return "import re\nP = " + pyRepr(r.pattern) + "\n" + r.proof.call + "(P, " + pyRepr(pump.prefix + pump.suffix) + ")";
   const last = r.proof.curve[r.proof.curve.length - 1];
   const n = Math.max(1, Math.round((last[0] - pump.prefix.length - pump.suffix.length) / pump.pump.length));
   const parts = [];
@@ -215,7 +216,9 @@ function setSub(r) {
   const sub = $("sub");
   sub.textContent = "";
   if (r.verdict === "hangs-proven") {
-    const growth = r.pumps[0].kind === "exponential"
+    const growth = r.pumps[0].kind === "finite"
+      ? "A fixed input: the work grows with the size of the pattern, not the input."
+      : r.pumps[0].kind === "exponential"
       ? "Time grows " + r.proof.growth.replace(/^x/, "×").replace(" chars", " characters") + " (exponential backtracking)."
       : "Time grows like n^" + r.pumps[0].degree + " (polynomial backtracking; measured " + r.proof.growth.replace("~", "") + ").";
     sub.append(growth + " The culprit: ");
