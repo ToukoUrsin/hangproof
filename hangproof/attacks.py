@@ -309,9 +309,20 @@ class AttackBuilder:
             if alive is None:
                 continue
             for ending in self._endings_cheapest_first(view, alive, body):
-                if not self._succeeds_from(view, alive, body, ending):
+                if (not self._succeeds_from(view, alive, body, ending)
+                        and not self._succeeds_anywhere(view, position, lead + prefix,
+                                                        body + ending)):
                     return Attack(lead + prefix, ending)
         return None
+
+    def _succeeds_anywhere(self, view: View, position: int, prefix: str, subject: str) -> bool:
+        r"""Does a run succeed somewhere on the whole subject? The check from the
+        positions alive after the pumps cannot see a success at an earlier
+        start that a lookahead decides only by reading the ending: (?=b+\W)
+        matches at the first start once the ending is "!"."""
+        runs, start = self._runs_from(view, position, prefix)
+        alive = self._run(view, set(runs), subject, start, len(subject), self._anywhere(view))
+        return alive is None or view.accepts(alive, subject, len(subject))
 
     def _leads_cheapest_first(self, view: View):
         """No lead first: it is almost always enough, and the full list of
