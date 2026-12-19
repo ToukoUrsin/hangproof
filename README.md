@@ -11,11 +11,11 @@ git clone https://github.com/ToukoUrsin/hangproof && cd hangproof
 python3 -m hangproof demo cloudflare
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.60 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
+Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.54 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.60 s on a 513-character input (polynomial, degree 4)
+HANGS: re.search took 3.54 s on a 513-character input (polynomial, degree 4)
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
 attack   re.search(P, '"' * 512 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
@@ -26,40 +26,45 @@ curve        chars        time
                 17     0.04 ms
                 33     0.19 ms
                 65        2 ms
-               129       18 ms
-               257      247 ms
-               513      3.60 s  <- hang
-growth   ~n^3.6
+               129       17 ms
+               257      244 ms
+               513      3.54 s  <- hang
+growth   ~n^3.7
 fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)'''
-         1. collapsed: .*.*
-         2. search starts only where a run of the leading repeat begins: (?<!["'\]\}\\\d`\-\+]) b...
+         1. adjacent repeats: .*.* -> .*
+         2. search start: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|mat...
          3. possessive: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)...
-         evidence: the attack now runs in 0.02 ms; same result as the original on all 5,968 test strings
-         residual worst case: polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars): defuses this attack, still not linear
+         4. possessive: \)* -> \)*+
+         ... 3 more steps (--json has every step)
+         evidence: the attack now runs in 0.02 ms; same result as the original on all 5,973 test strings
+         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split
+         not a drop-in for: a search from a later pos
+         residual worst case: static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted: defuses this attack, still not linear
 ```
 
 Your own pattern (exit code 1 means it can hang; `--json` for machines):
 
 ```
 $ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
-HANGS: re.fullmatch took 1.17 s on a 25-character input (exponential)
+HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
 pattern  P = r'^(\w+\s?)*$'
 attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
 where    (\w+\s?)*
 curve        chars        time
                ...  (15 shorter inputs not shown)
                 18        9 ms
-                19       18 ms
-                20       37 ms
-                21       73 ms
-                22      146 ms
-                23      294 ms
-                24      588 ms
-                25      1.17 s  <- hang
+                19       22 ms
+                20       40 ms
+                21       75 ms
+                22      172 ms
+                23      318 ms
+                24      579 ms
+                25      1.16 s  <- hang
 growth   x2.0 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
-         1. atomic group: (\w+\s?)*
+         1. atomic group: (\w+\s?)* -> (?>(\w+\s?))*
          evidence: the attack now runs in < 0.01 ms; same result as the original on all 5,000 test strings
+         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split, a search from a later pos
          residual worst case: safe
 ```
 
@@ -99,7 +104,7 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 python3 -m unittest discover -s tests
 ```
 
-One command, standard library only, about 440 tests in two to three minutes. Exit codes of the CLI: 0 safe, 1 can hang, 2 usage error or invalid pattern, 3 not fully analysed.
+One command, standard library only, about 480 tests in three to four minutes. Exit codes of the CLI: 0 safe, 1 can hang, 2 usage error or invalid pattern, 3 not fully analysed.
 
 ## Edge cases, named and tested
 
@@ -148,30 +153,30 @@ The table numbers come from `bench/numbers.json`, written by `bash bench/run.sh`
 
 | tool | recall on advisory regexes | precision vs advisory labels | advisory regexes with a measured hang | median seconds per regex |
 |---|---|---|---|---|
-| **hangproof** | 0.969 | 0.752 | 184 | 0.0027 |
-| recheck 4.6.2 | 0.948 | 0.784 | 171 | 0.0225 |
+| **hangproof** | 0.969 | 0.752 | 184 | 0.0029 |
+| recheck 4.6.2 | 0.948 | 0.784 | 171 | 0.0237 |
 | regexploit 1.0.0 | 0.209 | 0.909 | 39 | 0.0003 |
 | safe-regex rule (star height) | 0.482 | 0.487 | 0 | 0.0001 |
 
 - hangproof proved a hang on **184 of 191** advisory regexes; replaying recheck's attacks in Python gave 171. Paired bootstrap of the difference: +0.068 of the 191 (95% CI 0.037 to 0.105). The static recall difference is +0.021 (95% CI 0.005 to 0.042).
 - Precision against the published labels looks low for hangproof and recheck because the labels are not the truth for Python: 49 of the regexes labelled safe (23 of 88 published fixes and 26 of 134 regexes from popular Python projects) measurably hang CPython's `re` under the call mode recorded for them. Against measured hangs, hangproof's static verdict has recall 1.000 and precision 0.947. Those 49 are counted but not named in this public repository: they may be unreported problems in current releases.
 
-**Held-out set** (`data/heldout.json`): 80 regexes, 40 from advisories published 2024 to 2026, collected and labelled by a separate agent that never saw hangproof, and committed before hangproof first ran on them. No change to hangproof was made from its rows; the changes since the first run came from judges' hostile inputs and the fuzzer. It has been run on two versions: the first (19 December, 08:37 UTC) had recall 0.850 against recheck's 0.825, a tie.
+**Held-out set** (`data/heldout.json`): 80 regexes, 40 from advisories published 2024 to 2026, collected and labelled by a separate agent that never saw hangproof, and committed before hangproof first ran on them. No change to hangproof was made from its rows; the changes since the first run came from judges' hostile inputs and the fuzzer. It has been run on three versions of hangproof on 19 December; the first had static recall 0.850 against recheck's 0.825.
 
 | tool | recall on advisory regexes | precision vs advisory labels | advisory regexes with a measured hang | median seconds per regex |
 |---|---|---|---|---|
-| **hangproof** | 0.925 | 1.000 | 35 | 0.0016 |
-| recheck 4.6.2 | 0.825 | 1.000 | 32 | 0.0053 |
+| **hangproof** | 0.900 | 1.000 | 34 | 0.0016 |
+| recheck 4.6.2 | 0.825 | 1.000 | 32 | 0.0056 |
 | regexploit 1.0.0 | 0.250 | 1.000 | 3 | 0.0002 |
 | safe-regex rule (star height) | 0.375 | 0.625 | 0 | 0.0001 |
 
-On the held-out set the static recall difference is +0.1 (95% CI 0.025 to 0.2); for proven hangs (35 against 32) the interval (-0.025 to 0.2) includes zero. regexploit, the tool a Python user would `pip install`, proves 3 of 40.
+On the held-out set hangproof's static recall is 0.9 against recheck's 0.825 and it proves 34 hangs against 32, but with 40 regexes neither difference is clear: the 95% intervals are 0 to 0.175 and -0.05 to 0.15. regexploit, the tool a Python user would `pip install`, proves 3 of 40.
 
-**Where Python is not JavaScript.** recheck reasons with JavaScript's semantics; CPython compiles some patterns differently. `python3 -m bench.python_only` runs 13 constructs whose verdict depends on that, each timed in CPython (table in [bench/METHOD.md](bench/METHOD.md)): hangproof was right and recheck wrong on 6 (for example `^(\d|\w)+$` is linear in Python because the two alternatives are merged into one class, and `^(?:\u212ab|kb)+$` under IGNORECASE hangs because Python folds the Kelvin sign into `k`), recheck gave no verdict on 4 (possessive quantifiers and atomic groups, which JavaScript lacks), both were right on 3, and recheck was right where hangproof was wrong on none. Across the published-vulnerable rows of both datasets where the two tools disagree, hangproof was right for CPython on 17 and recheck on 2 (1 both wrong). Results: [bench/python_only.json](bench/python_only.json).
+**Where Python is not JavaScript.** recheck reasons with JavaScript's semantics; CPython compiles some patterns differently. `python3 -m bench.python_only` runs 13 constructs whose verdict depends on that, each timed in CPython (table in [bench/METHOD.md](bench/METHOD.md)): hangproof was right and recheck wrong on 6 (for example `^(\d|\w)+$` is linear in Python because the two alternatives are merged into one class, and `^(?:\u212ab|kb)+$` under IGNORECASE hangs because Python folds the Kelvin sign into `k`), recheck gave no verdict on 4 (possessive quantifiers and atomic groups, which JavaScript lacks), both were right on 3, and recheck was right where hangproof was wrong on none. Across the published-vulnerable rows of both datasets where the two tools disagree, hangproof was right for CPython on 16 and recheck on 2 (1 both wrong). Results: [bench/python_only.json](bench/python_only.json).
 
-**Its own claims.** All 268 times hangproof printed HANGS (development and held-out), the bench's independent re-measurement confirmed the hang.
+**Its own claims.** All 267 times hangproof printed HANGS (development and held-out), the bench's independent re-measurement confirmed the hang.
 
-**Real releases.** `python3 -m bench.scan_known` downloads 31 old PyPI releases that shipped a published ReDoS regex and runs `hangproof scan` on the unpacked source. It found the advisory regex at its exact file and line in 24, proved all 24 hangs with a measured run, and produced a verified fix for 16. The 7 misses are regexes the scanner cannot see as a literal `re` call (lexer token tables, wrapper functions); the scanner does not follow values across functions, by design. Results: [bench/scan_known.json](bench/scan_known.json).
+**Real releases.** `python3 -m bench.scan_known` downloads 31 old PyPI releases that shipped a published ReDoS regex and runs `hangproof scan` on the unpacked source. It found the advisory regex at its exact file and line in 24, proved all 24 hangs with a measured run, and produced a verified fix for 14. The 7 misses are regexes the scanner cannot see as a literal `re` call (lexer token tables, wrapper functions); the scanner does not follow values across functions, by design. Results: [bench/scan_known.json](bench/scan_known.json).
 
 **The maintainers' patch, or a fix that keeps the meaning.** For the 17 of those advisories whose patch replaced the regex with another regex, `python3 -m bench.patch_vs_fix` compares the published patch and hangproof's fix with the original on the same generated strings. 14 of 17 published patches changed what the regex matches (sometimes on purpose: nltk's patch, for example, escapes a dot that was meant to be literal). hangproof verified a fix for 11 of them; on strings it had never seen, 0 of those 11 changed a single result, and all ran the original attack in under 10 ms. Results: [bench/patch_vs_fix.json](bench/patch_vs_fix.json).
 
