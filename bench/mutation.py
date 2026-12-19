@@ -44,10 +44,10 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGETS = ("hangproof/*.py", "hangproof/fix/**/*.py")
 MUTATION_SEED = 20261219
 
-# The tests that exercise the analysis, the proof, the fixer, the scanner and
-# the command line, and finish in seconds.
+# The tests that exercise the analysis, the proof, the fixer, the scanner, the
+# scan --diff rewriter and the command line, and finish in seconds.
 FAST_MODULES = ("tests.test_model", "tests.test_engine", "tests.test_fix", "tests.test_prove",
-                "tests.test_scan", "tests.test_cli")
+                "tests.test_scan", "tests.test_diff", "tests.test_cli")
 # Left out because each takes a second or more (measured on 2 vCPU,
 # 2026-12-19): most time CPython's re on a real hang or wait out a deadline.
 # The analysis and the fixer they reach are covered by the fast tests of the

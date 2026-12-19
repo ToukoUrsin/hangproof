@@ -503,7 +503,7 @@ an if/while condition negated or a not removed, a return value replaced by None,
 a function replaced by pass. The sample is drawn uniformly from every possible mutant in
 hangproof/*.py and hangproof/fix/**/*.py. Each mutant runs in its own copy of the checkout (the
 source files of the checkout are never written) against the fast tests: tests/test_model,
-test_engine, test_fix, test_prove, test_scan and test_cli, minus the slow tests listed in
+test_engine, test_fix, test_prove, test_scan, test_diff and test_cli, minus the slow tests listed in
 bench/mutation.py (each spends a second or more timing a real hang or waiting out a deadline). A
 mutant is killed when any test fails or the run passes three times the unmutated run's time.
 
