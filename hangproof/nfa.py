@@ -43,18 +43,32 @@ LOOKAROUND_KINDS = ("lookahead", "lookbehind")
 SEARCH_SCAN = "the search scan (re.search tries every start: an implicit (?s:.)*? in front)"
 
 class BudgetExceeded(Exception):
-    """The analysis ran out of time or size; nothing may be claimed safe."""
+    """The analysis ran out of work, size or time; nothing may be claimed safe.
+    The argument says which: "work", "size" or "time"."""
 
 
 class Budget:
-    """One wall-clock deadline shared by every stage, so that no input can make
-    the analyser itself hang: a ReDoS checker that hangs is the worst bug."""
+    """How much the analysis may do, shared by every stage.
 
-    def __init__(self, seconds: float) -> None:
-        self.deadline = time.monotonic() + seconds
+    The limit counts units of work (a state explored, a character simulated),
+    not seconds: the same pattern then gets the same verdict on a fast desktop
+    and on a laptop on battery, which a wall-clock budget cannot promise. A
+    much larger wall-clock cap stays as a safety net, so that no input can
+    make the analyser itself hang (a ReDoS checker that hangs is the worst
+    bug); reaching it is reported apart, because it depends on the machine."""
+
+    def __init__(self, work_limit: int, seconds_cap: float) -> None:
+        self.work_limit = work_limit
+        self.used = 0
+        self._deadline = time.monotonic() + seconds_cap
 
     def check(self) -> None:
-        if time.monotonic() > self.deadline:
+        """Spend one unit of work."""
+        self.used += 1
+        if self.used > self.work_limit:
+            raise BudgetExceeded("work")
+        # reading the clock on every unit would cost more than the unit itself
+        if self.used % 256 == 0 and time.monotonic() > self._deadline:
             raise BudgetExceeded("time")
 
 

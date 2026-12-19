@@ -168,7 +168,7 @@ class AttackBuilder:
                 if y in allowed and positions[y].mask and (y == target or y not in self.top_view.dead):
                     yield positions[y].mask, y
 
-        path = shortest_path(START, target, neighbours, len(positions) + 1)
+        path = shortest_path(START, target, neighbours, len(positions) + 1, self.budget)
         return None if path is None else self.spell(path)
 
     def _failing_attack(self, view: View, position: int, prefix: str,

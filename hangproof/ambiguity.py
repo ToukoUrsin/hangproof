@@ -38,11 +38,16 @@ from .model import Pump
 from .nfa import NFA, START, TOP_SCOPE, Budget, BudgetExceeded, build
 from .views import View, components, shortest_path
 
-__all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED"]
+__all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
 
 MODES = ("search", "match", "fullmatch")
-DEFAULT_BUDGET_S = 1.0
+# Calibrated on the development set (data/regexes.json): every regex there
+# finishes within it in all three modes, and it costs about a second on a
+# 2.6 GHz core. The unit is one state explored or one character simulated.
+DEFAULT_WORK_LIMIT = 1_000_000_000
+TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"
+TIME_SAFETY_NET = "analysis stopped by the time safety net"
 MAX_PRODUCT_STATES = 100_000
 MAX_LINK_SEARCH_STATES = 5_000
 MAX_LINK_CANDIDATES = 8
@@ -67,38 +72,47 @@ class Analysis:
 
 
 def analyse(pattern: str, flags: int = 0, mode: str = "search",
-            budget_s: float = DEFAULT_BUDGET_S) -> Analysis:
+            work_limit: int = DEFAULT_WORK_LIMIT,
+            time_cap_s: float = TIME_SAFETY_NET_S) -> Analysis:
     """Can re.<mode>(pattern, s, flags) backtrack super-linearly in len(s)?
 
-    Raises syntax.InvalidPattern for anything re.compile rejects. Never takes
-    much longer than budget_s: past it the analysis stops, keeps the pumps
-    found so far and reports BUDGET_EXCEEDED as unsupported, so the pattern
-    is not called safe.
+    Raises syntax.InvalidPattern for anything re.compile rejects. Past
+    work_limit units of work the analysis stops, keeps the pumps found so far
+    and reports BUDGET_EXCEEDED as unsupported, so the pattern is not called
+    safe; the verdict is the same on any machine. Past time_cap_s seconds it
+    stops the same way but reports TIME_SAFETY_NET, the one outcome that
+    depends on the machine.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
-    budget = Budget(budget_s)
+    budget = Budget(work_limit, time_cap_s)
     try:
         parsed = syntax.parse(pattern, flags)
     except RecursionError:
-        return _unfinished((), (), ())
+        return _unfinished((), (), (), BUDGET_EXCEEDED)
     finder = None
     try:
         automaton = build(parsed, mode == "search", budget)
         finder = _PumpFinder(automaton, mode, budget)
         finder.run()
-    except (BudgetExceeded, RecursionError):
+    except (BudgetExceeded, RecursionError) as stop:
         found = finder.pumps if finder else []
         notes = parsed.notes + (finder.automaton.notes + tuple(finder.notes) if finder else ())
-        return _unfinished(found, parsed.unsupported, notes)
+        reason = TIME_SAFETY_NET if stop.args == ("time",) else BUDGET_EXCEEDED
+        return _unfinished(found, parsed.unsupported, notes, reason)
     notes = parsed.notes + automaton.notes + tuple(finder.notes)
     return Analysis(_steepest_first(finder.pumps), parsed.unsupported, _unique(notes))
 
 
-def _unfinished(pumps, unsupported, notes) -> Analysis:
-    explanation = (f"{BUDGET_EXCEEDED}: the pattern is too large or too nested to finish "
-                   f"in time; pumps found so far are kept, but it is not called safe")
-    return Analysis(_steepest_first(pumps), _unique(tuple(unsupported) + (BUDGET_EXCEEDED,)),
+def _unfinished(pumps, unsupported, notes, reason: str) -> Analysis:
+    if reason == TIME_SAFETY_NET:
+        explanation = (f"{TIME_SAFETY_NET} ({TIME_SAFETY_NET_S:g} s): this machine was too "
+                       f"slow to finish; pumps found so far are kept, but it is not called safe")
+    else:
+        explanation = (f"{BUDGET_EXCEEDED}: the pattern is too large or too nested to finish "
+                       f"within the work limit; pumps found so far are kept, but it is not "
+                       f"called safe")
+    return Analysis(_steepest_first(pumps), _unique(tuple(unsupported) + (reason,)),
                     _unique(tuple(notes) + (explanation,)))
 
 
@@ -208,7 +222,7 @@ class _PumpFinder:
             return ((mask, nxt) for mask, nxt, _ in graph[state] if nxt in members)
 
         def path(source, goal):
-            return shortest_path(source, goal, inside, len(members) + 1)
+            return shortest_path(source, goal, inside, len(members) + 1, self.budget)
 
         for state in diagonal:
             for mask, nxt, twin in graph[state]:
@@ -281,7 +295,7 @@ class _PumpFinder:
                 self.budget.check()
                 word = shortest_path((p, p, r), (p, r, r),
                                       lambda s: ((m, n) for m, n, _ in view.successors(s)),
-                                      MAX_LINK_SEARCH_STATES)
+                                      MAX_LINK_SEARCH_STATES, self.budget)
                 if word:
                     links[i, j] = word
                     break

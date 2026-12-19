@@ -119,6 +119,35 @@ Per dataset and per tool:
   interval from a paired bootstrap: 10,000 resamples of the rows with replacement (seed 20261219),
   percentile method. Pairing keeps both tools on the same resampled rows.
 
+## How to read the numbers
+
+python3 -m bench.readme_numbers prints every number the README quotes, read from the committed
+bench/numbers.json; nothing in it re-measures.
+
+- **recall**: of the regexes published as vulnerable, the share the tool flags. An abstention
+  counts as a miss.
+- **precision**: of the regexes the tool flags, the share published as vulnerable. Against the
+  development set this is a pessimistic number. "Safe as published" covers two kinds of row,
+  published fixes and project regexes with no advisory, and neither kind is proved safe. In the
+  committed run, 23 of the 88 published fixes and 26 of the 134 project regexes that compile
+  still made CPython's re run for at least 1 s on some tool's attack. A tool that flags those is
+  right about Python, yet each one counts as a false positive here.
+- **proven**: published-vulnerable regexes on which the tool's own attack, grown and timed by the
+  bench, made re run for at least 1 s. **proven recall** is that count divided by all
+  published-vulnerable regexes. It is the strictest number: a static flag earns nothing here
+  without a measured hang.
+- **valid**: of the regexes where the tool offered an attack, the share whose attack hung. This
+  is witness validity: how often the tool's evidence holds up.
+- **measured hang**: the second ground truth. A regex counts as hanging when any tool's attack
+  of at most 100,000 characters made CPython's re run for at least 1 s under the row's call mode.
+  This is a lower bound, because "no measured hang" only means no tool found one.
+  static_vs_measured scores each tool against this truth; clear_but_measured_hang lists the
+  regexes a tool called clear that some attack did hang.
+- **recall difference**: hangproof minus the best baseline, with a 95% paired-bootstrap interval.
+  An interval that contains 0 is not evidence of a difference.
+- **median chars / median s**: the median length of the hanging attacks (shorter is a stronger
+  witness), and the median time of the static analysis.
+
 ## The baselines
 
 - **regexploit** 1.0.0 (Doyensec, pip). Parses with CPython's sre_parse, so it reads Python
@@ -163,40 +192,58 @@ Per dataset and per tool:
 
 ## Where hangproof fails
 
-numbers.json lets anyone list each failure: per tool, clear_but_measured_hang (it said clear,
-another tool's attack hung the regex), static_vs_measured.fp (flagged, no attack ever hung it),
-abstentions in the per-regex rows, and hangproof_claims.unconfirmed_ids. In the development run of
-2026-12-19 on the tool as it was then (bench/_work, not committed), every one of hangproof's
-HANGS_PROVEN claims was confirmed by the bench, and the failures fell into these classes:
+These come from the committed bench/numbers.json (2026-12-19, both datasets, the frozen tool).
+Each list can be rebuilt from that file: per tool, clear_but_measured_hang;
+static_vs_measured.fp (flagged, but no tool's attack hung it); the abstentions in the per-regex
+rows; and hangproof_claims.unconfirmed_ids.
 
-- **Said clear, but another tool's attack hangs CPython.** A handful of regexes where hangproof
-  argued a pump away ("re.search succeeds before reaching the pump", "dropped the pump ... with
-  assertions evaluated") while recheck's attack, regrown in Python, ran past 1 s: e.g.
-  octokit-request-error, sshpk-sshkey-re-cve-2018-3737, pacote-add-git-sha-cve-2026-9496,
-  django-plural-forms-re, cpython-doctest-exception-re. This is the error that matters most, and
-  the reason the bench measures every tool's attacks instead of trusting one.
-- **Flagged, but its own attack is too weak.** hangproof found a pump, yet not the steepest one:
-  its attack stayed under 1 s at 100,000 characters where recheck's or regexploit's attack hung
-  (path-parse, shescape, django truncator words, ssri).
-- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s.** Mostly quadratic
-  shapes in published fixes and project regexes, whose growth needs longer inputs to reach 1 s
-  (the postcss and taro fixes, pip's git version regex, markdown's table border), and two
-  exponential findings that no measurement confirmed (the jsx-slack and uri-template-lite fixes).
-  These stay CAN_HANG, never HANGS_PROVEN.
-- **Abstains** (UNSUPPORTED) on backreferences, where what a group matches depends on the input
-  (simple-markdown inline code, cross-spawn's fix, platform os-release), and on patterns past its
-  analysis budget (the dd-trace obfuscation regexes, a few hundred alternatives). An abstention is
-  counted as a miss in recall, never as safe.
-- **Advisory-vulnerable but clear and nothing hangs it.** Regexes such as color-string hsl,
-  normalize-url and the two Django CVE-2023-36053 validators are vulnerable as published but no
-  tool's attack makes CPython's re hang under the row's call mode; the advisory label and the
-  measured label disagree there, and both are reported.
+**Development set (413 regexes that compile):**
 
-The baselines fail in their own ways: regexploit only models one repeated character class and a
-starriness above 2, so it misses most quadratic regexes; recheck analyses JavaScript semantics and
-its attacks sometimes miss in Python (sre's rewrites, \d and $ differences), though it is the
-strongest baseline; safe-regex's star-height rule has no notion of overlap, so it both misses
-quadratic regexes and flags nested-but-unambiguous ones.
+- **Said clear, but another tool's attack hangs CPython: none.** All 6 published-vulnerable
+  regexes that hangproof calls clear also resist every tool's attack. Those 6 are color-string
+  hsl, es5-ext, mcp-sdk uri-template, terminal-kit, and the two Django CVE-2023-36053 validators.
+  For these, the advisory label (vulnerable) and the measured label (no hang) disagree.
+- **Flagged, but its own attack is too weak (2).** hangproof found a pump, but not the steepest
+  one. On the moment CVE-2017-18214 fix and nltk's comparative keyword regex, recheck's attack
+  hung and hangproof's did not.
+- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s (10).** Most are
+  quadratic or cubic shapes in published fixes and project regexes whose growth needs longer
+  inputs. Examples: the clean-css, nodemailer, pygments archetype-uuid and uap-core fixes,
+  setuptools' pypi md5 regex, and both vue-cli-plugin-pwa link-icon regexes. One is an exponential
+  finding that no measurement confirmed, the jsx-slack fix. These stay CAN_HANG and never become
+  HANGS_PROVEN.
+- **Abstains (6).** Two cases:
+  - Backreferences, where what a group matches depends on the input: platform os-release and
+    cross-spawn's fix.
+  - The analysis budget: the three dd-trace obfuscation regexes, a few hundred alternatives each,
+    and setuptools' wheel-name regex.
+
+  An abstention counts as a miss in recall, never as safe.
+- **Its own proof claims.** 229 of 230 HANGS_PROVEN claims were confirmed by the bench. The
+  remaining one is ddtrace-query-string-obfuscation-cve-2026-116588. For that regex the
+  static-only check hit hangproof's wall-clock analysis budget and abstained, so the bench had no
+  attack to time, while the run with proof finished and proved the hang. Because the budget is
+  wall-clock, a verdict near it can depend on how busy the machine is.
+
+**Held-out set (80 regexes, aggregate counts only):**
+
+| failure | count |
+|---|---|
+| said clear, but another tool's attack hangs | 1 |
+| flagged, but its own attack too weak | 2 |
+| flagged, no tool's attack hangs | 1 |
+| published vulnerable, called clear, no tool's attack hangs | 4 |
+| abstained | 1 |
+| HANGS_PROVEN claims confirmed by the bench | 31 of 31 |
+
+The baselines fail in their own ways:
+
+- **regexploit** only models one repeated character class with starriness above 2, so it misses
+  most quadratic regexes.
+- **recheck** analyses JavaScript semantics, so some of its attacks miss in Python (sre's
+  rewrites, the \d and $ differences). It is still the strongest baseline.
+- **safe-regex's** star-height rule has no notion of overlap. It misses quadratic regexes and flags
+  nested-but-unambiguous ones.
 
 ## Where the datasets are weak
 

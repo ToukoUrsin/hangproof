@@ -17,17 +17,19 @@ from collections import deque
 from dataclasses import dataclass
 from functools import reduce
 
-from .nfa import NFA
+from .nfa import NFA, Budget
 from .paths import Paths
 
 
-def shortest_path(source, goal, neighbours, limit: int) -> tuple[int, ...] | None:
+def shortest_path(source, goal, neighbours, limit: int,
+                  budget: Budget) -> tuple[int, ...] | None:
     """Breadth-first search for the shortest word leading from source to goal,
     as one character set per step; neighbours(state) yields (character set,
     next state). None when goal is not found within limit states."""
     parents = {source: None}
     queue = deque([source])
     while queue:
+        budget.check()
         state = queue.popleft()
         if state == goal:
             letters = []

@@ -102,6 +102,22 @@ def flag_expression(flags: int) -> str:
     return " | ".join(parts) if parts else "0"
 
 
+def format_duration(seconds: float) -> str:
+    """A time a person reads at a glance: "3.27 s", "476 ms", "0.02 ms".
+
+    Below 0.01 ms the timer's own overhead dominates, so the report claims no
+    more than "< 0.01 ms". JSON keeps the raw seconds.
+    """
+    milliseconds = seconds * 1000
+    if round(milliseconds) >= 1000:
+        return f"{seconds:.2f} s"
+    if milliseconds >= 1:
+        return f"{milliseconds:.0f} ms"
+    if milliseconds >= 0.01:
+        return f"{milliseconds:.2f} ms"
+    return "< 0.01 ms"
+
+
 def flag_names(flags: int) -> list[str]:
     return [name for name, bit in _FLAG_NAMES if flags & bit]
 
@@ -209,7 +225,7 @@ def _headline_parts(result: Result) -> tuple[str, str]:
         if result.proof.stopped:
             timing = f"ran for over {seconds:g} s (stopped)"
         else:
-            timing = f"took {seconds:.2f} s"
+            timing = f"took {format_duration(seconds)}"
         return "HANGS", f"{result.proof.call} {timing} on a {chars:,}-character input ({growth})"
     return "CAN HANG", f"{growth} backtracking under {call}; not proven by a measured run"
 
@@ -250,15 +266,16 @@ def _printable(text: str) -> str:
 
 def _curve_rows(proof: Proof) -> list[str]:
     shown = proof.curve[-MAX_CURVE_ROWS:]
-    rows = [f"{'chars':>9}  {'seconds':>9}"]
+    rows = [f"{'chars':>9}  {'time':>10}"]
     hidden = len(proof.curve) - len(shown)
     if hidden:
         rows.append(f"{'...':>9}  ({hidden} shorter inputs not shown)")
     for chars, seconds in shown:
-        rows.append(f"{chars:>9,}  {seconds:>9.4f}")
+        rows.append(f"{chars:>9,}  {format_duration(seconds):>10}")
     if proof.stopped:
         chars, seconds = shown[-1]
-        rows[-1] = f"{chars:>9,}  {'>' + format(seconds, 'g'):>9}  <- hang (stopped at the limit)"
+        stopped_at = f">{seconds:g} s"
+        rows[-1] = f"{chars:>9,}  {stopped_at:>10}  <- hang (stopped at the limit)"
     elif proof.proven:
         rows[-1] += "  <- hang"
     return rows
@@ -269,8 +286,9 @@ def _fix_rows(fix: Fix, width: int) -> list[str]:
     rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.how, width)
     compared = fix.agreed + fix.disagreed
     if fix.verified:
-        rows.append(f"evidence: the attack now runs in {fix.attack_seconds_after:.4f} s; same "
-                    f"result as the original on all {compared:,} test strings")
+        after = format_duration(fix.attack_seconds_after)
+        rows.append(f"evidence: the attack now runs in {after}; same result as the original "
+                    f"on all {compared:,} test strings")
     elif fix.disagreed:
         rows.append(f"UNVERIFIED: differs from the original on {fix.disagreed:,} of "
                     f"{compared:,} test strings")

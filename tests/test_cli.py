@@ -218,7 +218,7 @@ class TextReportTest(unittest.TestCase):
         self.assertEqual(text.splitlines()[0], "HANGS: re.search ran for over 10 s (stopped) "
                                                "on a 257-character input (exponential)")
         self.assertNotIn("took", text)
-        self.assertIn("      257        >10  <- hang (stopped at the limit)", text)
+        self.assertIn("      257       >10 s  <- hang (stopped at the limit)", text)
         document = report.result_to_json(a_result(Verdict.HANGS_PROVEN, proof=stopped))
         self.assertTrue(document["proof"]["stopped"])
 
@@ -256,7 +256,7 @@ class TextReportTest(unittest.TestCase):
         proof = Proof("re.search", curve, True, "n^2")
         text = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=proof))
         self.assertIn("(4 shorter inputs not shown)", text)
-        self.assertIn("      120     0.1200  <- hang", text)
+        self.assertIn("      120      120 ms  <- hang", text)
 
     def test_a_huge_pattern_is_cut_for_display(self):
         text = report.render_text(a_result(Verdict.SAFE, pumps=(), pattern="a" * 5000))
@@ -316,6 +316,22 @@ class TextReportTest(unittest.TestCase):
         self.assertEqual(report.flag_expression(re.IGNORECASE | re.MULTILINE),
                          "re.IGNORECASE | re.MULTILINE")
         self.assertEqual(report.flag_expression(0), "0")
+
+
+class DurationTest(unittest.TestCase):
+    def test_seconds_milliseconds_and_the_timer_floor(self):
+        cases = {3.2734: "3.27 s", 1.0: "1.00 s", 0.9996: "1.00 s", 0.476: "476 ms",
+                 0.0012: "1 ms", 0.00002: "0.02 ms", 0.000001: "< 0.01 ms", 0.0: "< 0.01 ms"}
+        for seconds, expected in cases.items():
+            with self.subTest(seconds=seconds):
+                self.assertEqual(report.format_duration(seconds), expected)
+
+    def test_the_fix_evidence_reads_as_a_duration_and_json_keeps_seconds(self):
+        rewrite = Fix("^(?>a+)+$", "atomic group: (a+)+ -> (?>a+)+", 0.00002, 800, 0)
+        self.assertIn("the attack now runs in 0.02 ms;",
+                      report.render_text(a_result(fix=rewrite), width=100))
+        document = report.result_to_json(a_result(fix=rewrite))
+        self.assertEqual(document["fix"]["attack_seconds_after"], 0.00002)
 
 
 class PythonLiteralTest(unittest.TestCase):
