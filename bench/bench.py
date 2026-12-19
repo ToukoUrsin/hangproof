@@ -26,7 +26,7 @@ from pathlib import Path
 import hangproof
 from bench import datasets, measure, ours, stats
 from bench.baselines import recheck_tool, regexploit_tool, safe_regex
-from bench.verdict import FLAGGED
+from bench.verdict import CLEAR, FLAGGED
 
 ROOT = Path(__file__).resolve().parent.parent
 DATASETS = {"dev": ROOT / "data" / "regexes.json", "heldout": ROOT / "data" / "heldout.json"}
@@ -155,6 +155,9 @@ def tool_summary(scored: list[dict], tool: str) -> dict:
     return {
         "static_vs_advisory": stats.confusion(statuses, advisory).as_dict(),
         "static_vs_measured": stats.confusion(statuses, measured).as_dict(),
+        # The costliest error: the tool called a regex clear and some tool's attack hung it.
+        "clear_but_measured_hang": [r["id"] for r, e in zip(scored, entries)
+                                    if e["status"] == CLEAR and r["measured"]["hangs"]],
         "static_vs_advisory_by_source_language": _by_language(scored, statuses, advisory),
         "proven": {
             "total": len(hanging),

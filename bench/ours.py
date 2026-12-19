@@ -26,13 +26,15 @@ _STATUS = {
 
 
 def _detail(result) -> str:
-    if result.unsupported:
-        return "unsupported: " + "; ".join(result.unsupported)
+    """hangproof's own words for its verdict: the steepest pump, then any construct it skipped."""
+    parts = []
     if result.pumps:
         pump = result.pumps[0]
         degree = "" if pump.degree is None else f" degree {pump.degree}"
-        return f"{pump.kind}{degree}"
-    return "; ".join(result.notes)
+        parts.append(f"{pump.kind}{degree}")
+    if result.unsupported:
+        parts.append("unsupported: " + "; ".join(result.unsupported))
+    return "; ".join(parts or result.notes)
 
 
 def analyse(pattern: str, flags: int, mode: str) -> ToolVerdict:

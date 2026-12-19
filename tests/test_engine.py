@@ -466,5 +466,39 @@ class SearchLeadTest(EngineCase):
         self.assertGreater(timings[1], 2.5 * timings[0])
 
 
+class LookaroundEvaluationTest(EngineCase):
+    """Pumps are searched for as if lookarounds pass; the re-count then runs
+    their bodies on the attack string, so a guard that blocks the pump is seen."""
+
+    STACK_OVERFLOW_REWRITE = r"^[\s\u200c]+|(?<![\s\u200c])[\s\u200c]+$"
+
+    def test_stack_overflow_rewrite_with_lookbehind_guard_is_safe(self):
+        self.assertSafe(self.STACK_OVERFLOW_REWRITE)
+
+    def test_stack_overflow_rewrite_really_runs_fast(self):
+        start = time.perf_counter()
+        re.search(self.STACK_OVERFLOW_REWRITE, "x" + " " * 20_000 + "x")
+        self.assertLess(time.perf_counter() - start, 0.1)
+
+    def test_negative_lookbehind_guard_makes_trailing_whitespace_safe(self):
+        self.assertSafe(r"(?<!\s)\s+$")
+
+    def test_positive_lookbehind_that_lets_every_start_through_stays_quadratic(self):
+        result = self.assertPolynomial(r"(?<=\s)\s+$", 2)
+        self.assertAttackFails(r"(?<=\s)\s+$", result.pumps[0])
+
+    def test_lookbehind_at_the_start_of_the_string_sees_nothing(self):
+        self.assertSafe(r"(?<!a)\s+$", mode="match")
+        self.assertPolynomial(r"(?<!a)\s+$", 2)
+
+    def test_lookahead_that_blocks_every_start_is_evaluated_exactly(self):
+        self.assertSafe(r"(?=\S)\s+$")
+
+    def test_lookaround_with_atomic_body_is_assumed_to_pass_and_noted(self):
+        result = analyse(r"(?<=(?>x))\s+$")
+        self.assertEqual(result.pumps[0].degree, 2)
+        self.assertTrue(any("assumed to pass everywhere" in note for note in result.notes))
+
+
 if __name__ == "__main__":
     unittest.main()

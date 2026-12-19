@@ -271,11 +271,10 @@ class _View:
     def parses(self, edge: _Edge, subject: str, index: int) -> int:
         """Parses along edge whose assertions hold at index: never more than the
         view counts (atomic groups keep one), nor than pass their gates."""
-        return min(edge.count, edge.paths.passing(subject, index, self.nfa.ascii_only))
+        return min(edge.count, self.nfa.parses(edge.paths, subject, index))
 
     def accepts(self, states, subject: str, index: int) -> bool:
-        return any(x in self.accepting
-                   and self.accepting[x].passing(subject, index, self.nfa.ascii_only)
+        return any(x in self.accepting and self.nfa.parses(self.accepting[x], subject, index)
                    for x in states)
 
 
@@ -300,7 +299,9 @@ class _PumpFinder:
         views = []
         for scope in range(len(self.automaton.scopes)):
             self.budget.check()
-            views.append(self._view(scope))
+            # a lookbehind body has a fixed width: it cannot loop, so holds no pump
+            if self.automaton.scopes[scope].kind != "lookbehind":
+                views.append(self._view(scope))
         self.top_view = views[TOP_SCOPE]
         pair_graphs = [self._exponential(view) for view in views]
         if any(p.kind == "exponential" for p in self.pumps):

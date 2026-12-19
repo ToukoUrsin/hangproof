@@ -34,7 +34,7 @@ LINE_END = "$ (multiline)"
 STRICT_END = "\\Z"
 BOUNDARY = "\\b"
 NON_BOUNDARY = "\\B"
-UNKNOWN = "unknown"         # lookarounds and backreferences: assumed to pass
+UNKNOWN = "unknown"         # backreferences, and lookarounds we cannot evaluate: assumed to pass
 
 _ASCII_SPACE = " \t\n\r\f\v"
 _CATEGORIES = {
@@ -172,6 +172,7 @@ class Look:
     body: object
     ahead: bool
     negative: bool
+    width: int                 # characters a lookbehind reads (Python requires a fixed width)
 
 
 @dataclass(frozen=True)
@@ -337,11 +338,15 @@ class _Converter:
         direction, body = av
         if direction == 1:
             self._note("lookaheads run as separate atomic sub-matches: their bodies are analysed "
-                       "on their own, and in the main pattern they are assumed to pass")
+                       "on their own; while looking for pumps the main pattern assumes they "
+                       "pass, and attack strings are then checked against them exactly")
+            width = 0
         else:
             self._note("lookbehind bodies have a fixed width in Python, so they cost constant "
-                       "time per try; they are assumed to pass")
-        return Look(self.sequence(body, flags), direction == 1, op is sre.ASSERT_NOT)
+                       "time per try; while looking for pumps they are assumed to pass, and "
+                       "attack strings are then checked against them exactly")
+            width = body.getwidth()[0]
+        return Look(self.sequence(body, flags), direction == 1, op is sre.ASSERT_NOT, width)
 
 
 def gate_holds(gate: str, subject: str, index: int, ascii_only: bool) -> bool:

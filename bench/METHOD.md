@@ -1,0 +1,209 @@
+# How the benchmark numbers are made
+
+Every number about hangproof's accuracy in the README comes from bench/numbers.json, and that file
+comes from one command. This page says what that command does, what each number means, which
+parts are noise, and where hangproof (and the baselines) fail.
+
+## Reproduce
+
+From a clean checkout, with Python 3.11 or newer, pip, Node.js 22 or newer, npm and network
+access (for the two baseline installs):
+
+    bash bench/run.sh
+
+run.sh installs regexploit 1.0.0 (pip, into bench/_work/python) and recheck 4.6.2 (npm, into
+bench/_work), then runs python3 -m bench.bench over both datasets and writes bench/numbers.json.
+hangproof itself is imported from the checkout and needs nothing installed. The development set
+alone takes about 19 minutes on 4 vCPU (most of it timing attacks in child processes). Useful options:
+--datasets dev (leave the held-out set alone while developing), --only ID ..., --workers N.
+
+The citations are checked by a second command, which fetches every source page and needs network:
+
+    python3 -m bench.verify_sources     # writes bench/sources_check.json
+
+The unit tests for the datasets and the harness run offline with the rest of the suite
+(python3 -m unittest discover -s tests): tests/test_data.py checks the schema of both datasets,
+that they share no regex, id or advisory, and that each row's "compiles" field matches the running
+Python; tests/test_bench.py checks the harness, the metrics, the bootstrap and the baselines'
+adapters on hand-made inputs.
+
+## The datasets
+
+**data/regexes.json, the development set.** Each row is one regex with its provenance:
+
+| field | meaning |
+|---|---|
+| label | "vulnerable" or "safe", as published (see label_source) |
+| label_source | "advisory" (the regex a ReDoS advisory or its fix names as vulnerable), "advisory-fix" (the regex that fix put in its place), "project-source" (a regex from a widely used project with no ReDoS advisory) |
+| pattern | the string the program hands to the regex engine (source-language escapes resolved) |
+| pattern_original, translation | only where the pattern had to be rewritten for Python (JavaScript (?<name> to (?P<name>) |
+| flags | Python flag letters i, m, s, x, a |
+| mode | search, match or fullmatch: the Python call with the semantics of the real call site; mode_evidence names that call site |
+| lang, package | the language and package the regex came from |
+| advisory_url, ref, source_url | the advisory, its CVE/GHSA ids, and the commit or tag-pinned file the regex was copied from |
+| literal | the regex text exactly as it appears at source_url (several pieces when the code builds it from several literals) |
+| compiles | whether CPython's re accepts the pattern with those flags |
+
+How it was collected: the vulnerable rows come from reviewed GitHub advisories with CWE-1333
+(ReDoS) in the pip and npm ecosystems, plus CVE fixes in CPython and the 2019 Cloudflare outage
+post; for each advisory the regex was taken from the fix commit's diff, and, where the fix
+replaced it, the replacement was added as an "advisory-fix" row. The project-source rows come from
+CPython 3.12.8, Django 5.1.4, requests, urllib3, werkzeug, jinja2, packaging, pip, setuptools,
+black, markdown and babel at pinned release tags. They were not filtered by how risky they look:
+dropping the ones that look super-linear would make every tool's precision look better than it is.
+
+Nothing is typed in by hand. bench/verify_sources.py fetched every source_url and found every
+"literal" verbatim in it (bench/sources_check.json). Where the pattern differs from the literal
+(escapes resolved, pieces joined, JS named groups translated) the row's note says how.
+
+**Size.** 423 development regexes: 197 vulnerable as published (177 advisories; 67 from Python
+projects, 127 from JavaScript, 3 other), 92 published fixes, and 134 regexes from 14 Python
+projects. 413 compile in CPython's re; the 10 that do not use JavaScript-only syntax (\p{...},
+\u{...}, [^], variable-width lookbehind) and are listed in numbers.json. The compile results are
+the same on CPython 3.11, 3.12 and 3.13. Call modes: 314 search, 104 match, 5 fullmatch.
+
+**data/heldout.json, the held-out set.** Written by a different builder from 2024-2026 advisories
+and other projects, labelled from the sources before any tool ran on it, and committed before the
+bench ever ran. Nothing is tuned on it: it is run once, on the frozen tool, by the final
+bench/run.sh. Its schema is lighter (no call mode; flags only in prose in each note), so
+bench/datasets.py maps it explicitly: flags from a table of the spellings the notes use, call mode
+"search" for every row (the worst case of the three calls), and rows whose note describes a bytes
+pattern are run as str patterns and listed under flags_not_expressed in numbers.json.
+
+## Two kinds of truth
+
+1. **Advisory label**: vulnerable or safe as published. This is what an advisory database says,
+   not what happens in Python: a JavaScript advisory's regex may be harmless in CPython's engine
+   (different semantics, e.g. \d, $, or sre's own rewrites), and a published fix, or a regex with
+   no advisory, may still hang.
+2. **Measured label**: the regex hangs if some attack string of at most 100,000 characters makes
+   CPython's re take at least 1 second, under the row's call mode, measured by the bench. The
+   attack can come from any tool (hangproof or a baseline). This label is a lower bound: "no
+   measured hang" means no tool's attack hung, not that the regex is safe.
+
+## What the bench does with each regex
+
+1. Rows whose pattern does not compile in Python are counted and listed, then left out of every
+   rate (they cannot hang in Python).
+2. Each tool gives a verdict, reduced to flagged / clear / abstain. Abstain means the tool gave no
+   answer: an unsupported construct, a parse error, or its own time limit (60 s for a static
+   analysis). hangproof's SAFE is clear, CAN_HANG and HANGS_PROVEN are flagged, UNSUPPORTED and
+   INVALID abstain.
+3. Every attack a tool offers (up to 3 per tool) is grown and timed by bench/measure.py, the same
+   way for every tool: the pump count doubles (1, 2, 4, ...) and the last try is the longest attack
+   that fits in 100,000 characters; each try runs re.compile(pattern, flags).<mode>(text) in a
+   fresh interpreter (python3 -I) with only the call timed; a try that reaches 1 s is repeated and
+   the faster of the two kept; a try still running after 5 s is killed and counted as a hang (5 s of
+   wall time is five times the budget). A tool's own claims are never counted, only these runs.
+4. hangproof also runs once more with its own proof (check(prove=True)), and every HANGS_PROVEN
+   it claims is compared with the bench's measurement of its pumps.
+
+## The numbers in bench/numbers.json
+
+Per dataset and per tool:
+
+- static_vs_advisory: true/false positives and negatives of the static verdict against the
+  advisory label. recall = TP / all advisory-vulnerable rows (an abstention on a vulnerable row
+  counts as a miss); precision = TP / flagged rows. Also split by source language.
+- static_vs_measured: the same counts against the measured label.
+- proven: rows where the tool's own attack, measured by the bench, hung; on_advisory_vulnerable
+  divided by the vulnerable rows is the proven recall.
+- witness_validity: of the rows where the tool offered an attack, the share whose attack hung.
+- median_attack_chars: median length of the hanging attacks (shorter is a stronger witness).
+- seconds_per_regex: time of the tool's static analysis (median, 95th percentile, total). For
+  recheck this is wall time inside one node process running checks in parallel on all cores.
+- hangproof_claims: hangproof's own verdicts with its proof run, and how many HANGS_PROVEN claims
+  the bench confirmed (unconfirmed_ids lists the rest).
+- recall_difference_static / recall_difference_proven: hangproof's recall minus the best
+  baseline's (best chosen on the whole set), over the advisory-vulnerable rows, with a 95%
+  interval from a paired bootstrap: 10,000 resamples of the rows with replacement (seed 20261219),
+  percentile method. Pairing keeps both tools on the same resampled rows.
+
+## The baselines
+
+- **regexploit** 1.0.0 (Doyensec, pip). Parses with CPython's sre_parse, so it reads Python
+  semantics. A ReDoS is reported when "starriness" exceeds 2, the threshold its own command line
+  uses. Its witness is the one its Redos.example() prints: prefix + repeated character * n + killer.
+- **recheck** 4.6.2 (npm). Checks JavaScript semantics, with its own timeout (10 s) and a fixed
+  fuzzing seed (0). It gets the regex as JavaScript would see it: the original source for rows that
+  came from JavaScript, otherwise the Python pattern with (?P<name>, (?P=name), \A and \Z rewritten
+  to their exact JavaScript spellings; re.match becomes the sticky flag y and re.fullmatch a sticky
+  ^(?:...)$; VERBOSE is dropped only where it changes nothing, else recheck abstains. Its attack
+  (pumps with prefix, pump and bias, then a suffix) is regrown in Python like every other attack;
+  numbers.json lists any attack whose rebuild at recheck's own size differs from recheck's string.
+- **safe-regex** 2.1.1's rule, reimplemented in bench/baselines/safe_regex.py on CPython's parse
+  tree: vulnerable when the star height (nesting of quantifiers, every ?, *, + and {m,n} counting)
+  exceeds 1 or when there are more than 25 quantifiers
+  (https://unpkg.com/safe-regex@2.1.1/lib/heuristic-analyzer.js). It gives no attack, so it has no
+  proven count.
+
+## What is noise
+
+- **Timing near the 1 s line.** Every hang is a wall-clock measurement on a shared machine (the
+  E2B sandbox, 4 vCPU, with 3 workers timing in parallel). A run that reaches 1 s is repeated and
+  the faster run kept, and a run killed at 5 s is five times over the line. To see how much this
+  moves, we compared the two development runs of 2026-12-19 on the attacks that were identical in
+  both (the baselines' attacks): 259 of 259 (44 regexploit, 215 recheck) gave the same hang /
+  no-hang outcome. Of the 258 baseline attacks that hung, 83 were killed at 5 s and 97 confirmed
+  between 1 and 2 s; none of the 17 that did not hang got above 0.5 s on any try. So outcomes sit
+  well clear of the line except for the 1-2 s group, where a slower or faster machine could flip
+  a few.
+- **The exact times and attack lengths** depend on the machine. The pump count doubles, so an
+  attack length can be up to twice the shortest one that would reach 1 s; medians compare tools
+  measured the same way, not absolute minimums.
+- **recheck's verdicts** can depend on its 10 s wall-clock timeout when its checker falls back to
+  fuzzing on a loaded machine; its seed is fixed, so on the same machine the run repeats.
+- **The bootstrap intervals** describe which regexes happened to be in the set, not timing
+  noise; a difference whose interval contains 0 is not shown.
+- **Labels are noisy too.** Advisory labels come from JavaScript and Python advisories alike, and
+  this bench times everything in CPython: a JavaScript ReDoS can be harmless in sre (and the other
+  way round), and many published fixes and many unflagged project regexes still hang in Python
+  (numbers.json lists them under measured_hang.advisory_safe_ids). That is why both truths are
+  reported.
+
+## Where hangproof fails
+
+numbers.json lets anyone list each failure: per tool, clear_but_measured_hang (it said clear,
+another tool's attack hung the regex), static_vs_measured.fp (flagged, no attack ever hung it),
+abstentions in the per-regex rows, and hangproof_claims.unconfirmed_ids. In the development run of
+2026-12-19 on the tool as it was then (bench/_work, not committed), every one of hangproof's
+HANGS_PROVEN claims was confirmed by the bench, and the failures fell into these classes:
+
+- **Said clear, but another tool's attack hangs CPython.** A handful of regexes where hangproof
+  argued a pump away ("re.search succeeds before reaching the pump", "dropped the pump ... with
+  assertions evaluated") while recheck's attack, regrown in Python, ran past 1 s: e.g.
+  octokit-request-error, sshpk-sshkey-re-cve-2018-3737, pacote-add-git-sha-cve-2026-9496,
+  django-plural-forms-re, cpython-doctest-exception-re. This is the error that matters most, and
+  the reason the bench measures every tool's attacks instead of trusting one.
+- **Flagged, but its own attack is too weak.** hangproof found a pump, yet not the steepest one:
+  its attack stayed under 1 s at 100,000 characters where recheck's or regexploit's attack hung
+  (path-parse, shescape, django truncator words, ssri).
+- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s.** Mostly quadratic
+  shapes in published fixes and project regexes, whose growth needs longer inputs to reach 1 s
+  (the postcss and taro fixes, pip's git version regex, markdown's table border), and two
+  exponential findings that no measurement confirmed (the jsx-slack and uri-template-lite fixes).
+  These stay CAN_HANG, never HANGS_PROVEN.
+- **Abstains** (UNSUPPORTED) on backreferences, where what a group matches depends on the input
+  (simple-markdown inline code, cross-spawn's fix, platform os-release), and on patterns past its
+  analysis budget (the dd-trace obfuscation regexes, a few hundred alternatives). An abstention is
+  counted as a miss in recall, never as safe.
+- **Advisory-vulnerable but clear and nothing hangs it.** Regexes such as color-string hsl,
+  normalize-url and the two Django CVE-2023-36053 validators are vulnerable as published but no
+  tool's attack makes CPython's re hang under the row's call mode; the advisory label and the
+  measured label disagree there, and both are reported.
+
+The baselines fail in their own ways: regexploit only models one repeated character class and a
+starriness above 2, so it misses most quadratic regexes; recheck analyses JavaScript semantics and
+its attacks sometimes miss in Python (sre's rewrites, \d and $ differences), though it is the
+strongest baseline; safe-regex's star-height rule has no notion of overlap, so it both misses
+quadratic regexes and flags nested-but-unambiguous ones.
+
+## Where the datasets are weak
+
+- 186 of the 423 development regexes came from JavaScript projects and are timed in CPython, so
+  their advisory label speaks about another engine; numbers.json splits recall by source language.
+- Rows taken from a bytes pattern in the source are run as str patterns (their row says so).
+- The held-out set records no call site, so all its rows run as re.search, the worst case.
+- Some advisories do not name the exact regex; the row's note says how it was picked from the fix.
+- "safe" means "no advisory" or "the published fix", not "proved safe": the measured label shows
+  how many of them hang.

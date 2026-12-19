@@ -15,14 +15,15 @@ CPython's matcher:
   position counts as "the match may end here" only if some path to the end
   crosses no assertion at all.
 * Scopes. Every position and every edge records the atomic groups,
-  possessive repeats and lookaheads it lies in, because the matcher never
+  possessive repeats and lookarounds it lies in, because the matcher never
   re-enters those to try another parse once they have succeeded.
 """
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, reduce
 
 from . import syntax
 from .syntax import (Alt, Assertion, Atomic, Backref, Char, CharSet, Conditional, Group,
@@ -34,6 +35,7 @@ REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
 MAX_POSITIONS = 20_000
 MAX_EDGES = 200_000
 MAX_GATE_SETS = 8
+LOOKAROUND_KINDS = ("lookahead", "lookbehind")
 SEARCH_SCAN = "the search scan (re.search tries every start: an implicit (?s:.)*? in front)"
 
 # One sample of each kind of character a category or a negated class can
@@ -99,10 +101,9 @@ class Paths:
         internal parses look like one from outside."""
         return Paths(frozenset((gates, 1) for gates, _ in self.ways))
 
-    def passing(self, subject: str, index: int, ascii_only: bool) -> int:
-        """How many parses get past their assertions at index of subject."""
-        return min(2, sum(n for gates, n in self.ways
-                          if all(syntax.gate_holds(g, subject, index, ascii_only) for g in gates)))
+    def passing(self, holds: Callable[[object], bool]) -> int:
+        """How many parses get past their assertions, given whether each holds."""
+        return min(2, sum(n for gates, n in self.ways if all(holds(g) for g in gates)))
 
 
 @lru_cache(maxsize=4096)
@@ -148,6 +149,17 @@ def _possible(paths: Paths, from_start: bool, char_follows: bool) -> Paths | Non
 
 
 @dataclass(frozen=True)
+class LookGate:
+    """A lookaround as an assertion: its body is an island of positions in
+    scope, run from the current index (lookahead) or from width characters
+    before it (lookbehind)."""
+    scope: int
+    ahead: bool
+    negative: bool
+    width: int
+
+
+@dataclass(frozen=True)
 class Position:
     mask: int                    # the characters it matches, as a bit set over NFA.alphabet
     text: str                    # the predicate as written
@@ -157,7 +169,7 @@ class Position:
 
 @dataclass(frozen=True)
 class Scope:
-    kind: str                    # "top", "atomic" or "lookahead"
+    kind: str                    # "top", "atomic", "lookahead" or "lookbehind"
     text: str
     path: tuple[int, ...]        # scope ids from TOP_SCOPE down to this one
 
@@ -169,8 +181,9 @@ class NFA:
     edges: list[dict[int, dict[int, Paths]]]     # edges[x][y][scope that made the edge]
     final: dict[int, Paths]                      # positions where the whole pattern may end
     scopes: list[Scope]
-    scope_entry: dict[int, frozenset[int]]       # first positions of an atomic/lookahead body
+    scope_entry: dict[int, dict[int, Paths]]     # first positions of an atomic/lookaround body
     scope_exit: dict[int, dict[int, Paths]]      # last positions of that body
+    scope_empty: dict[int, Paths | None]         # that body's empty parses
     search_scan: int | None
     ascii_only: bool
     exact: bool                  # simulation decides membership exactly (no approximation was made)
@@ -179,6 +192,8 @@ class NFA:
     def __post_init__(self) -> None:
         self._bit = {ch: 1 << i for i, ch in enumerate(self.alphabet)}
         self._universes: dict[int, frozenset[int]] = {}
+        self._island_edges: dict[tuple[int, int], list[tuple[int, Paths]]] = {}
+        self._lookaround_results: dict[tuple, bool] = {}
 
     def bit(self, ch: str) -> int:
         return self._bit.get(ch, 0)
@@ -189,7 +204,7 @@ class NFA:
 
     def universe(self, scope: int) -> frozenset[int]:
         """Positions one backtracking search can stand on: those inside scope,
-        except the bodies of lookaheads nested in it, which run as their own
+        except the bodies of lookarounds nested in it, which run as their own
         searches and never consume characters for the enclosing one."""
         if scope not in self._universes:
             path = self.scopes[scope].path
@@ -200,15 +215,69 @@ class NFA:
     def _within(self, scopes: tuple[int, ...], path: tuple[int, ...]) -> bool:
         if scopes[:len(path)] != path:
             return False
-        return all(self.scopes[s].kind != "lookahead" for s in scopes[len(path):])
+        return all(self.scopes[s].kind not in LOOKAROUND_KINDS for s in scopes[len(path):])
 
     def allows_prefix(self, scope: int) -> frozenset[int]:
         """Positions a string may pass through on its way into scope: the main
-        pattern plus the lookaheads that enclose scope."""
-        lookaheads = {s for s in self.scopes[scope].path if self.scopes[s].kind == "lookahead"}
+        pattern plus the lookarounds that enclose scope."""
+        enclosing = set(self.scopes[scope].path)
         return frozenset(x for x, pos in enumerate(self.positions)
-                         if all(self.scopes[s].kind != "lookahead" or s in lookaheads
+                         if all(self.scopes[s].kind not in LOOKAROUND_KINDS or s in enclosing
                                 for s in pos.scopes))
+
+    def parses(self, paths: Paths, subject: str, index: int) -> int:
+        """How many of paths get past their assertions at index of subject."""
+        return paths.passing(lambda gate: self.holds(gate, subject, index))
+
+    def holds(self, gate, subject: str, index: int) -> bool:
+        """Exact meaning of an assertion at index of subject; lookarounds are
+        evaluated by running their body (cached: the same question comes back
+        for every run that reaches the index)."""
+        if not isinstance(gate, LookGate):
+            return syntax.gate_holds(gate, subject, index, self.ascii_only)
+        key = (gate, subject, index)
+        if key not in self._lookaround_results:
+            start = index if gate.ahead else index - gate.width
+            matched = start >= 0 and self._body_matches(
+                gate.scope, subject, start, None if gate.ahead else index)
+            self._lookaround_results[key] = matched != gate.negative
+        return self._lookaround_results[key]
+
+    def _body_matches(self, scope: int, subject: str, start: int, end: int | None) -> bool:
+        """Does the body of a lookaround match subject from start (to exactly end,
+        for a lookbehind; to anywhere, for a lookahead)? A set-of-positions
+        simulation, linear in the text, so evaluating it cannot hang either."""
+        empty = self.scope_empty[scope]
+        if empty is not None and end in (None, start) and self.parses(empty, subject, start):
+            return True
+        if start >= len(subject):
+            return False
+        bit = self.bit(subject[start])
+        states = {y for y, paths in self.scope_entry[scope].items()
+                  if self.positions[y].mask & bit and self.parses(paths, subject, start)}
+        exits = self.scope_exit[scope]
+        for index in range(start + 1, len(subject) + 1):
+            if not states or (end is not None and index > end):
+                return False
+            if end in (None, index) and any(
+                    x in exits and self.parses(exits[x], subject, index) for x in states):
+                return True
+            if index == len(subject):
+                return False
+            bit = self.bit(subject[index])
+            states = {y for x in states for y, paths in self._body_edges(scope, x)
+                      if self.positions[y].mask & bit and self.parses(paths, subject, index)}
+        return False
+
+    def _body_edges(self, scope: int, x: int) -> list[tuple[int, Paths]]:
+        if (scope, x) not in self._island_edges:
+            inside = self.universe(scope)
+            self._island_edges[scope, x] = [
+                (y, reduce(Paths.plus, (p for s, p in by_scope.items()
+                                        if scope in self.scopes[s].path)))
+                for y, by_scope in self.edges[x].items()
+                if y in inside and any(scope in self.scopes[s].path for s in by_scope)]
+        return self._island_edges[scope, x]
 
 
 def build(parsed: Parsed, search: bool, budget: Budget) -> NFA:
@@ -335,8 +404,9 @@ class _Builder:
         self.edge_count = 0
         self.scopes = [Scope("top", "", (TOP_SCOPE,))]
         self.scope_stack = [TOP_SCOPE]
-        self.scope_entry: dict[int, frozenset[int]] = {}
+        self.scope_entry: dict[int, dict[int, Paths]] = {}
         self.scope_exit: dict[int, dict[int, Paths]] = {}
+        self.scope_empty: dict[int, Paths | None] = {}
         self.loops: list[str] = []
         self.notes: list[str] = []
         self.masks: dict[CharSet, int] = {}
@@ -396,6 +466,7 @@ class _Builder:
         if isinstance(node, Assertion):
             return _Fragment({}, {}, gated(node.gate))
         if isinstance(node, Backref):
+            self.exact = False
             return _Fragment({}, {}, gated(syntax.UNKNOWN))
         if isinstance(node, Conditional):
             self.exact = False   # both branches are allowed: a superset of what can match
@@ -472,15 +543,30 @@ class _Builder:
         return _committed(fragment)
 
     def _lookaround(self, node: Look) -> _Fragment:
-        """A lookahead's body becomes an island of positions entered from where
-        the lookahead stands; the main pattern goes on as if it passed.
-        Lookbehinds are fixed-width in Python, so they stay a plain gate."""
-        if not node.ahead:
-            return _Fragment({}, {}, gated(syntax.UNKNOWN))
-        scope = self._open_scope("lookahead", render(node))
+        """A lookaround's body becomes an island of positions, and the main
+        pattern goes on through a gate that simulation evaluates by running
+        that island. A lookahead's island is also entered from where it
+        stands, so that pumps inside its body get a prefix.
+
+        Evaluation is exact only if the body is: an atomic group inside it
+        (its first success may not be the one simulation finds), a
+        backreference or an approximated repeat make the gate an unknown one,
+        which passes everywhere, as before."""
+        outer_exact, self.exact = self.exact, True
+        first_scope = len(self.scopes)
+        scope = self._open_scope("lookahead" if node.ahead else "lookbehind", render(node))
         body = self.fragment(node.body)
         self._close_scope(scope, body)
-        return _Fragment(_committed(body).first, {}, gated(syntax.UNKNOWN))
+        evaluable = self.exact and all(s.kind != "atomic" for s in self.scopes[first_scope:])
+        self.exact = outer_exact and evaluable
+        if evaluable:
+            gate = LookGate(scope, node.ahead, node.negative, node.width)
+        else:
+            gate = syntax.UNKNOWN
+            self._note(f"{render(node)} holds an atomic group, a backreference or an "
+                       f"approximated repeat, so it is assumed to pass everywhere")
+        first = _committed(body).first if node.ahead else {}
+        return _Fragment(first, {}, gated(gate))
 
     def _open_scope(self, kind: str, text: str) -> int:
         scope = len(self.scopes)
@@ -490,8 +576,9 @@ class _Builder:
 
     def _close_scope(self, scope: int, body: _Fragment) -> None:
         self.scope_stack.pop()
-        self.scope_entry[scope] = frozenset(body.first)
+        self.scope_entry[scope] = dict(body.first)
         self.scope_exit[scope] = dict(body.last)
+        self.scope_empty[scope] = body.empty
 
     def _note(self, message: str) -> None:
         if message not in self.notes:
@@ -512,12 +599,13 @@ class _Builder:
         final = {x: kept for x, paths in final.items()
                  if (kept := _possible(paths, x == START, char_follows=False)) is not None}
         return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
-                   self.scope_entry, self.scope_exit, scan, ascii_only,
+                   self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
                    self.exact and not self._uses_unknown_gates(final), tuple(self.notes))
 
     def _uses_unknown_gates(self, final: dict[int, Paths]) -> bool:
-        """Lookarounds and backreferences become assertions that simulation lets
-        pass, so with any of them a simulated match may not be a real one."""
+        """Backreferences and lookarounds that cannot be evaluated become
+        assertions that simulation lets pass, so with any of them a simulated
+        match may not be a real one."""
         everywhere = [p for targets in self.edges for by_scope in targets.values()
                       for p in by_scope.values()] + list(final.values())
         return any(syntax.UNKNOWN in p.gates for p in everywhere)
