@@ -194,6 +194,23 @@ class InProcessCommandTest(unittest.TestCase):
         self.assertEqual(past_limit[0], 2)
         self.assertIn("at most 60 seconds", past_limit[2])
 
+    def test_a_bug_of_ours_is_one_line_with_exit_3_never_a_traceback(self):
+        with mock.patch("hangproof.api.check", side_effect=RuntimeError("boom")):
+            code, stdout, stderr = run_main("check", "a")
+        self.assertEqual(code, 3)
+        self.assertEqual(stderr, "hangproof: internal error (RuntimeError: boom); please report "
+                                 "it with the input that caused it\n")
+
+    def test_scan_diff_lists_what_it_skipped_on_stderr(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "broken.py").write_text("def broken(:\n")
+            Path(root, "dynamic.py").write_text("import re\n\n\nre.search(make(), 'x')\n")
+            code, stdout, stderr = run_main("scan", root, "--diff")
+        self.assertEqual((code, stdout), (3, ""))
+        self.assertIn("broken.py  skipped  not valid Python", stderr)
+        self.assertIn("dynamic.py:4  skipped  re.search: pattern is not a literal (make())",
+                      stderr)
+
     def test_the_stackoverflow_demo_tells_its_story_and_checks_the_trim_regex(self):
         with ExitStack() as stack:
             stages = stub_pipeline(stack)
@@ -253,6 +270,11 @@ class SourceNotationTest(unittest.TestCase):
         note = self.notes_for("r'^(a+)+$'")[0]
         self.assertTrue(note.startswith("this looks like a Python raw string"))
         self.assertIn("did you mean ^(a+)+$ ?", note)
+
+    def test_a_raw_bytes_literal_is_unwrapped_to_text(self):
+        note = self.notes_for("rb'^(a+)+$'")[0]
+        self.assertIn("did you mean ^(a+)+$ ? (check it with: python3 -m hangproof check "
+                      "'^(a+)+$')", note)
 
     def test_a_quoted_text_regex_is_not_mistaken_for_a_string(self):
         self.assertEqual(self.notes_for("'[^']*'"), ())
@@ -360,6 +382,15 @@ class TextReportTest(unittest.TestCase):
         eval(code, {"re": RecordingRe, "P": result.pattern})
         pattern, string, flags = RecordingRe.calls[0]
         self.assertEqual((len(string), string, flags), (515, pump.attack(512), re.IGNORECASE))
+
+    def test_a_curve_that_does_not_fit_the_pump_leaves_the_count_symbolic(self):
+        # 'aa' * n + '!' has odd length: 30 characters is no whole number of pumps,
+        # 1 character leaves no room for one, and an empty curve measured nothing.
+        for curve in (((30, 1.5),), ((1, 1.5),), ()):
+            with self.subTest(curve=curve):
+                proof = Proof("re.search", curve, bool(curve), "x2")
+                self.assertEqual(report.attack_code(a_result(proof=proof)),
+                                 "re.search(P, 'aa' * n + '!')")
 
     def test_without_a_measurement_the_repeat_count_stays_symbolic(self):
         self.assertEqual(report.attack_code(a_result()), "re.search(P, 'aa' * n + '!')")
