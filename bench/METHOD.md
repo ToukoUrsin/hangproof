@@ -207,3 +207,45 @@ quadratic regexes and flags nested-but-unambiguous ones.
 - Some advisories do not name the exact regex; the row's note says how it was picked from the fix.
 - "safe" means "no advisory" or "the published fix", not "proved safe": the measured label shows
   how many of them hang.
+
+## Scanning real releases (bench/scan_known.py)
+
+The numbers above test the analysis on regexes handed to it. This one tests the scanner: does
+`python3 -m hangproof scan` find an advisory's regex in the real package, at the right place?
+
+    python3 -m bench.scan_known        # needs network to pypi.org; writes bench/scan_known.json
+
+For 31 advisory rows of the datasets whose package is on PyPI, it downloads (sha256-checked
+against PyPI) the newest release the GitHub advisory calls vulnerable and the advisory's first
+patched release, unpacks both outside the checkout (nothing is installed, imported or run), and
+runs the scan CLI on each whole tree. Ground truth comes from the dataset, not from the scanner:
+the row's literal text is searched for in the unpacked files (all its pieces, in order, outside
+comments). A row counts as found only when a scan site's regex starts on that very file and line
+and contains the advisory regex. For each found regex, hangproof's full check then measures the
+hang (1 s budget, as the CLI) and looks for a verified fix. In the patched release it records
+whether any scan site still holds the advisory regex. Two releases are pinned by hand, with the
+reason in the case table: transformers 4.52.0 and wheel 0.38.0 already carry the change.
+
+Run of 2026-12-19 (E2B, 4 vCPU, Python 3.12, 267 s for everything):
+
+| | count |
+|---|---|
+| advisory rows | 31 |
+| regex found at its file and line | 24 |
+| ...whose real call mode is among the modes the scan inferred | 24 |
+| ...flagged can-hang, then proven by a measured run of 1 s or more | 24 |
+| ...with a verified fix | 11 |
+| patched releases where the advisory regex is gone | 30 |
+
+The 7 misses are all regexes that no `re` call takes as a literal: lexer and tagger token tables
+(pygments, sqlparse, nltk's RegexpTagger and TweetTokenizer tuples), wrappers around `re`
+(Django's `_lazy_re_compile`, Mako's `self.match`), and django-wiki's pattern handed to
+Markdown's own Pattern class. The scanner does not follow values into other functions, by design;
+those regexes are reachable with `hangproof check`. One found regex (GitPython co-authors) is a
+longer regex that contains the advisory's quoted part; the output marks it. The one patched release
+that still contains its regex (opentelemetry-api 1.45.1) is reported as such: the regex there is
+unchanged and still flagged, and this bench does not check what the fix changed instead.
+
+Other regexes the scan flags in these packages are counted per release (other_findings) and never
+named. They are static findings, not measured and not reviewed by a person, so they are not claims
+of new vulnerabilities.

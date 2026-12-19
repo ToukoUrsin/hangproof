@@ -74,6 +74,27 @@ class FixtureTreeTest(unittest.TestCase):
         self.assertIn("pattern not given literally", reasons[10])
         self.assertIn("flags unknown", reasons[11])
 
+    def test_a_name_bound_once_to_a_literal_is_followed_to_it(self):
+        sites = sites_in(self.found, "constants.py")
+        summary = [(site.line, site.pattern_line, site.pattern, site.modes) for site in sites]
+        self.assertEqual(summary, [(11, 10, r"\d+$", ("search",)),
+                                   (15, 4, "(a|b)+c", ("fullmatch",))])
+        self.assertEqual(sites[1].note, "pattern is MODULE_PATTERN, bound at line 4")
+
+    def test_a_rebound_name_or_a_parameter_is_not_guessed(self):
+        reasons = {item.line: item.reason for item in self.found.skipped
+                   if item.file == "constants.py"}
+        self.assertEqual(reasons, {19: "re.match: pattern is not a literal (REBOUND)",
+                                   23: "re.match: pattern is not a literal (pattern)"})
+
+    def test_an_inline_literal_starts_on_the_line_of_its_call(self):
+        self.assertTrue(all(site.pattern_line == site.line
+                            for site in sites_in(self.found, "calls.py")))
+
+    def test_re_from_a_star_import_is_still_re(self):
+        self.assertEqual([site.pattern for site in sites_in(self.found, "star.py")],
+                         ["<p>(.*?)</p>"])
+
     def test_another_engine_named_re_is_not_mistaken_for_re(self):
         self.assertEqual(sites_in(self.found, "not_re.py"), [])
 
@@ -84,13 +105,14 @@ class FixtureTreeTest(unittest.TestCase):
         whole_file = {item.file: item.reason for item in self.found.skipped if item.line == 0}
         self.assertIn("null bytes", whole_file["binary.py"])
         self.assertIn("not valid Python", whole_file["broken_syntax.py"])
-        self.assertEqual(self.found.files_scanned, 6)
+        self.assertEqual(self.found.files_scanned, 8)
 
     def test_hidden_virtualenv_and_installed_code_is_not_scanned(self):
         files = ({site.file for site in self.found.sites}
                  | {item.file for item in self.found.skipped})
         self.assertEqual(files, {"calls.py", "traced.py", "skipped.py", "latin1.py", "binary.py",
-                                 "broken_syntax.py", os.path.join("pkg", "nested.py")})
+                                 "broken_syntax.py", "constants.py", "star.py",
+                                 os.path.join("pkg", "nested.py")})
 
     def test_order_is_stable_files_then_lines(self):
         files = [site.file for site in self.found.sites]
@@ -213,7 +235,8 @@ class ScanReportRenderingTest(unittest.TestCase):
         document = report.scan_to_json("root", self.checked(), [Skipped("c.py", 0, "why")])
         self.assertEqual(set(document), {"schema", "root", "sites", "skipped"})
         self.assertEqual(set(document["sites"][1]),
-                         {"file", "line", "col", "call", "modes", "note", "result"})
+                         {"file", "line", "col", "pattern_line", "call", "modes", "note",
+                          "result"})
         self.assertEqual(document["sites"][1]["modes"], list(MODES))
         self.assertEqual(document["skipped"], [{"file": "c.py", "line": 0, "reason": "why"}])
 

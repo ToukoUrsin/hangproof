@@ -143,7 +143,8 @@ def scan_to_json(root: str, checked, skipped) -> dict:
 
     schema   int, JSON_SCHEMA_VERSION
     root     str, the path that was scanned
-    sites    [{file, line, col, call, modes, note, result}], result as in result_to_json
+    sites    [{file, line, col, pattern_line, call, modes, note, result}], result as in
+             result_to_json; line and col are the call's, pattern_line where its regex text starts
     skipped  [{file, line, reason}], what was found but not analysed (line 0 = whole file)
     """
     return {
@@ -337,5 +338,6 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
 
 
 def _site_to_json(site, result: Result) -> dict:
-    return {"file": site.file, "line": site.line, "col": site.col, "call": site.call,
-            "modes": list(site.modes), "note": site.note, "result": result_to_json(result)}
+    return {"file": site.file, "line": site.line, "col": site.col,
+            "pattern_line": site.pattern_line, "call": site.call, "modes": list(site.modes),
+            "note": site.note, "result": result_to_json(result)}

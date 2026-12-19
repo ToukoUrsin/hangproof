@@ -32,6 +32,7 @@ from .syntax import (Alt, Assertion, Atomic, Backref, Char, CharSet, Conditional
 START = 0                    # the state before the first character
 TOP_SCOPE = 0                # the scope of the whole pattern
 REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
+REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
 MAX_POSITIONS = 20_000
 MAX_EDGES = 200_000
 MAX_GATE_SETS = 8
@@ -187,6 +188,7 @@ class NFA:
     search_scan: int | None
     ascii_only: bool
     exact: bool                  # simulation decides membership exactly (no approximation was made)
+    history: int                 # characters before an index that an assertion there can read
     notes: tuple[str, ...]
 
     def __post_init__(self) -> None:
@@ -224,6 +226,13 @@ class NFA:
         return frozenset(x for x, pos in enumerate(self.positions)
                          if all(self.scopes[s].kind not in LOOKAROUND_KINDS or s in enclosing
                                 for s in pos.scopes))
+
+    def lookaheads_within(self, scope: int) -> list[int]:
+        """Lookahead scopes nested in scope at any depth, except inside a lookbehind."""
+        path = self.scopes[scope].path
+        return [s for s, inner in enumerate(self.scopes)
+                if inner.kind == "lookahead" and s != scope and inner.path[:len(path)] == path
+                and all(self.scopes[t].kind != "lookbehind" for t in inner.path[len(path):])]
 
     def parses(self, paths: Paths, subject: str, index: int) -> int:
         """How many of paths get past their assertions at index of subject."""
@@ -411,6 +420,7 @@ class _Builder:
         self.notes: list[str] = []
         self.masks: dict[CharSet, int] = {}
         self.exact = True
+        self.history = 1
         self._position(0, "", ())
 
     def _position(self, mask: int, text: str, loops: tuple[str, ...]) -> int:
@@ -495,12 +505,14 @@ class _Builder:
         if node.kind == "possessive":   # x*+ is exactly (?>x*)
             return self._atomic(Repeat(node.body, node.lo, node.hi, "greedy"), render(node))
         lo = node.lo
-        if lo > REPEAT_EXPANSION_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT:
+        if lo > REQUIRED_COPIES_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT:
             self.exact = False
-        if lo > REPEAT_EXPANSION_LIMIT:
-            self._note(f"{render(node)}: more than {REPEAT_EXPANSION_LIMIT} required repetitions "
-                       f"are analysed as {REPEAT_EXPANSION_LIMIT} (fewer copies hide no loop)")
-            lo = REPEAT_EXPANSION_LIMIT
+        if lo > REQUIRED_COPIES_LIMIT:
+            # Required copies are kept up to a high limit because attack prefixes
+            # are spelled from them: x{44,88} needs 44 characters before any pump.
+            self._note(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required repetitions "
+                       f"are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies hide no loop)")
+            lo = REQUIRED_COPIES_LIMIT
         if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT:
             if node.hi is not None:
                 self._note(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT} are analysed as "
@@ -561,6 +573,7 @@ class _Builder:
         self.exact = outer_exact and evaluable
         if evaluable:
             gate = LookGate(scope, node.ahead, node.negative, node.width)
+            self.history = max(self.history, node.width)
         else:
             gate = syntax.UNKNOWN
             self._note(f"{render(node)} holds an atomic group, a backreference or an "
@@ -600,7 +613,8 @@ class _Builder:
                  if (kept := _possible(paths, x == START, char_follows=False)) is not None}
         return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
                    self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
-                   self.exact and not self._uses_unknown_gates(final), tuple(self.notes))
+                   self.exact and not self._uses_unknown_gates(final), self.history,
+                   tuple(self.notes))
 
     def _uses_unknown_gates(self, final: dict[int, Paths]) -> bool:
         """Backreferences and lookarounds that cannot be evaluated become

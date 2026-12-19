@@ -46,6 +46,9 @@ MAX_LINK_SEARCH_STATES = 5_000
 MAX_LINK_CANDIDATES = 8
 MAX_CHAIN_WORDS = 12
 MAX_LEADS = 48             # distinct search states tried in front of a pump
+MAX_ENDINGS = 48           # distinct states tried after the pumps
+MAX_SPELLINGS = 8          # spellings of one pump word tried against the assertions
+MAX_CONFIRMED_CHAINS = 4   # confirmed polynomial chains ranked against each other
 MAX_PUMPS = 8
 GROWTH_PUMPS = 32           # run counts are compared at n = 32 and n = 64 pumps
 SUPERLINEAR = 1.5           # log2 of the growth when n doubles: 1 is linear, 2 quadratic
@@ -114,9 +117,10 @@ def _steepest_first(pumps) -> tuple[Pump, ...]:
     return tuple(kept.values())[:MAX_PUMPS]
 
 
-def _shortest_word(nfa: NFA, source, goal, neighbours, limit: int) -> str | None:
-    """Breadth-first search for the shortest string leading from source to
-    goal; neighbours(state) yields (character mask, next state)."""
+def _shortest_path(source, goal, neighbours, limit: int) -> tuple[int, ...] | None:
+    """Breadth-first search for the shortest word leading from source to goal,
+    as one character set per step; neighbours(state) yields (character set,
+    next state). None when goal is not found within limit states."""
     parents = {source: None}
     queue = deque([source])
     while queue:
@@ -125,8 +129,8 @@ def _shortest_word(nfa: NFA, source, goal, neighbours, limit: int) -> str | None
             letters = []
             while parents[state] is not None:
                 state, mask = parents[state]
-                letters.append(nfa.char(mask))
-            return "".join(reversed(letters))
+                letters.append(mask)
+            return tuple(reversed(letters))
         for mask, nxt in neighbours(state):
             if nxt not in parents:
                 if len(parents) >= limit:
@@ -193,12 +197,20 @@ class _View:
     def __init__(self, nfa: NFA, scope: int, dead: set[int], accepting: dict) -> None:
         self.nfa = nfa
         self.scope = scope
-        self.dead = dead
         self.accepting = accepting
-        self.universe = nfa.universe(scope)
+        # The matcher's work includes the sub-searches its lookaheads run: a
+        # loop in a lookahead body costs ~n at every start, like a loop in the
+        # pattern. So a view also stands on the lookahead bodies inside it,
+        # where reaching the body's end stops that sub-search. They never lead
+        # back into the pattern, so they cannot make it match.
+        lookaheads = nfa.lookaheads_within(scope)
+        self.own = nfa.universe(scope)
+        self.universe = self.own.union(*(nfa.universe(s) for s in lookaheads))
+        self.dead = dead | {x for s in lookaheads
+                            for x, paths in nfa.scope_exit[s].items() if paths.free}
         self.group = {x: self._atomic_group(x) for x in self.universe}
         self.edges = {x: self._edges_from(x) for x in self.universe}
-        self.moves = {x: [e for e in edges if e.target not in dead]
+        self.moves = {x: [e for e in edges if e.target not in self.dead]
                       for x, edges in self.edges.items()}
 
     def _atomic_group(self, x: int) -> int | None:
@@ -262,6 +274,15 @@ class _View:
         return any(state[i] == state[j] and picks[i] is picks[j] and picks[i].count > 1
                    for j in range(len(state)) for i in range(j))
 
+    def committed_edges(self, x: int, subject: str, index: int) -> list[_Edge]:
+        """The edges a run at x inside an atomic group takes when the group
+        holds on as long as it can: leaving only if staying is impossible."""
+        bit = self.nfa.bit(subject[index])
+        group = self.group[x]
+        staying = [e for e in self.edges[x] if self.group.get(e.target) == group
+                   and e.mask & bit and self.parses(e, subject, index)]
+        return staying or self.edges[x]
+
     def step(self, states, subject: str, index: int) -> set[int]:
         """Exact simulation: positions reachable by reading subject[index]."""
         bit = self.nfa.bit(subject[index])
@@ -279,8 +300,14 @@ class _View:
 
 
 class _PumpFinder:
-    """Runs the EDA and IDA searches over every view and keeps what survives
-    the growth check."""
+    r"""Runs the EDA and IDA searches over every view and keeps what survives
+    the growth check.
+
+    Words found in the products are kept as one character set per step
+    ("letters") and only spelled out at the end: the products assume every
+    assertion passes, and the right spelling is the one the assertions let
+    through (a newline before a multiline ^, a non-word character before \b).
+    """
 
     def __init__(self, automaton: NFA, mode: str, budget: Budget) -> None:
         self.automaton = automaton
@@ -293,7 +320,9 @@ class _PumpFinder:
         self.top_dead = set() if mode == "fullmatch" else {
             x for x, paths in automaton.final.items() if paths.free}
         self._lead_cache: tuple[list[str], bool] | None = None
+        self._ending_cache: dict[tuple, tuple[list[str], bool]] = {}
         self.killers = sorted(automaton.alphabet, key=lambda c: (c.isalnum(), c.isspace(), c == "\n"))
+        self.preferred = list(dict.fromkeys(["\n", " "] + self.killers))
 
     def run(self) -> None:
         views = []
@@ -347,13 +376,17 @@ class _PumpFinder:
                 break
             self.budget.check()
             cycle = self._eda_cycle(graph, set(members))
-            if cycle is not None:
-                position, word = cycle
-                self._report(view, "exponential", None, position, word, self._loop_text(view, position))
+            # a cycle inside a lookahead body is reported by that body's own view
+            if cycle is not None and cycle[0] in view.own:
+                position, letters = cycle
+                pump = self._confirm(view, "exponential", None, position, letters,
+                                     self._loop_text(view, position))
+                if pump is not None:
+                    self.pumps.append(pump)
         return graph
 
-    def _eda_cycle(self, graph: dict, members: set) -> tuple[int, str] | None:
-        """(q, w): w leads from q back to q along two different paths."""
+    def _eda_cycle(self, graph: dict, members: set) -> tuple[int, tuple[int, ...]] | None:
+        """(q, letters): a word leads from q back to q along two different paths."""
         diagonal = [s for s in members if s[0] == s[1]]
         if not diagonal:
             return None
@@ -361,67 +394,94 @@ class _PumpFinder:
         def inside(state):
             return ((mask, nxt) for mask, nxt, _ in graph[state] if nxt in members)
 
-        def word(source, goal):
-            return _shortest_word(self.automaton, source, goal, inside, len(members) + 1)
+        def path(source, goal):
+            return _shortest_path(source, goal, inside, len(members) + 1)
 
         for state in diagonal:
             for mask, nxt, twin in graph[state]:
                 if twin and nxt in members:
-                    return state[0], self.automaton.char(mask) + word(nxt, state)
+                    return state[0], (mask,) + path(nxt, state)
         apart = next((s for s in members if s[0] != s[1]), None)
         if apart is None:
             return None
-        return diagonal[0][0], word(diagonal[0], apart) + word(apart, diagonal[0])
+        return diagonal[0][0], path(diagonal[0], apart) + path(apart, diagonal[0])
 
     # IDA
 
     def _polynomial(self, view: _View, pairs: dict) -> None:
-        """Find the longest chain of loops that one pump string links, and
-        report it with degree = number of loops in the chain."""
+        """Rank chains of loops linked by one pump word, longest first, and
+        report the first that survives the growth check with its degree (the
+        number of loops in it). Trying further chains matters: the longest
+        one on paper can be blocked by an assertion while a shorter one is not."""
         loops = self._loops(view)
         links = self._links(view, loops, pairs)
         if not links:
             return
         words = list(dict.fromkeys(links.values()))
         if len(words) > 1:
-            words.append("".join(words))
-        best = None
+            words.append(tuple(mask for word in words for mask in word))
+        candidates = []
         for word in words[:MAX_CHAIN_WORDS]:
             found = self._chain(view, loops, links, word, pairs)
-            if found and (best is None or (len(found[0]), -len(word)) > (len(best[0]), -len(best[2]))):
-                best = (*found, word)
-        if best is None:
-            return
-        chain, holding, word = best
-        if self._scan_is_idle(loops[chain[0]], word):
-            chain = chain[1:]
-        if len(chain) < 2:
-            return
-        where = " then ".join(self._innermost_loop(min(loops[i])) for i in chain)
-        self._report(view, "polynomial", len(chain), holding[chain[0], chain[1]], word,
-                     self._scoped(view, where))
+            if found:
+                candidates.append((*found, word))
+        candidates.sort(key=lambda c: (-len(c[0]), len(c[2])))
+        confirmed = []
+        for chain, holding, word in candidates:
+            if len(confirmed) >= MAX_CONFIRMED_CHAINS:
+                break
+            if self._scan_is_idle(loops[chain[0]], word):
+                chain = chain[1:]
+            if len(chain) < 2:
+                continue
+            start = holding[chain[0], chain[1]]
+            where = " then ".join(self._innermost_loop(min(loops[i])) for i in chain)
+            pump = self._confirm(view, "polynomial", len(chain), start, word,
+                                 self._scoped(view, where))
+            if pump is not None:
+                confirmed.append((pump, start))
+        if confirmed:
+            self.pumps.append(max(confirmed, key=lambda found: (
+                found[0].degree, round(self._committed_growth(view, found[1], found[0])),
+                -len(found[0].pump)))[0])
 
-    def _scan_is_idle(self, component: frozenset, word: str) -> bool:
+    def _committed_growth(self, view: _View, position: int, pump: Pump) -> float:
+        """Growth with atomic groups leaving only when they cannot go on (what
+        a possessive repeat does). Not an upper bound, so it never drops a
+        pump; it only ranks confirmed ones: a pump that grows only because the
+        count lets an atomic group exit everywhere is a weak attack."""
+        return self._growth(view, position, pump.prefix, pump.pump, commit=True)
+
+    def _scan_is_idle(self, component: frozenset, word: tuple[int, ...]) -> bool:
         """Whether the search scan adds no degree to this chain.
 
         re.search moves to the next start only when the current one fails, so
         the scan costs a factor n only if the starts inside the pumps are
         reached. They are not if, whatever comes before the pumps (every lead,
-        see _leads) and whatever comes after them, the match succeeds at a
-        start before the pumps. Decided only when the leads are complete and
+        see _leads), however the pump is spelled and whatever follows it
+        (every ending, see _endings), the match succeeds at a start before
+        the pumps. Decided only when leads and endings are complete and
         simulation is exact, since a simulated match must then be a real one.
         """
         scan = self.automaton.search_scan
         leads, complete = self._leads()
         if scan not in component or not complete or not self.automaton.exact:
             return False
-        idle = all(self._succeeds(self.top_view, START, lead, lead + word * 3 + ending,
+        for spelling in self._spellings(word):
+            for lead in leads:
+                body = lead + spelling * 3
+                alive = self._run(self.top_view, {START}, body + "\x00", 0, len(body), True,
                                   last_start=len(lead))
-                   for lead in leads for ending in self.killers + [""])
-        if idle:
-            self._note(f"re.search succeeds before reaching {word!r} * n whatever surrounds "
-                       f"it, so trying later starts adds nothing")
-        return idle
+                if alive is None:
+                    continue   # the first starts succeed within the pumps already
+                endings, complete_endings = self._endings(self.top_view, alive, body)
+                if not complete_endings or not all(
+                        self._succeeds_from(self.top_view, alive, body, ending)
+                        for ending in endings):
+                    return False
+        self._note(f"re.search succeeds before reaching {self._spell(word)!r} * n whatever "
+                   f"surrounds it, so trying later starts adds nothing")
+        return True
 
     def _loops(self, view: _View) -> list[frozenset[int]]:
         """Components of live positions that can repeat, sources first."""
@@ -437,14 +497,14 @@ class _PumpFinder:
                 found.append(members)
         return found
 
-    def _links(self, view: _View, loops: list, pairs: dict) -> dict[tuple[int, int], str]:
-        """(i, j) -> a string that loops in loops[i], leads into loops[j] and
-        loops there, found in the triple product."""
+    def _links(self, view: _View, loops: list, pairs: dict) -> dict[tuple[int, int], tuple]:
+        """(i, j) -> letters of a word that loops in loops[i], leads into
+        loops[j] and loops there, found in the triple product."""
         links = {}
         for i, j in self._ordered_pairs(view, loops):
             for p, r in self._link_candidates(loops[i], loops[j], pairs):
                 self.budget.check()
-                word = _shortest_word(self.automaton, (p, p, r), (p, r, r),
+                word = _shortest_path((p, p, r), (p, r, r),
                                       lambda s: ((m, n) for m, n, _ in view.successors(s)),
                                       MAX_LINK_SEARCH_STATES)
                 if word:
@@ -481,7 +541,7 @@ class _PumpFinder:
                     if found >= MAX_LINK_CANDIDATES:
                         return
 
-    def _chain(self, view: _View, loops: list, links: dict, word: str, pairs: dict):
+    def _chain(self, view: _View, loops: list, links: dict, word: tuple, pairs: dict):
         """Longest chain of loops linked by word itself: (component indices,
         {linked pair: position to pump from}), or None if word links nothing."""
         holding = {}
@@ -497,45 +557,67 @@ class _PumpFinder:
             longest[i] = [i] + max(nexts, key=len, default=[])
         return max(longest.values(), key=len), holding
 
-    def _link_holds(self, view: _View, first, second, word: str, pairs: dict) -> int | None:
+    def _link_holds(self, view: _View, first, second, word: tuple, pairs: dict) -> int | None:
         """A position p of first such that word loops at p, leads from p to some
         r of second and loops at r, all three runs reading it together."""
         for p, r in self._link_candidates(first, second, pairs):
             states = {(p, p, r)}
-            for ch in word:
+            for mask in word:
                 self.budget.check()
-                bit = self.automaton.bit(ch)
-                states = {nxt for s in states for _, nxt, _ in view.successors(s, bit)}
+                states = {nxt for s in states for _, nxt, _ in view.successors(s, mask)}
             if (p, r, r) in states:
                 return p
         return None
 
     # Reporting
 
-    def _report(self, view: _View, kind: str, degree: int | None, position: int,
-                word: str, where: str) -> None:
-        """Turn a candidate into a Pump if a prefix reaches it and the growth
-        check confirms it; the degree claimed is the smaller of the chain
-        length and the measured growth."""
+    def _confirm(self, view: _View, kind: str, degree: int | None, position: int,
+                 word: tuple[int, ...], where: str) -> Pump | None:
+        """The candidate as a Pump if a prefix reaches it and the growth check
+        confirms it under some spelling of the word. A spelling with a prefix
+        and suffix that make the match fail is preferred; the degree claimed
+        is the smaller of the chain length and the measured growth."""
         prefix = self._prefix(view.scope, position)
         if prefix is None:
-            return
-        attack = self._failing_attack(view, position, prefix, word)
-        if attack is None:
-            self._note(f"no prefix and suffix make the match fail around {word!r} * n in the "
-                       f"model; the matcher may succeed before backtracking through every parse")
-            attack = prefix, self.killers[0]
-        prefix, suffix = attack
-        growth = self._growth(view, position, prefix, word)
-        if growth < SUPERLINEAR:
-            self._note(f"dropped the pump {word!r} at {where}: with assertions evaluated, the "
-                       f"work grows only linearly ({growth:.2f} doublings per doubling of n)")
-            return
-        if kind == "polynomial":
-            degree = min(degree, round(growth))
-            if degree < 2:
-                return
-        self.pumps.append(Pump(kind, degree, prefix, word, suffix, where))
+            return None
+        unconfirmed = None
+        for spelling in self._spellings(word):
+            attack = self._failing_attack(view, position, prefix, spelling)
+            growth = self._growth(view, position, attack[0] if attack else prefix, spelling)
+            claimed = degree if kind == "exponential" else min(degree, round(growth))
+            if growth < SUPERLINEAR or (kind == "polynomial" and claimed < 2):
+                continue
+            if attack is not None:
+                return Pump(kind, claimed, attack[0], spelling, attack[1], where)
+            if unconfirmed is None:
+                lead_prefix, ending = self._likeliest_slow_attack(view, position, prefix, spelling)
+                unconfirmed = Pump(kind, claimed, lead_prefix, spelling, ending, where)
+        if unconfirmed is not None:
+            self._note(f"no prefix and suffix make the match fail around {unconfirmed.pump!r} "
+                       f"* n in the model; the matcher may succeed before backtracking "
+                       f"through every parse")
+            return unconfirmed
+        self._note(f"dropped the pump {self._spell(word)!r} at {where}: with assertions "
+                   f"evaluated, the work grows only linearly however it is spelled")
+        return None
+
+    def _spell(self, word: tuple[int, ...], prefer: str | None = None) -> str:
+        """One character per letter: prefer where the letter allows it, else
+        the most readable one."""
+        bit = self.automaton.bit(prefer) if prefer else 0
+        return "".join(prefer if mask & bit else self.automaton.char(mask) for mask in word)
+
+    def _spellings(self, word: tuple[int, ...]) -> list[str]:
+        """The readable spelling, then spellings that favour a newline, a space
+        and the other non-word characters: what assertions look at."""
+        spellings = [self._spell(word)]
+        for prefer in self.preferred:
+            if len(spellings) >= MAX_SPELLINGS:
+                break
+            spelling = self._spell(word, prefer)
+            if spelling not in spellings:
+                spellings.append(spelling)
+        return spellings
 
     def _prefix(self, scope: int, target: int) -> str | None:
         """Shortest string that brings a run from the start to target without
@@ -550,7 +632,8 @@ class _PumpFinder:
                 if y in allowed and positions[y].mask and (y == target or y not in self.top_dead):
                     yield positions[y].mask, y
 
-        return _shortest_word(self.automaton, START, target, neighbours, len(positions) + 1)
+        path = _shortest_path(START, target, neighbours, len(positions) + 1)
+        return None if path is None else self._spell(path)
 
     def _failing_attack(self, view: _View, position: int, prefix: str,
                         word: str) -> tuple[str, str] | None:
@@ -561,51 +644,117 @@ class _PumpFinder:
         follows them: in ^\s+|\s+$ the first alternative succeeds at once on
         "   x" but fails on "x   x". So every lead (see _leads) is tried in
         front of the prefix; the search scan lets a run reach the pump after
-        any lead."""
+        any lead. Endings may need more than one character: after .*$ a
+        lone newline lets $ match, a newline and one more character does not."""
         leads = self._leads()[0] if view.scope == TOP_SCOPE else [""]
         for lead in leads:
             body = lead + prefix + word * 3
-            for ending in self.killers + [""]:
-                if not self._succeeds(view, position, lead + prefix, body + ending):
+            alive = self._alive_after(view, position, lead + prefix, body)
+            if alive is None:
+                continue
+            for ending in self._endings(view, alive, body)[0]:
+                if not self._succeeds_from(view, alive, body, ending):
                     return lead + prefix, ending
         return None
+
+    def _likeliest_slow_attack(self, view: _View, position: int, prefix: str,
+                               word: str) -> tuple[str, str]:
+        r"""When every ending lets the match succeed, the matcher still hangs if
+        it meets the success late: choose the ending with the most runs per
+        successful run (counted with assertions evaluated), so that the
+        successes are a small part of what has to be tried first. For
+        ^([\s\S]*?)([^/]+?|)/*$ an ending "/a" leaves almost no split that
+        succeeds, where "!" lets every split succeed at once."""
+        alive = self._alive_after(view, position, prefix, prefix + word * 3)
+        endings = self._endings(view, alive, prefix + word * 3)[0] if alive is not None else [""]
+        # one ending per state is enough to decide failure, not to rank: "a"
+        # and "/a" leave the same positions alive but kill different runs
+        singles = [e for e in endings if len(e) == 1]
+        endings = list(dict.fromkeys(endings + [a + b for a in singles for b in singles]))
+        body = prefix + word * GROWTH_PUMPS
+        scored = []
+        for ending in endings:
+            total, succeeded = self._work(view, position, prefix, body + ending)
+            scored.append((total / (1 + succeeded), -len(ending), ending))
+        return prefix, max(scored)[2]
 
     def _leads(self) -> tuple[list[str], bool]:
         """Short strings that put re.search in every distinct state it can be in
         before the pumps begin, without having succeeded yet; and whether that
-        list is complete. Two leads are the same state when they leave the
-        same automaton positions alive and end in the same kind of character:
-        all an assertion at the next index can see of the past is whether
-        there is one, whether it is a word character and whether it is a
-        newline.
-
-        Without the scan (match, fullmatch) nothing may precede the pattern's
-        own prefix, so the only lead is the empty one."""
-        if self._lead_cache is not None:
-            return self._lead_cache
-        scan = self.automaton.search_scan
-        if scan is None:
-            self._lead_cache = [""], False
-            return self._lead_cache
-        leads, seen, frontier = [], set(), [""]
-        while frontier and len(leads) < MAX_LEADS:
-            lead = frontier.pop(0)
-            # a sentinel after the lead keeps $ and \Z from seeing an end there
-            alive = self._run(self.top_view, {START}, lead + "\x00", 0, len(lead), True)
-            key = (frozenset(alive), self._look_back(lead)) if alive is not None else None
-            if key is None or key in seen:
-                continue
-            seen.add(key)
-            leads.append(lead)
-            frontier.extend(lead + ch for ch in self.automaton.alphabet)
-        self._lead_cache = leads, not frontier
+        list is complete. Without the scan (match, fullmatch) nothing may
+        precede the pattern's own prefix, so the only lead is the empty one."""
+        if self._lead_cache is None:
+            if self.automaton.search_scan is None:
+                self._lead_cache = [""], False
+            else:
+                start = frozenset({START})
+                self._lead_cache = self._distinct_extensions(self.top_view, start, "", MAX_LEADS)
         return self._lead_cache
 
-    def _look_back(self, lead: str) -> tuple[bool, bool] | None:
-        r"""What \b, \B and multiline ^ at the end of lead can see of it."""
-        if not lead:
+    def _endings(self, view: _View, alive: set[int], before: str) -> tuple[list[str], bool]:
+        """Short strings to put after before (the text so far), one per
+        distinct state the matcher can be left in, and whether that list is
+        complete. They depend only on the positions alive and on what
+        assertions can see of before, so they are computed once per state."""
+        context = before[-self.automaton.history:]
+        key = (view.scope, frozenset(alive), self._look_back(context))
+        if key not in self._ending_cache:
+            self._ending_cache[key] = self._distinct_extensions(view, frozenset(alive), context,
+                                                                MAX_ENDINGS)
+        return self._ending_cache[key]
+
+    def _distinct_extensions(self, view: _View, alive: frozenset, context: str,
+                             limit: int) -> tuple[list[str], bool]:
+        """Breadth-first over strings read from the positions alive, after the
+        text context ("" at the start of the subject), keeping one string per
+        state: the positions left alive and what assertions at the next index
+        can see of the text. Strings after which a run has already succeeded
+        are skipped: nothing appended can undo a success."""
+        found, seen, frontier = [], set(), deque([""])
+        while frontier and len(found) < limit:
+            extra = frontier.popleft()
+            text = context + extra
+            # a sentinel after the text keeps $ and \Z from seeing an end there
+            states = self._run(view, set(alive), text + "\x00", len(context), len(text),
+                               self._anywhere(view))
+            if states is None:
+                continue
+            key = (frozenset(states), self._look_back(text))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(extra)
+            frontier.extend(extra + ch for ch in self.killers)
+        return found, not frontier
+
+    def _look_back(self, text: str) -> tuple | str | None:
+        r"""What assertions at the end of text can see of it: for \b, \B and a
+        multiline ^, whether the last character is a word character or a
+        newline; with lookbehinds, the last characters they read."""
+        if not text:
             return None
-        return syntax.is_word_char(lead[-1], self.automaton.ascii_only), lead[-1] == "\n"
+        if self.automaton.history > 1:
+            return text[-self.automaton.history:]
+        return syntax.is_word_char(text[-1], self.automaton.ascii_only), text[-1] == "\n"
+
+    def _anywhere(self, view: _View) -> bool:
+        """Can a run succeed before the end of the subject? Not for the whole
+        pattern under fullmatch."""
+        return view.scope != TOP_SCOPE or self.mode != "fullmatch"
+
+    def _alive_after(self, view: _View, position: int, prefix: str,
+                     body: str) -> set[int] | None:
+        """Positions alive once body is read, or None if a run already succeeded."""
+        runs, start = self._runs_from(view, position, prefix)
+        # a sentinel after the body keeps $ and \Z from seeing an end there
+        return self._run(view, set(runs), body + "\x00", start, len(body), self._anywhere(view))
+
+    def _succeeds_from(self, view: _View, alive: set[int], before: str, ending: str) -> bool:
+        """Does a run alive after before succeed once ending is read?"""
+        context = before[-self.automaton.history:]
+        text = context + ending
+        states = self._run(view, set(alive), text, len(context), len(text), self._anywhere(view))
+        return states is None or view.accepts(states, text, len(text))
 
     def _runs_from(self, view: _View, position: int, prefix: str) -> tuple[dict[int, int], int]:
         """Where the matcher stands when the pump begins: the whole match starts
@@ -614,40 +763,42 @@ class _PumpFinder:
             return {START: 1}, 0
         return {position: 1}, len(prefix)
 
-    def _growth(self, view: _View, position: int, prefix: str, word: str) -> float:
+    def _growth(self, view: _View, position: int, prefix: str, word: str,
+                commit: bool = False) -> float:
         """log2 of how much the automaton's run count grows when the number of
         pumps doubles. Runs of the automaton include every path the matcher
         can take, so a pump whose count stays linear here cannot hang it."""
-        small = self._work(view, position, prefix, prefix + word * GROWTH_PUMPS)
-        large = self._work(view, position, prefix, prefix + word * (2 * GROWTH_PUMPS))
+        small = self._work(view, position, prefix, prefix + word * GROWTH_PUMPS, commit)[0]
+        large = self._work(view, position, prefix, prefix + word * (2 * GROWTH_PUMPS), commit)[0]
         return math.log2(large / small) if small else 0.0
 
-    def _work(self, view: _View, position: int, prefix: str, subject: str) -> int:
+    def _work(self, view: _View, position: int, prefix: str, subject: str,
+              commit: bool = False) -> tuple[int, int]:
+        """Runs of the automaton on subject summed over every index, and how
+        many of them succeed (with assertions evaluated). With commit, a run
+        inside an atomic group leaves it only where it cannot go on inside."""
         counts, start = self._runs_from(view, position, prefix)
-        total = 0
+        total = succeeded = 0
+        anywhere = self._anywhere(view)
         for index in range(start, len(subject)):
             self.budget.check()
             bit = self.automaton.bit(subject[index])
             following = {}
             for x, runs in counts.items():
-                for edge in view.edges[x]:
+                edges = view.edges[x]
+                if commit and view.group[x] is not None:
+                    edges = view.committed_edges(x, subject, index)
+                for edge in edges:
                     if edge.mask & bit:
                         parses = view.parses(edge, subject, index)
                         if parses:
                             following[edge.target] = following.get(edge.target, 0) + runs * parses
             counts = following
             total += sum(counts.values())
-        return total
-
-    def _succeeds(self, view: _View, position: int, prefix: str, subject: str,
-                  last_start: int | None = None) -> bool:
-        """Exact simulation: does some run succeed on subject? For the top scope
-        under fullmatch only the end of the string counts. last_start stops the
-        search scan there, so only starts up to that index are tried."""
-        runs, start = self._runs_from(view, position, prefix)
-        anywhere = view.scope != TOP_SCOPE or self.mode != "fullmatch"
-        alive = self._run(view, set(runs), subject, start, len(subject), anywhere, last_start)
-        return alive is None or view.accepts(alive, subject, len(subject))
+            if anywhere or index + 1 == len(subject):
+                succeeded += sum(runs for x, runs in counts.items() if x in view.accepting
+                                 and self.automaton.parses(view.accepting[x], subject, index + 1))
+        return total, succeeded
 
     def _run(self, view: _View, states: set[int], subject: str, start: int, stop: int,
              anywhere: bool, last_start: int | None = None) -> set[int] | None:

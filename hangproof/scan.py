@@ -1,10 +1,11 @@
 """Find every regex a Python code base hands to ``re``, without running it.
 
 The scanner reads source with ast only: a hostile or broken file can make
-it skip that file, never execute anything. Only literal patterns are
-reported as sites; everything found but not analysable (a pattern built at
-run time, flags we cannot resolve, a file we cannot parse) is returned as
-Skipped, so a clean scan never hides what was not looked at.
+it skip that file, never execute anything. Only literal patterns, given
+inline or through a name bound once to a literal, are reported as sites;
+everything found but not analysable (a pattern built at run time, flags we
+cannot resolve, a file we cannot parse) is returned as Skipped, so a clean
+scan never hides what was not looked at.
 """
 from __future__ import annotations
 
@@ -70,6 +71,9 @@ class Site:
     modes: tuple[str, ...]    # every mode the pattern is used in; all of MODES when untraced
     call: str                 # the call as written, e.g. "re.compile" or "rx.search"
     note: str = ""
+    # Where the pattern's text starts: the call's own line for an inline literal, the
+    # assignment's line for a pattern passed by name. 0 when not recorded.
+    pattern_line: int = 0
 
 
 @dataclass(frozen=True)
@@ -201,6 +205,9 @@ class _SiteFinder:
         self.parents = {child: node for node in ast.walk(tree)
                         for child in ast.iter_child_nodes(node)}
         self.module_names, self.function_names, self.flag_names = _re_imports(tree)
+        self.bindings = _bindings(tree)
+        if not self.module_names and _reaches_re_by_star_import(tree, self.bindings):
+            self.module_names = {"re"}
         self.sites: list[Site] = []
         self.skipped: list[Skipped] = []
         for node in ast.walk(tree):
@@ -222,7 +229,14 @@ class _SiteFinder:
 
     def _record(self, call: ast.Call, function: str) -> None:
         written = ast.unparse(call.func)
-        pattern, why_not = _literal_pattern(call)
+        node = _argument(call, 0, "pattern")
+        origin = ""
+        if isinstance(node, ast.Name):
+            value = self._constant_value(node)
+            if value is not None:
+                origin = f"pattern is {node.id}, bound at line {value.lineno}"
+                node = value
+        pattern, why_not = _literal_pattern(node)
         if why_not:
             self._skip(call, f"{written}: {why_not}")
             return
@@ -234,8 +248,41 @@ class _SiteFinder:
             modes, note = self._compiled_modes(call)
         else:
             modes, note = (FUNCTION_MODES[function],), ""
+        note = "; ".join(part for part in (origin, note) if part)
         self.sites.append(Site(self.file, call.lineno, call.col_offset + 1, pattern, flags,
-                               modes, written, note))
+                               modes, written, note, node.lineno))
+
+    def _constant_value(self, name: ast.Name) -> ast.expr | None:
+        """The literal a name holds, when the file binds it exactly once, by ``NAME = "..."``.
+
+        One binding in the whole file and an assignment in a scope the use can see
+        leave no other value the name could hold when the call runs; anything less
+        certain (rebound, a parameter, a loop variable) is not resolved.
+        """
+        stores = self.bindings.get(name.id, [])
+        if len(stores) != 1 or not isinstance(stores[0], ast.Name):
+            return None
+        statement = self.parents.get(stores[0])
+        if not (isinstance(statement, ast.Assign) and statement.targets == [stores[0]]
+                or isinstance(statement, ast.AnnAssign) and statement.target is stores[0]):
+            return None
+        if statement.value is None or not self._sees(name, statement):
+            return None
+        _, not_literal = _literal_pattern(statement.value)
+        return None if not_literal else statement.value
+
+    def _sees(self, use: ast.AST, statement: ast.stmt) -> bool:
+        """Python scoping: a use sees its own scope and enclosing functions or the module,
+        never an enclosing class body."""
+        home = self._enclosing(statement, _SCOPES)
+        scope = self._enclosing(use, _SCOPES)
+        if scope is home:
+            return True
+        while scope is not None:
+            scope = self._enclosing(scope, _SCOPES)
+            if scope is home:
+                return not isinstance(home, ast.ClassDef)
+        return False
 
     def _skip(self, call: ast.Call, reason: str) -> None:
         self.skipped.append(Skipped(self.file, call.lineno, reason))
@@ -376,9 +423,44 @@ def _bind_from_import(alias: ast.alias, functions: dict[str, str], flags: dict[s
         flags[alias.asname or alias.name] = FLAG_VALUES[alias.name]
 
 
-def _literal_pattern(call: ast.Call) -> tuple[str | None, str | None]:
+def _bindings(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Every node that binds each name anywhere in the file: assignments, parameters,
+    imports, definitions. Counting all of them makes "bound once" a conservative test."""
+    bindings: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            names = [node.id]
+        elif isinstance(node, ast.arg):
+            names = [node.arg]
+        elif isinstance(node, ast.alias):
+            names = [node.asname or node.name.split(".")[0]]
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names = [node.name]
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names = [node.name]
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names = list(node.names)
+        else:
+            continue
+        for name in names:
+            bindings.setdefault(name, []).append(node)
+    return bindings
+
+
+def _reaches_re_by_star_import(tree: ast.Module, bindings: dict[str, list[ast.AST]]) -> bool:
+    """True when ``re`` can only come from a ``from x import *``.
+
+    Such a file calls re.compile with no import of its own (nltk's corpus readers
+    do); a name re that the file never binds and a star import supplies is taken to
+    be the re module, so those calls are not silently missed.
+    """
+    star = any(isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+               for node in ast.walk(tree))
+    return star and "re" not in bindings
+
+
+def _literal_pattern(node: ast.expr | None) -> tuple[str | None, str | None]:
     """(pattern, None) for a literal str pattern, else (None, why it was not analysed)."""
-    node = _argument(call, 0, "pattern")
     if node is None or isinstance(node, ast.Starred):
         return None, "pattern not given literally"
     if isinstance(node, ast.Constant) and isinstance(node.value, str):

@@ -494,10 +494,128 @@ class LookaroundEvaluationTest(EngineCase):
     def test_lookahead_that_blocks_every_start_is_evaluated_exactly(self):
         self.assertSafe(r"(?=\S)\s+$")
 
+    # What fix.suggest makes of the Cloudflare rule (tests/test_fix.py): every
+    # search start guarded, the loops possessive. What is left is real: starts
+    # are still tried at each quote that follows a non-quote, and each runs
+    # .*=.*+ to the end of the line looking for "=".
+    CLOUDFLARE_REWRITE = (r"""(?<!["'\]\}\\\d`\-\+])"""
+                          r"""(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++"""
+                          r"""\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)""")
+
+    def test_cloudflare_rewrite_keeps_a_quadratic_that_the_guard_cannot_stop(self):
+        result = self.assertPolynomial(self.CLOUDFLARE_REWRITE, 2)
+        pump = result.pumps[0]
+        self.assertGreater(len(set(pump.pump)), 1, "a run of quotes alone is guarded")
+        regex = re.compile(self.CLOUDFLARE_REWRITE)
+        small, large = (_timed(regex, "search", pump.attack(n)) for n in (800, 1600))
+        self.assertGreater(large, 3 * small)
+
     def test_lookaround_with_atomic_body_is_assumed_to_pass_and_noted(self):
         result = analyse(r"(?<=(?>x))\s+$")
         self.assertEqual(result.pumps[0].degree, 2)
         self.assertTrue(any("assumed to pass everywhere" in note for note in result.notes))
+
+
+def _timed(regex, mode, subject):
+    start = time.perf_counter()
+    getattr(regex, mode)(subject)
+    return time.perf_counter() - start
+
+
+class BenchRegressionTest(EngineCase):
+    """Regexes the development benchmark (data/regexes.json) caught hangproof
+    calling clear, or flagging with an attack too weak to hang, while another
+    tool's attack hung CPython's re. Each test asserts a pump and that its
+    attack really slows re down faster than the input grows."""
+
+    def assertAttackGrows(self, pattern, flags, mode, pump):
+        regex = re.compile(pattern, flags)
+        step = (lambda n: n + 1) if pump.kind == "exponential" else (lambda n: 2 * n)
+        n = 1
+        elapsed = _timed(regex, mode, pump.attack(n))
+        while elapsed < 0.01 and len(pump.attack(n)) < 50_000:
+            n = step(n)
+            elapsed = _timed(regex, mode, pump.attack(n))
+        self.assertGreater(elapsed, 0.01, f"{pump} stays fast at {len(pump.attack(n))} chars")
+        grown = _timed(regex, mode, pump.attack(step(n)))
+        self.assertGreater(grown, (1.5 if pump.kind == "exponential" else 3) * elapsed,
+                           f"{pump} grows only linearly")
+
+    def assertHangs(self, pattern, flags, mode):
+        result = analyse(pattern, flags, mode)
+        self.assertTrue(result.pumps, f"{pattern!r} called clear; notes: {result.notes}")
+        self.assertAttackGrows(pattern, flags, mode, result.pumps[0])
+        return result
+
+    def test_cpython_doctest_exception_re_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/python/cpython/blob/v3.12.8/Lib/doctest.py#L619
+        # the pump must be spelled with newlines, which the multiline $ and ^ let through
+        self.assertHangs("\n        # Grab the traceback header.  Different versions of Python have\n        # said different things on the first traceback line.\n        ^(?P<hdr> Traceback\\ \\(\n            (?: most\\ recent\\ call\\ last\n            |   innermost\\ last\n            ) \\) :\n        )\n        \\s* $                # toss trailing whitespace on the header.\n        (?P<stack> .*?)      # don't blink: absorb stuff until...\n        ^ (?P<msg> \\w+ .*)   #     a line *starts* with alphanum.\n        ", re.X | re.M | re.S, "match")
+
+    def test_django_plural_forms_re_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/django/django/blob/5.1.4/django/core/management/commands/makemessages.py#L28
+        # the pump must end in a newline so that the multiline ^ lets the next start through
+        self.assertHangs("^(?P<value>\"Plural-Forms.+?\\\\n\")\\s*$", re.M | re.S, "search")
+
+    def test_ip_address_zone_string_cve_2026_111997_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/beaugunderson/ip-address/commit/ec80fcd5d7b97defecfd39717d782a9f9f8b89dd
+        # the ending must be two characters: a lone newline lets $ match
+        self.assertHangs("%.*$", 0, "search")
+
+    def test_markdown_footnote_block_re_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/Python-Markdown/markdown/blob/3.7/markdown/extensions/footnotes.py#L219
+        # the longest chain on paper is blocked by $; the next one, spelled with a newline, is not
+        self.assertHangs("^[ ]{0,3}\\[\\^([^\\]]*)\\]:[ ]*(.*)$", re.M, "search")
+
+    def test_octokit_request_error_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/octokit/request-error.js/commit/d558320874a4bc8d356babf1079e6f0056a59b9e
+        # the ending must be two characters: a lone newline lets $ match
+        self.assertHangs(" .*$", 0, "search")
+
+    def test_pacote_add_git_sha_cve_2026_9496_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/npm/pacote/commit/627a7dc1a214d857472a13b48e42559c75288c9e
+        # the ending must be two characters: a lone newline lets $ match
+        self.assertHangs("#.*$", 0, "search")
+
+    def test_requests_get_encodings_xml_re_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/psf/requests/blob/v2.32.3/src/requests/utils.py#L505
+        # the first chain tried is linear; the .*? then .+? chain is not
+        self.assertHangs("^<\\?xml.*?encoding=[\"\\']*(.+?)[\"\\'>]", 0, "search")
+
+    def test_sshpk_sshkey_re_cve_2018_3737_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/joyent/node-sshpk/commit/46065d38a5e6d1bccf86d3efb2fb83c14e3f9957
+        # the ending must be two characters: a lone newline lets $ match
+        self.assertHangs("^([a-z0-9-]+)[ \\t]+([a-zA-Z0-9+\\/]+[=]*)([\\n \\t]+([^\\n]+))?$", 0, "search")
+
+    def test_uap_core_smartwatch_cve_2020_5243_fixed_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/ua-parser/uap-core/commit/0afd61ed85396a3b5316f18bfd1edfaadf8e88e1
+        # the pump must end in a non-word character so that \b lets the next start through
+        self.assertHangs("\\bSmartWatch {0,2}\\( {0,2}([^;]+) {0,2}; {0,2}([^;]+) {0,2};", 0, "search")
+
+    def test_django_truncator_words_cve_2024_27351_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/django/django/commit/072963e4c4d0b3a7a8c5412bc0c7d27d1a9c3521
+        # spelled with letters the second alternative succeeds at once; spelled with < it does not
+        self.assertHangs("<[^>]+?>|([^<>\\s]+)", re.S, "search")
+
+    def test_path_parse_posix_cve_2021_23343_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/jbgutierrez/path-parse/commit/eca63a7b9a473bf6978a2f5b7b3343662d1506f7
+        # every ending matches; the attack must make the success rare, not absent
+        self.assertHangs("^(\\/?|)([\\s\\S]*?)((?:\\.{1,2}|[^\\/]+?|)(\\.[^.\\/]*|))(?:[\\/]*)$", 0, "search")
+
+    def test_path_parse_win32_cve_2021_23343_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/jbgutierrez/path-parse/commit/eca63a7b9a473bf6978a2f5b7b3343662d1506f7
+        # every ending matches; the attack must make the success rare, not absent
+        self.assertHangs("^([\\s\\S]*?)((?:\\.{1,2}|[^\\\\\\/]+?|)(\\.[^.\\/\\\\]*|))(?:[\\\\\\/]*)$", 0, "search")
+
+    def test_shescape_unix_curly_braces_cve_2022_25918_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/ericcornelissen/shescape/commit/552e8eab56861720b1d4e5474fb65741643358f9
+        # the work is in the lookahead body, which runs at every start
+        self.assertHangs("(?<!\\{)\\{+(?=(?:[^{][^,.]*)?[,.][^}]*\\})", 0, "search")
+
+    def test_ssri_cve_2021_27290_is_flagged_with_an_attack_that_hangs(self):
+        # https://github.com/npm/ssri/commit/76e223317d971f19e4db8191865bdad5edee40d2
+        # the prefix must hold the 44 required characters of {44,88}
+        self.assertHangs("^([a-z0-9]+)-([A-Za-z0-9+/=]{44,88})(\\?[\\x21-\\x7E]*)*$", 0, "search")
 
 
 if __name__ == "__main__":
