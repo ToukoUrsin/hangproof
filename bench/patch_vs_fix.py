@@ -16,9 +16,12 @@ runs with its own flags under the original's call mode. For each case:
     the same attack, and does it give the same results on the same strings as in (a)?
 
 A patch that can itself still be made to hang may be an unreported problem in a release people
-run. Such a case is counted, never named, and none of its details are written. A patch counts as
-still hanging when hangproof proves a hang on it, or when bench/numbers.json withholds the fix
-row because the bench measured it hanging (see bench/redact.py).
+run, and the cases are a public, enumerable set, so leaving such cases out would name them by
+elimination. The public bench/patch_vs_fix.json therefore lists every case and says nothing
+about whether a patch can itself be made to hang: not per case, not as a count. That finding
+(hangproof's verdict on each patch) goes only to the gitignored bench/_work/patch_vs_fix_full.json.
+For the same reason, if any patch were slow on the original's attack, the public file would keep
+only the aggregate count of fast patches and no per-case timing.
 """
 from __future__ import annotations
 
@@ -34,8 +37,8 @@ from bench import datasets, measure
 ROOT = Path(__file__).resolve().parent.parent
 SCAN_KNOWN = ROOT / "bench" / "scan_known.json"
 DEV_SET = ROOT / "data" / "regexes.json"
-NUMBERS = ROOT / "bench" / "numbers.json"
 OUT_PATH = ROOT / "bench" / "patch_vs_fix.json"
+FULL_PATH = ROOT / "bench" / "_work" / "patch_vs_fix_full.json"
 
 FAST_SECONDS = 0.010
 SAMPLES_OF_ORIGINAL = 2000
@@ -143,19 +146,12 @@ def run_case(case_id: str) -> dict:
     return json.loads(done.stdout)
 
 
-def withheld_ids() -> set[str]:
-    """Rows bench/numbers.json withholds because they are safe as published yet hang."""
-    numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
-    published = {row["id"] for row in numbers["regexes"]}
-    return {row["id"] for row in json.loads(DEV_SET.read_text(encoding="utf-8"))} - published
-
-
 def _share(count: int, total: int) -> float | None:
     return round(count / total, 3) if total else None
 
 
-def summarise(cases: list[dict], total_cases: int, still_hanging: int) -> dict:
-    """Aggregates over every studied case, the withheld ones included, which are never named."""
+def summarise(cases: list[dict], total_cases: int) -> dict:
+    """Aggregates over every studied case; nothing here says whether a patch itself hangs."""
     studied = [c for c in cases if "error" not in c]
     attacked = [c for c in studied if "on_attack" in c["published_patch"]]
     fixes = [c["hangproof_fix"] for c in studied if c["hangproof_fix"]]
@@ -165,7 +161,6 @@ def summarise(cases: list[dict], total_cases: int, still_hanging: int) -> dict:
         "scan_known_cases": total_cases,
         "with_published_regex_patch": len(cases),
         "errors": len(cases) - len(studied),
-        "patch_still_hangs_not_named": still_hanging,
         "patch_changes_results": changes,
         "patch_changes_results_share": _share(changes, len(studied)),
         "patch_fast_on_original_attack": sum(c["published_patch"]["on_attack"]["fast"] for c in attacked),
@@ -180,6 +175,20 @@ def summarise(cases: list[dict], total_cases: int, still_hanging: int) -> dict:
     }
 
 
+def public_case(case: dict, show_patch_timing: bool) -> dict:
+    """A case as the public file shows it: no verdict on the patch itself (see module doc)."""
+    public = {key: value for key, value in case.items() if key != "patch_hangs"}
+    if not show_patch_timing and "published_patch" in public:
+        public["published_patch"] = {key: value for key, value in public["published_patch"].items()
+                                     if key != "on_attack"}
+    return public
+
+
+def write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--case", help="study one case and print its JSON (used internally)")
@@ -190,22 +199,16 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = {row["id"] for row in json.loads(DEV_SET.read_text(encoding="utf-8"))}
     scan_cases = [case["id"] for case in json.loads(SCAN_KNOWN.read_text(encoding="utf-8"))["cases"]]
-    with_patch = [case_id for case_id in scan_cases if case_id + "-fixed" in rows]
-    withheld = withheld_ids()
     cases = []
-    for case_id in with_patch:
+    for case_id in (case_id for case_id in scan_cases if case_id + "-fixed" in rows):
         cases.append(run_case(case_id))
         print(f"studied {case_id}", file=sys.stderr, flush=True)
-    hidden = [c for c in cases if c.get("patch_hangs") or c["id"] + "-fixed" in withheld]
-    named = [c for c in cases if c not in hidden]
-    report = {
-        "summary": summarise(cases, len(scan_cases), len(hidden)),
-        "fast_seconds": FAST_SECONDS,
-        "seed": SEED,
-        "cases": named,
-    }
-    OUT_PATH.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps(report["summary"], indent=1))
+    summary = summarise(cases, len(scan_cases))
+    report = {"summary": summary, "fast_seconds": FAST_SECONDS, "seed": SEED}
+    write_json(FULL_PATH, {**report, "cases": cases})
+    all_fast = summary["patch_fast_on_original_attack"] == summary["original_attack_measured"]
+    write_json(OUT_PATH, {**report, "cases": [public_case(case, all_fast) for case in cases]})
+    print(json.dumps(summary, indent=1))
     return 0
 
 

@@ -3,11 +3,10 @@
   "scan_known_cases": 31,
   "with_published_regex_patch": 17,
   "errors": 0,
-  "patch_still_hangs_not_named": 3,
   "patch_changes_results": 14,
   "patch_changes_results_share": 0.824,
-  "patch_fast_on_original_attack": 17,
-  "original_attack_measured": 17,
+  "patch_fast_on_original_attack": 16,
+  "original_attack_measured": 16,
   "hangproof_fix_found": 13,
   "hangproof_fix_verified": 11,
   "hangproof_fix_changes_results_on_these_strings": 2,
@@ -25,7 +24,6 @@
    "original": "(.+?)\\((.*)\\)",
    "original_verdict": "hangs-proven",
    "attack_chars": 32770,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "([^\\(\\)]+?)\\((.*)\\)",
     "strings": 2936,
@@ -37,7 +35,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.00022,
+     "seconds": 0.00016,
      "killed": false,
      "fast": true
     }
@@ -50,7 +48,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000202,
+     "seconds": 0.000175,
      "killed": false,
      "fast": true
     }
@@ -63,7 +61,6 @@
    "original": "^-?[0-9]+(.[0-9]+)?$",
    "original_verdict": "hangs-proven",
    "attack_chars": 16386,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
     "strings": 2377,
@@ -75,7 +72,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 0.000481,
+     "seconds": 0.00044,
      "killed": false,
      "fast": true
     }
@@ -87,9 +84,8 @@
    "advisory_url": "https://github.com/advisories/GHSA-2ww3-fxvq-293j",
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
-   "original_verdict": "hangs-proven",
-   "attack_chars": 99999,
-   "patch_hangs": false,
+   "original_verdict": "can-hang",
+   "attack_chars": null,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
     "strings": 2286,
@@ -99,12 +95,7 @@
     "other_gives": [
      0,
      3
-    ],
-    "on_attack": {
-     "seconds": 0.001378,
-     "killed": false,
-     "fast": true
-    }
+    ]
    },
    "hangproof_fix": null
   },
@@ -115,7 +106,6 @@
    "original": "^#+ (?:\\.?(?:\\d|[ixv])+)*\\s*(?:$|\\n\\s*)",
    "original_verdict": "hangs-proven",
    "attack_chars": 27,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^#+ (?:[\\d+\\.]+|[ixv\\.]+)?\\s*(?:$|\\n\\s*)",
     "strings": 2679,
@@ -127,7 +117,7 @@
      3
     ],
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -153,7 +143,6 @@
    "original": "^(\\^)?([1-9][0-9]*(?:.[1-9][0-9]*)*)(?= |$)",
    "original_verdict": "hangs-proven",
    "attack_chars": 91,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^(\\^)?([1-9][0-9]*(?:\\.[1-9][0-9]*)*)(?= |$)",
     "strings": 2805,
@@ -165,7 +154,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 2e-06,
      "killed": false,
      "fast": true
     }
@@ -178,7 +167,7 @@
     "verified": true,
     "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -191,7 +180,6 @@
    "original": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*)*\\])*$",
    "original_verdict": "hangs-proven",
    "attack_chars": 28,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*\\b)*\\])*$",
     "strings": 2210,
@@ -210,7 +198,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -223,7 +211,6 @@
    "original": "-\\*-\\s*([^\\r\\n]*?)\\s*-\\*-",
    "original_verdict": "hangs-proven",
    "attack_chars": 1541,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "-\\*-\\s*(?:(\\S[^\\r\\n]*?)([\\r\\n]\\s*)?)?-\\*-",
     "strings": 2622,
@@ -238,7 +225,7 @@
      8
     ],
     "on_attack": {
-     "seconds": 6.7e-05,
+     "seconds": 4.6e-05,
      "killed": false,
      "fast": true
     }
@@ -251,7 +238,7 @@
     "verified": true,
     "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -264,7 +251,6 @@
    "original": "(?:.*,)*[ \t]*([^ \t]+)[ \t]+realm=([\"'])(.*?)\\2",
    "original_verdict": "hangs-proven",
    "attack_chars": 44,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\\2",
     "strings": 2839,
@@ -276,7 +262,7 @@
      8
     ],
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
@@ -298,7 +284,7 @@
     "verified": false,
     "residual": "exponential (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 4e-05,
+     "seconds": 3.1e-05,
      "killed": false,
      "fast": true
     }
@@ -311,7 +297,6 @@
    "original": "^<(\\w+|(\\w+=[\\w,]+;?)*)>.+</(\\w+|(\\w+=\\w+;?)*)?>$",
    "original_verdict": "hangs-proven",
    "attack_chars": 92,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^<(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)>.+<\\/(\\w+|((?:fg|bg|options)=[\\w,]+;?)+)?>$",
     "strings": 2497,
@@ -337,7 +322,6 @@
    "original": "^(?P<local>[^@]*[^@.])@(?P<server>[^@]+(?:\\.[^@]+)*)$",
    "original_verdict": "hangs-proven",
    "attack_chars": 52,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^(?P<local>[^@]*[^@.])@(?P<server>[^@\\.]+(?:\\.[^@\\.]+)*)$",
     "strings": 2759,
@@ -349,7 +333,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -360,9 +344,9 @@
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)*",
     "verified": true,
-    "residual": "polynomial, degree 2 (the rewrite runs its attack in 337 ms at 50,000 chars)",
+    "residual": "polynomial, degree 2 (the rewrite runs its attack in 297 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 1.1e-05,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -375,7 +359,6 @@
    "original": "^(?P<namever>(?P<name>.+?)-(?P<ver>.+?))(-(?P<build>\\d[^-]*))?\n     -(?P<pyver>.+?)-(?P<abi>.+?)-(?P<plat>.+?)\\.whl$",
    "original_verdict": "hangs-proven",
    "attack_chars": 194,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "^(?P<namever>(?P<name>[^-]+?)-(?P<ver>[^-]+?))(-(?P<build>\\d[^-]*))?\n     -(?P<pyver>[^-]+?)-(?P<abi>[^-]+?)-(?P<plat>[^.]+?)\\.whl$",
     "strings": 2955,
@@ -387,7 +370,7 @@
     ],
     "other_gives": null,
     "on_attack": {
-     "seconds": 5e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -400,7 +383,118 @@
     "verified": true,
     "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 9.9e-05,
+     "seconds": 9.4e-05,
+     "killed": false,
+     "fast": true
+    }
+   }
+  },
+  {
+   "id": "mako-lexer-tag-start-cve-2022-40023",
+   "advisory_url": "https://github.com/advisories/GHSA-v973-fxgf-6xhp",
+   "mode": "match",
+   "original": "\n            \\<%     # opening tag\n\n            ([\\w\\.\\:]+)   # keyword\n\n            ((?:\\s+\\w+|\\s*=\\s*|\".*?\"|'.*?')*)  # attrname, = \\\n                                               #        sign, string expression\n\n            \\s*     # more whitespace\n\n            (/)?>   # closing\n\n            ",
+   "original_verdict": "hangs-proven",
+   "attack_chars": 54,
+   "published_patch": {
+    "pattern": "\n            \\<%     # opening tag\n\n            ([\\w\\.\\:]+)   # keyword\n\n            ((?:\\s+\\w+|\\s*=\\s*|\"[^\"]*?\"|'[^']*?'|\\s*,\\s*)*)  # attrname, = \\\n                                               #        sign, string expression\n                                               # comma is for backwards compat\n                                               # identified in #366\n\n            \\s*     # more whitespace\n\n            (/)?>   # closing\n\n        ",
+    "strings": 2541,
+    "differ": 178,
+    "example": "<%Z\n,/>",
+    "original_gives": null,
+    "other_gives": [
+     0,
+     7
+    ],
+    "on_attack": {
+     "seconds": 1.1e-05,
+     "killed": false,
+     "fast": true
+    }
+   },
+   "hangproof_fix": {
+    "strings": 2541,
+    "differ": 142,
+    "example": "<%Z\t=\f_>",
+    "original_gives": [
+     0,
+     8
+    ],
+    "other_gives": null,
+    "pattern": "<%([\\w\\.:]+)((?>(?:\\s+\\w+|\\s*=\\s*|\".*?\"|'.*?'))*)\\s*(/)?>",
+    "how": "atomic group: (?:\\s+\\w+|\\s*=\\s*|\".*?\"|'.*?')* -> (?>(?:\\s+\\w+|\\s*=\\s*|\".*?\"|'.*?'))*; NOT equivalent: on the counterexample the original gives span (0, 8), groups [(2, 4), (4, 7), (-1, -1)], the rewrite gives no match",
+    "verified": false,
+    "residual": "safe",
+    "on_attack": {
+     "seconds": 6e-06,
+     "killed": false,
+     "fast": true
+    }
+   }
+  },
+  {
+   "id": "bleach-sanitize-css-gauntlet-cve-2020-6817",
+   "advisory_url": "https://github.com/advisories/GHSA-vqhp-cxgc-6wmm",
+   "mode": "match",
+   "original": "^([-/:,#%.'\"\\s!\\w]|\\w-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))*$",
+   "original_verdict": "hangs-proven",
+   "attack_chars": 68,
+   "published_patch": {
+    "pattern": "^(  # consider a style attribute value as composed of:\n[/:,#%!.\\s\\w]    # a non-newline character\n|\\w-\\w           # 3 characters in the form \\w-\\w\n|'[\\s\\w]+'\\s*    # a single quoted string of [\\s\\w]+ with trailing space\n|\"[\\s\\w]+\"       # a double quoted string of [\\s\\w]+\n|\\([\\d,%\\.\\s]+\\) # a parenthesized string of one or more digits, commas, periods, percent signs, or whitespace e.g. from 'color: hsl(30,100%,50%)''\n)*$",
+    "strings": 2583,
+    "differ": 377,
+    "example": "\"",
+    "original_gives": [
+     0,
+     1
+    ],
+    "other_gives": null,
+    "on_attack": {
+     "seconds": 6e-06,
+     "killed": false,
+     "fast": true
+    }
+   },
+   "hangproof_fix": {
+    "strings": 2583,
+    "differ": 0,
+    "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
+    "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*",
+    "verified": true,
+    "residual": "static: exponential; its attack measured 4.16 ms at 50,000 chars (not reproduced)",
+    "on_attack": {
+     "seconds": 6e-06,
+     "killed": false,
+     "fast": true
+    }
+   }
+  },
+  {
+   "id": "pygments-archetype-float-cve-2021-27291",
+   "advisory_url": "https://github.com/advisories/GHSA-pq64-v7f5-gqh8",
+   "mode": "search",
+   "original": "[+-]?(\\d+)*\\.\\d+%?",
+   "original_verdict": "hangs-proven",
+   "attack_chars": 25,
+   "published_patch": {
+    "pattern": "[+-]?\\d*\\.\\d+%?",
+    "strings": 2605,
+    "differ": 0,
+    "on_attack": {
+     "seconds": 4e-06,
+     "killed": false,
+     "fast": true
+    }
+   },
+   "hangproof_fix": {
+    "strings": 2605,
+    "differ": 0,
+    "pattern": "[\\+\\-]?(?>(\\d+))*\\.\\d+%?",
+    "how": "atomic group: (\\d+)* -> (?>(\\d+))*",
+    "verified": true,
+    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)",
+    "on_attack": {
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -413,13 +507,12 @@
    "original": "(\\w+):(\\w+|\"[^\"]+\"|\\'[^\\']+\\')",
    "original_verdict": "hangs-proven",
    "attack_chars": 16385,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "\\b(\\w+):(\\w+|\"[^\"]+\"|\\'[^\\']+\\')",
     "strings": 2357,
     "differ": 0,
     "on_attack": {
-     "seconds": 0.000495,
+     "seconds": 0.0005,
      "killed": false,
      "fast": true
     }
@@ -432,7 +525,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.001422,
+     "seconds": 0.000522,
      "killed": false,
      "fast": true
     }
@@ -445,7 +538,6 @@
    "original": "(?:[^\\d]*(\\d+)[^\\d]*)+",
    "original_verdict": "hangs-proven",
    "attack_chars": 16385,
-   "patch_hangs": false,
    "published_patch": {
     "pattern": "(\\d+)",
     "strings": 2938,
@@ -473,7 +565,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000674,
+     "seconds": 0.000424,
      "killed": false,
      "fast": true
     }
@@ -485,8 +577,7 @@
    "mode": "match",
    "original": "^https:\\/\\/[0-9A-z.]+.[0-9A-z.]+.[a-z]+\\/.*\\.json$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 2058,
-   "patch_hangs": false,
+   "attack_chars": 1546,
    "published_patch": {
     "pattern": "^https:\\/\\/[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*\\/[0-9A-Za-z_\\/]*\\.json$",
     "strings": 2492,
@@ -498,7 +589,7 @@
      15
     ],
     "on_attack": {
-     "seconds": 6e-05,
+     "seconds": 5.7e-05,
      "killed": false,
      "fast": true
     }

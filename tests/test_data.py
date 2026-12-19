@@ -158,8 +158,9 @@ class HeldOutSchemaTest(unittest.TestCase):
 
 
 class PublicNumbersTest(unittest.TestCase):
-    """Responsible disclosure: the committed results never name a regex that is not a published
-    vulnerability but measurably hangs (it may be an unreported problem in a current release)."""
+    """Responsible disclosure: the committed results never let a reader tell which regexes that
+    are not published vulnerabilities measurably hang (each may be an unreported problem in a
+    current release), neither by name nor by elimination against the public datasets."""
 
     @classmethod
     def setUpClass(cls):
@@ -168,35 +169,39 @@ class PublicNumbersTest(unittest.TestCase):
         cls.text = NUMBERS_PATH.read_text(encoding="utf-8")
         cls.numbers = json.loads(cls.text)
         rows = load(DEV_PATH) + (load(HELDOUT_PATH) if HELDOUT_PATH.exists() else [])
-        published = {row["id"] for row in cls.numbers["regexes"]}
-        cls.labels = {row["id"]: row["label"] for row in rows}
-        cls.withheld = set(cls.labels) - published
+        cls.safe_ids = {row["id"] for row in rows if row["label"] == "safe"}
+        cls.listed = {row["id"] for row in cls.numbers["regexes"]}
+        cls.method = METHOD_PATH.read_text(encoding="utf-8")
 
-    def test_no_listed_row_is_a_safe_regex_that_hangs(self):
-        for row in self.numbers["regexes"]:
-            with self.subTest(id=row["id"]):
-                self.assertFalse(row["label"] == "safe" and row.get("measured", {}).get("hangs"))
+    def test_no_safe_row_is_listed_so_none_can_be_found_by_elimination(self):
+        self.assertFalse(self.listed & self.safe_ids)
+        self.assertEqual(self.numbers["redacted"]["rows"], len(self.safe_ids))
 
-    def test_only_safe_rows_are_withheld_and_all_are_counted(self):
-        self.assertEqual({self.labels[i] for i in self.withheld} - {"safe"}, set())
-        self.assertEqual(len(self.withheld), self.numbers["redacted"]["rows"])
+    def test_every_published_vulnerable_row_is_listed(self):
+        vulnerable = {row["id"] for row in load(DEV_PATH) if row["label"] == "vulnerable"}
+        self.assertLessEqual(vulnerable, self.listed)
 
-    def test_patch_study_names_no_patch_that_still_hangs(self):
-        study_path = NUMBERS_PATH.with_name("patch_vs_fix.json")
-        if not study_path.exists():
-            self.skipTest("bench/patch_vs_fix.json not present")
-        for case in json.loads(study_path.read_text(encoding="utf-8"))["cases"]:
-            with self.subTest(id=case["id"]):
-                self.assertNotIn(case["id"] + "-fixed", self.withheld)
-                self.assertFalse(case.get("patch_hangs"))
-
-    def test_withheld_ids_appear_nowhere_in_the_public_files(self):
-        method = METHOD_PATH.read_text(encoding="utf-8")
-        for row_id in self.withheld:
+    def test_safe_ids_appear_nowhere_in_the_public_results(self):
+        for row_id in self.safe_ids:
             with self.subTest(id=row_id):
                 self.assertNotIn(f'"{row_id}"', self.text)
                 self.assertNotIn(f'/{row_id}"', self.text)
-                self.assertIsNone(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", method))
+                self.assertIsNone(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", self.method))
+
+    def test_patch_study_lists_every_case_and_says_nothing_about_patches_that_hang(self):
+        study_path = NUMBERS_PATH.with_name("patch_vs_fix.json")
+        if not study_path.exists():
+            self.skipTest("bench/patch_vs_fix.json not present")
+        study = json.loads(study_path.read_text(encoding="utf-8"))
+        scan = json.loads(NUMBERS_PATH.with_name("scan_known.json").read_text(encoding="utf-8"))
+        dev_ids = {row["id"] for row in load(DEV_PATH)}
+        with_patch = {case["id"] for case in scan["cases"] if case["id"] + "-fixed" in dev_ids}
+        self.assertEqual({case["id"] for case in study["cases"]}, with_patch)
+        for case in study["cases"]:
+            self.assertNotIn("patch_hangs", case)
+        forbidden = {"still", "hang", "hangs", "hanging"}
+        self.assertFalse([key for key in study["summary"] if forbidden & set(key.split("_"))])
+        self.assertIsNone(re.search(r"patches? (that |which )?(can )?(itself |themselves )?still", self.method))
 
 
 class DisjointSetsTest(unittest.TestCase):

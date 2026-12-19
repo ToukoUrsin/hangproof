@@ -78,6 +78,10 @@ to a skeleton without the seams of adjacent string pieces: quotes, +, whitespace
 \t \n \r escapes, trailing comments, diff markers). Committed check (2026-12-19T09:06:05Z): of
 80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
 
+The held-out set has been run on two versions of hangproof, both on 19 December 2026. In the
+08:37 UTC run, hangproof's static recall was 0.850 against recheck's 0.825; in the 11:46 UTC
+run, 0.925 against 0.825. No change to hangproof was made from held-out rows.
+
 ## Two kinds of truth
 
 1. **Advisory label**: vulnerable or safe as published. This is what an advisory database says,
@@ -165,7 +169,7 @@ bench/numbers.json; nothing in it re-measures.
   fuzzing seed (0). It gets the regex as JavaScript would see it: the original source for rows that
   came from JavaScript, otherwise the Python pattern with (?P<name>, (?P=name), \A and \Z rewritten
   to their exact JavaScript spellings; re.match becomes the sticky flag y and re.fullmatch a sticky
-  ^(?:...)$; VERBOSE is dropped only where it changes nothing, else recheck abstains. Its attack
+  ^(?:...)$; VERBOSE whitespace and comments are stripped the way sre_parse skips them. Its attack
   (pumps with prefix, pump and bias, then a suffix) is regrown in Python like every other attack;
   numbers.json lists any attack whose rebuild at recheck's own size differs from recheck's string.
 - **safe-regex** 2.1.1's rule, reimplemented in bench/baselines/safe_regex.py on CPython's parse
@@ -195,28 +199,34 @@ bench/numbers.json; nothing in it re-measures.
 - **Labels are noisy too.** Advisory labels come from JavaScript and Python advisories alike, and
   this bench times everything in CPython: a JavaScript ReDoS can be harmless in sre (and the other
   way round), and many published fixes and many unflagged project regexes still hang in Python
-  (numbers.json lists them under measured_hang.advisory_safe_ids). That is why both truths are
-  reported.
+  (numbers.json counts them under measured_hang and redacted, and names none of them). That is
+  why both truths are reported.
 
 ## Responsible disclosure
 
 Some regexes that are not published vulnerabilities still make CPython's re run for 1 s or more
 on a bench attack: published fixes that did not remove the problem in Python, and regexes in
-current releases of popular projects. They may be unreported problems, so the public files name
-none of them. bench/bench.py writes two files: the complete results to bench/_work/full.json
-(gitignored, never committed) and a redacted bench/numbers.json in which every row labelled
-safe as published that the bench measured hanging is dropped from the per-regex records, and its
-id removed from every list in the summaries (bench/redact.py; python3 -m bench.redact
-regenerates the public file from the full one). Those rows still count in every aggregate
-(recall, precision, measured hangs), and numbers.json records how many were withheld under
-"redacted". tests/test_data.py fails if numbers.json or this page names any of them.
-Published-vulnerable rows, whose advisories are public, keep their ids and attack strings.
+current releases of popular projects. They may be unreported problems, so the public files must
+not let a reader tell which ones they are, by name or by elimination. The datasets themselves
+are public and list every row, so leaving out only the hanging rows would name them by their
+absence. The rule is therefore stricter. No row labelled safe as published, hanging or not,
+appears in the per-regex records of bench/numbers.json, and none of their ids appears in its
+summaries or on this page. They count only in aggregates: recall, precision, measured hangs,
+and how many hang per label source.
+
+bench/bench.py writes the complete results to bench/_work/full.json (gitignored, never
+committed) and the public file through bench/redact.py; python3 -m bench.redact regenerates the
+public file from the full one. Published-vulnerable rows, whose advisories are public, keep
+their ids and attack strings. The patch study below follows the same rule: it lists every case
+and says nothing, per case or as a count, about whether a published patch can itself be made to
+hang. tests/test_data.py (PublicNumbersTest) fails if a safe-labelled id appears in numbers.json
+or on this page, if the patch study omits a case, or if it carries such a verdict or count.
 
 ## Published patches against hangproof's fixes (bench/patch_vs_fix.py)
 
 The question no other ReDoS tool asks: when maintainers patched a published ReDoS, did the patch
-keep the regex's behaviour, and is it actually fast? And how does hangproof's own fix of the same
-regex compare?
+keep the regex's behaviour, and is it fast on the attack? And how does hangproof's own fix of
+the same regex compare?
 
     python3 -m bench.patch_vs_fix        # writes bench/patch_vs_fix.json
 
@@ -230,16 +240,15 @@ own flags under the original's call mode.
    samples of the original, the patch and hangproof's fix, plus the original's attack at small
    sizes. The comparison checks match or no match, and the span. The seed differs from the one
    hangproof's fixer uses, so its own fixes are checked on strings its verifier never saw.
-2. **Fast?** The attack that hung the original is replayed at the length that hung it, timed by
-   the bench as everywhere else. Fast means under 10 ms, the bar hangproof sets its own fixes.
+2. **Fast on the attack?** The attack that hung the original is replayed at the length that
+   hung it, timed by the bench as everywhere else. Fast means under 10 ms, the bar hangproof sets
+   its own fixes.
 3. **Hangproof's fix:** found or not, verified by hangproof or not, then items 1 and 2, plus
    what hangproof's re-analysis of the rewrite still finds (its residual).
 
-A patch that can itself still be made to hang may be an unreported problem in releases people
-run. Such a case is counted and never named. A patch counts as still hanging when hangproof
-proves a hang on it, or when bench/numbers.json withholds its row (see "Responsible
-disclosure"). 3 of the 17 patches are in that state. They are left out of the table below but
-included in the counts.
+The study measures each patch against the original's published attack only. Whether a patch can
+be made to hang by some other input is a different question, and this page does not answer it,
+per case or in total (see "Responsible disclosure"). The table lists all 17 cases.
 
 Committed run (bench/patch_vs_fix.json):
 
@@ -247,94 +256,87 @@ Committed run (bench/patch_vs_fix.json):
 |---|---|
 | cases with a published regex patch | 17 |
 | published patch changes what is matched (match or span) on some test string | 14 (82%) |
-| published patch fast on the original's attack | 15 of 15 with a measured attack |
-| published patch can itself still be made to hang (not named) | 3 |
-| hangproof fix found / verified by hangproof | 12 / 10 |
+| published patch fast on the original's attack | 16 of 16 with a measured attack |
+| hangproof fix found / verified by hangproof | 13 / 11 |
 | hangproof verified fix that changes results on the bench's own strings | 0 |
 | hangproof fix (verified or not) that changes results on the bench's strings | 2 |
-| hangproof fix fast on the original's attack | 12 of 12 |
+| hangproof fix fast on the original's attack | 13 of 13 |
 
 | case | mode | attack chars | patch differs from original (strings), example: original → patch | patch on attack | hangproof's fix |
 |---|---|---|---|---|---|
-| configobj-cve-2023-26112 | match | 32769 | 249/2940, e.g. "(()": [0,3] → null | 0.21 ms | verified; differs 0/2940; 0.17 ms; residual: safe |
-| nltk-cardinal-number-cve-2021-3842 | match | 16386 | 850/2377, e.g. "0\u00008": [0,3] → null | 0.42 ms | none found |
-| nltk-comparative-keyword-cve-2021-3828 | search | n/a | 28/2162, e.g. "(\n)": null → [0,3] | n/a | none (original can-hang) |
+| configobj-cve-2023-26112 | match | 32770 | 217/2936, e.g. "(()": [0,3] → null | 0.16 ms | verified; differs 0/2936; 0.17 ms; residual: safe |
+| nltk-cardinal-number-cve-2021-3842 | match | 16386 | 850/2377, e.g. "0\u00008": [0,3] → null | 0.44 ms | none found |
+| nltk-comparative-keyword-cve-2021-3828 | search | n/a | 35/2286, e.g. "(\n)": null → [0,3] | n/a | none (original can-hang) |
 | transformers-nougat-cve-2024-12720 | search | 27 | 1129/2679, e.g. "# +": null → [0,3] | <0.01 ms | verified; differs 0/2679; <0.01 ms; residual: safe |
-| pymdown-fig-num-cve-2025-68142 | match | 90 | 1196/2451, e.g. "1-8": [0,3] → null | <0.01 ms | verified; differs 0/2451; <0.01 ms; residual: polynomial, degree 2 |
-| eth-account-type-regex-cve-2022-1930 | match | 27 | 0/2001 | <0.01 ms | verified; differs 0/2001; <0.01 ms; residual: safe |
-| markdown2-emacs-vars-cve-2021-26813 | search | 2052 | 2/2448, e.g. "-*--*-*-": [0,6] → [0,8] | 0.05 ms | verified; differs 0/2448; <0.01 ms; residual: polynomial, degree 2 |
-| mechanize-basic-auth-realm-cve-2021-32837 | search | 45 | 1442/2499, e.g. "\b\tReALm=": null → [0,8] | <0.01 ms | unverified; differs 41/2499; 0.04 ms; residual: exponential |
-| cleo-table-cell-tag-cve-2022-42966 | match | 95 | 803/2498, e.g. "<>\u0000</>": [0,6] → null | <0.01 ms | none found |
+| pymdown-fig-num-cve-2025-68142 | match | 91 | 1376/2805, e.g. "1é9": [0,3] → null | <0.01 ms | verified; differs 0/2805; <0.01 ms; residual: polynomial, degree 2 |
+| eth-account-type-regex-cve-2022-1930 | match | 28 | 0/2210 | <0.01 ms | verified; differs 0/2210; <0.01 ms; residual: safe |
+| markdown2-emacs-vars-cve-2021-26813 | search | 1541 | 3/2622, e.g. "-*--*-*-": [0,6] → [0,8] | 0.05 ms | verified; differs 0/2622; <0.01 ms; residual: polynomial, degree 2 |
+| mechanize-basic-auth-realm-cve-2021-32837 | search | 44 | 1645/2839, e.g. "\b\tReALm=": null → [0,8] | <0.01 ms | unverified; differs 44/2839; 0.03 ms; residual: exponential |
+| cleo-table-cell-tag-cve-2022-42966 | match | 92 | 786/2497, e.g. "<>\u0000</>": [0,6] → null | <0.01 ms | none found |
 | flask-restx-email-regex-cve-2021-32838 | match | 52 | 376/2759, e.g. "٣@.": [0,3] → null | <0.01 ms | verified; differs 0/2759; <0.01 ms; residual: polynomial, degree 2 |
-| wheel-filename-regex-cve-2022-40898 | match | n/a | 364/2434, e.g. "I---K-Gz-a.whl": [0,14] → null | n/a | none (original unsupported) |
-| wagtail-cve-2024-39317 | search | 16384 | 0/2001 | 0.22 ms | verified; differs 0/2001; 0.35 ms; residual: safe |
-| python-semver-last-number-cve-2026-140095 | search | 16384 | 2765/2941, e.g. "\u00009": [0,2] → [1,2] | 0.18 ms | verified; differs 0/2941; 0.29 ms; residual: safe |
-| embedchain-json-url-cve-2024-23732 | match | 2057 | 1230/2491, e.g. "https://B/.json": null → [0,15] | 0.05 ms | none found |
+| wheel-filename-regex-cve-2022-40898 | match | 194 | 442/2955, e.g. "I---K-Gz-a.whl": [0,14] → null | <0.01 ms | verified; differs 0/2955; 0.09 ms; residual: polynomial, degree 2 |
+| mako-lexer-tag-start-cve-2022-40023 | match | 54 | 178/2541, e.g. "<%Z\n,/>": null → [0,7] | 0.01 ms | unverified; differs 142/2541; <0.01 ms; residual: safe |
+| bleach-sanitize-css-gauntlet-cve-2020-6817 | match | 68 | 377/2583, e.g. "\"": [0,1] → null | <0.01 ms | verified; differs 0/2583; <0.01 ms; residual: static: exponential; its attack measured 4.16 ms at 50,000 chars |
+| pygments-archetype-float-cve-2021-27291 | search | 25 | 0/2605 | <0.01 ms | verified; differs 0/2605; <0.01 ms; residual: polynomial, degree 2 |
+| wagtail-cve-2024-39317 | search | 16385 | 0/2357 | 0.50 ms | verified; differs 0/2357; 0.52 ms; residual: safe |
+| python-semver-last-number-cve-2026-140095 | search | 16385 | 2763/2938, e.g. "\u00009": [0,2] → [1,2] | 0.20 ms | verified; differs 0/2938; 0.42 ms; residual: safe |
+| embedchain-json-url-cve-2024-23732 | match | 1546 | 1254/2492, e.g. "https://B/.json": null → [0,15] | 0.06 ms | none found |
 
 How to read it:
 - A patch that changes results is not necessarily wrong. Several patches change behaviour on
   purpose: nltk's cardinal-number fix escapes a dot that was meant to be literal, and
-  embedchain's URL fix rewrites the host part, so it accepts some URLs the original rejected. The table shows what changed so a reviewer
-  can decide. A user who upgrades gets the new behaviour along with the speed.
+  embedchain's URL fix rewrites the host part, so it accepts some URLs the original rejected.
+  The table shows what changed so a reviewer can decide. A user who upgrades gets the new
+  behaviour along with the speed.
 - hangproof only offers a rewrite as a fix when it is equivalent on its own samples. An
-  unverified rewrite is shown as a candidate with its counterexample, which is how the
-  differing rows in the last column arise.
+  unverified rewrite is shown as a candidate with its counterexample, which is where the
+  differing rows in the last column come from.
 - A residual of "polynomial, degree 2" means the rewrite defuses the measured attack but
   hangproof still finds a slower, quadratic one. That residual is reported, never hidden.
-- The study runs the tool as it is at the time of the run. Between two runs on 2026-12-19 one
-  case moved from proven to unsupported after a change to hangproof's analysis budget, so the
-  committed file is regenerated with the final bench.
+- The study runs the tool as it is at the time of the run, so the committed file is regenerated
+  with the final bench.
 
 ## Where hangproof fails
 
-These come from the committed bench/numbers.json (2026-12-19, both datasets, the frozen tool).
-Each list can be rebuilt from that file: per tool, clear_but_measured_hang;
-static_vs_measured.fp (flagged, but no tool's attack hung it); the abstentions in the per-regex
-rows; and hangproof_claims.unconfirmed_ids.
+These come from the committed bench/numbers.json (run finished 2026-12-19T11:46:06Z, both datasets).
+Each count can be rebuilt from that file: per tool, clear_but_measured_hang (plus its _withheld
+count); static_vs_measured.fp (flagged, but no tool's attack hung it); the abstentions in the
+per-regex rows; and hangproof_claims.unconfirmed_ids. Safe-labelled rows enter only as counts;
+their details are in the gitignored bench/_work/full.json.
 
 **Development set (413 regexes that compile):**
 
 - **Said clear, but another tool's attack hangs CPython: none.** All 6 published-vulnerable
-  regexes that hangproof calls clear also resist every tool's attack. Those 6 are color-string
-  hsl, es5-ext, mcp-sdk uri-template, terminal-kit, and the two Django CVE-2023-36053 validators.
-  For these, the advisory label (vulnerable) and the measured label (no hang) disagree.
-- **Flagged, but its own attack is too weak (2).** hangproof found a pump, but not the steepest
-  one. On nltk's comparative keyword regex (CVE-2021-3828) and on one regex labelled safe (not
-  named, see "Responsible disclosure" below), recheck's attack hung and hangproof's did not.
-- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s (10).** Most are
-  quadratic or cubic shapes in published fixes and project regexes whose growth needs longer
-  inputs. Examples: the clean-css, nodemailer, pygments archetype-uuid and uap-core CreativeCloud fixes,
-  setuptools' pypi md5 regex, and both vue-cli-plugin-pwa link-icon regexes. One is an exponential
-  finding that no measurement confirmed, the jsx-slack fix. These stay CAN_HANG and never become
+  regexes that hangproof calls clear also resist every tool's attack: color-string hsl, es5-ext,
+  mcp-sdk uri-template, terminal-kit, and the two Django CVE-2023-36053 validators. For these,
+  the advisory label (vulnerable) and the measured label (no hang) disagree.
+- **Flagged, but its own attack is too weak: none.** Wherever some tool's attack hung a regex,
+  hangproof's own attack hung it too.
+- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s (13).** One is
+  published as vulnerable: vue-cli-plugin-pwa's link-icon regex (CVE-2025-5897). The other
+  12 are labelled safe and, like every safe-labelled row, not named (see "Responsible
+  disclosure"). Most are quadratic or cubic shapes whose growth needs longer inputs; 3 are
+  exponential findings that no measurement confirmed. These stay CAN_HANG and never become
   HANGS_PROVEN.
-- **Abstains (6).** Two cases:
-  - Backreferences, where what a group matches depends on the input: platform os-release and
-    cross-spawn's fix.
-  - The analysis budget (units of work, see the next point): the three dd-trace obfuscation
-    regexes, a few hundred alternatives each, and one project regex labelled safe (not named, see
-    "Responsible disclosure").
-
-  An abstention counts as a miss in recall, never as safe.
-- **Its own proof claims.** 229 of 230 HANGS_PROVEN claims were confirmed by the bench. The
-  remaining one is ddtrace-query-string-obfuscation-cve-2026-116588. On it, the bench's static-only
-  call stopped at hangproof's analysis budget and abstained, so the bench had no attack to replay,
-  while the call with proof finished and proved the hang. The committed run predates the current
-  budget: it was then measured in seconds, so two calls on one regex could stop at different
-  points. It now counts units of work (states explored, characters simulated), so every call stops
-  at the same point on any machine; a separate 10-second wall-clock safety net remains, and when
-  it fires the verdict says so ("analysis stopped by the time safety net") instead of "analysis
-  budget exceeded".
+- **Abstains (1).** One regex labelled safe, with a backreference: what the group matches
+  depends on the input, so the analysis cannot be sound. An abstention counts as a miss in
+  recall, never as safe.
+- **The analysis budget.** It counts units of work (states explored, characters simulated), not
+  seconds, so every call stops at the same point on any machine. A separate 10-second wall-clock
+  safety net remains; when it fires, the verdict says so ("analysis stopped by the time safety
+  net") instead of "analysis budget exceeded". No development regex hit either in this run.
+- **Its own proof claims.** 233 of 233 HANGS_PROVEN claims were confirmed by the bench.
 
 **Held-out set (80 regexes, aggregate counts only):**
 
 | failure | count |
 |---|---|
-| said clear, but another tool's attack hangs | 1 |
-| flagged, but its own attack too weak | 2 |
+| said clear, but another tool's attack hangs | 0 |
+| flagged, but its own attack too weak | 1 |
 | flagged, no tool's attack hangs | 1 |
-| published vulnerable, called clear, no tool's attack hangs | 4 |
-| abstained | 1 |
-| HANGS_PROVEN claims confirmed by the bench | 31 of 31 |
+| published vulnerable, called clear, no tool's attack hangs | 3 |
+| abstained | 0 |
+| HANGS_PROVEN claims confirmed by the bench | 35 of 35 |
 
 The baselines fail in their own ways:
 
@@ -382,11 +384,9 @@ Committed run (bench/scan_known.json, CPython 3.12.3, proof budget 1 s):
 | regex found at its file and line | 24 |
 | ...whose real call mode is among the modes the scan inferred | 24 |
 | ...flagged can-hang | 24 |
-| ...proven by a measured run of 1 s or more | 23 |
+| ...proven by a measured run of 1 s or more | 24 |
 | ...with a verified fix | 16 |
 | patched releases where the advisory regex is gone | 30 |
-
-The found regex not proven: nltk-comparative-keyword-cve-2021-3828 (can-hang, 0.794 s at 100,000 characters); it stays can-hang.
 
 The 7 misses are all regexes that no `re` call takes as a literal: lexer and tagger token tables
 (pygments, sqlparse, nltk's RegexpTagger and TweetTokenizer tuples), wrappers around `re`

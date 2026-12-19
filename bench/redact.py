@@ -2,10 +2,12 @@
 
 A regex that is not a published vulnerability (labelled safe: a published fix, a regex from a
 project's source, or a safe held-out row) but that the bench measured hanging CPython may be an
-unreported problem in a release people run today. The public bench/numbers.json therefore keeps
-such rows only inside aggregate counts: their per-regex records (id, attack strings, curves) are
-dropped, and so is every mention of their ids in the summaries. The complete results go to
-bench/_work/full.json, which is gitignored. Published-vulnerable rows stay named, with witnesses.
+unreported problem in a release people run today. Withholding only those rows would not hide
+them: data/regexes.json lists every row, so the missing ones could be found by elimination. The
+public bench/numbers.json therefore keeps no per-regex record of ANY row labelled safe, and no
+mention of their ids in the summaries; they appear only inside aggregate counts. The complete
+results go to bench/_work/full.json, which is gitignored. Published-vulnerable rows, whose
+advisories are public, stay named with their witnesses.
 
     python3 -m bench.redact     # rewrite bench/numbers.json from bench/_work/full.json
 """
@@ -19,13 +21,18 @@ ROOT = Path(__file__).resolve().parent.parent
 PUBLIC_PATH = ROOT / "bench" / "numbers.json"
 FULL_PATH = ROOT / "bench" / "_work" / "full.json"
 DEV_SET = ROOT / "data" / "regexes.json"
-RULE = ("rows labelled safe as published that the bench measured hanging are kept only in "
-        "aggregate counts; their ids and attacks are in the gitignored bench/_work/full.json")
+RULE = ("no row labelled safe as published is listed (hanging or not, so the hanging ones cannot "
+        "be found by elimination); they count only in aggregates; full detail is in the "
+        "gitignored bench/_work/full.json")
 
 
-def is_undisclosed(row: dict) -> bool:
-    """Safe as published, yet some attack made CPython's re run for 1 s or more."""
-    return row["label"] == "safe" and bool(row.get("measured", {}).get("hangs"))
+def is_withheld(row: dict) -> bool:
+    """Safe as published: listed nowhere, whether or not the bench measured it hanging."""
+    return row["label"] == "safe"
+
+
+def _hangs(row: dict) -> bool:
+    return bool(row.get("measured", {}).get("hangs"))
 
 
 def scrub(value, names: set[str]):
@@ -62,16 +69,18 @@ def _count_by(rows: list[dict], key) -> dict[str, int]:
 
 
 def public_numbers(full: dict) -> dict:
-    """The numbers with every undisclosed row reduced to its share of the aggregate counts."""
-    hidden = [row for row in full["regexes"] if is_undisclosed(row)]
+    """The numbers with every safe-labelled row reduced to its share of the aggregate counts."""
+    hidden = [row for row in full["regexes"] if is_withheld(row)]
     names = {row["id"] for row in hidden} | {row["key"] for row in hidden}
     public = scrub({key: value for key, value in full.items() if key != "regexes"}, names)
-    public["regexes"] = [row for row in full["regexes"] if not is_undisclosed(row)]
+    public["regexes"] = [row for row in full["regexes"] if not is_withheld(row)]
     label_source = _label_sources()
     public["redacted"] = {
         "rows": len(hidden),
         "by_dataset": _count_by(hidden, lambda row: row["dataset"]),
-        "by_label_source": _count_by(hidden, lambda row: label_source.get(row["id"], row["dataset"])),
+        "hanging_by_label_source": _count_by(
+            [row for row in hidden if _hangs(row)],
+            lambda row: label_source.get(row["id"], row["dataset"])),
         "rule": RULE,
     }
     return public

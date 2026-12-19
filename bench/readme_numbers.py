@@ -36,7 +36,7 @@ def print_safe_rows_that_hang(redacted: dict) -> None:
     """
     dev_rows = json.loads(DEV_SET.read_text(encoding="utf-8"))
     totals = Counter(row["label_source"] for row in dev_rows if row["label"] == "safe" and row["compiles"])
-    hanging = redacted["by_label_source"]
+    hanging = redacted["hanging_by_label_source"]
     parts = " + ".join(f"{hanging.get(source, 0)} of {totals[source]} {source}" for source in sorted(totals))
     print(f"dev: safe as published that hang: {sum(hanging.get(s, 0) for s in totals)} = {parts}")
 

@@ -195,10 +195,11 @@ class RedactTest(unittest.TestCase):
         return {"datasets": {"dev": summary}, "selfcheck": ["dev/p"],
                 "regexes": [hanging_safe, quiet_safe, vulnerable]}
 
-    def test_hanging_safe_row_is_withheld_but_counted(self):
+    def test_every_safe_row_is_withheld_but_counted(self):
         public = redact.public_numbers(self.full())
-        self.assertEqual([r["id"] for r in public["regexes"]], ["q", "v"])
-        self.assertEqual(public["redacted"]["rows"], 1)
+        self.assertEqual([r["id"] for r in public["regexes"]], ["v"])
+        self.assertEqual(public["redacted"]["rows"], 2)
+        self.assertEqual(public["redacted"]["hanging_by_label_source"], {"dev": 1})
         self.assertEqual(public["datasets"]["dev"]["measured_hang"]["total"], 2)
 
     def test_its_id_is_removed_from_every_list(self):
