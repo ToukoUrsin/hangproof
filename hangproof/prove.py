@@ -29,6 +29,9 @@ NOISE_FLOOR_S = 1e-3
 # Growth is fitted on the slowest few runs: lower-order terms still dominate
 # the small ones, and we want the asymptotic rate.
 FIT_POINTS = 4
+# A proof run should take between the budget and this many times it: far
+# enough over to be unambiguous, close enough that the headline is honest.
+OVERSHOOT_FACTOR = 4.0
 # Real exponential hangs pass a one-second budget within 20-40 pumps.
 EXPONENTIAL_SINGLE_STEPS = 64
 
@@ -165,32 +168,98 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
           cap_chars: int = 100_000, per_try_timeout_s: float = 10.0) -> Proof:
     """Grow pump.attack(n) until one run of re.<mode> takes longer than budget_s.
 
-    Proof.proven is True only when a measured run passed the budget; that run
-    is the last point of the curve. Otherwise n grows until the attack would
-    exceed cap_chars, and the last run is made at the largest n that fits, so
-    "not proven" always means "measured up to the cap". A run still going
-    after per_try_timeout_s is killed and enters the curve at that time.
+    Proof.proven is True only when a run passed the budget; that run is the
+    last point of the curve. When growth jumps far past the budget (or into
+    the per-try kill), whole pump counts in between are bisected until a run
+    completes between budget_s and OVERSHOOT_FACTOR times it, so the proof is
+    a measured time, not a lower bound. Only if no such run can be found does
+    the proof rest on a killed run, and then the growth text says so. If no
+    run passes the budget, n grows until the attack would exceed cap_chars
+    and the last run is made at the largest n that fits, so "not proven"
+    always means "measured up to the cap".
     """
     _check_arguments(mode, pump, budget_s, cap_chars, per_try_timeout_s)
     re.compile(pattern, flags)  # raise re.error here, not as a dead child process
-    frame = len(pump.prefix) + len(pump.suffix)
-    largest_n = (cap_chars - frame) // len(pump.pump)
-    curve: list[tuple[int, float]] = []
-    killed_at = None
+    largest_n = (cap_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
     with ChildMatcher() as child:
-        for n in pump_counts(pump.kind, largest_n):
+        def time_at(n: int, timeout_s: float) -> Run:
             text = pump.attack(n)
-            run = child.time(pattern, flags, mode, text, per_try_timeout_s)
-            curve.append((len(text), run.seconds))
-            if run.timed_out:
-                killed_at = run.seconds
-            if run.seconds > budget_s:
-                break
-    proven = bool(curve) and curve[-1][1] > budget_s
-    # A killed run's time is only a lower bound: fitting it would flatten the curve.
-    measured = curve[:-1] if killed_at is not None else curve
-    growth = describe_growth(pump.kind, measured, len(pump.pump), killed_at)
-    return Proof(call=f"re.{mode}", curve=tuple(curve), proven=proven, growth=growth)
+            run = child.time(pattern, flags, mode, text, timeout_s)
+            return Run(n, len(text), run.seconds, run.timed_out)
+
+        runs = _grow(time_at, pump.kind, largest_n, budget_s, per_try_timeout_s)
+        runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)
+    return _proof(mode, pump, runs, budget_s)
+
+
+@dataclass(frozen=True)
+class Run:
+    """One timed attack: n pumps, its length, its time, and whether it was killed."""
+
+    n: int
+    chars: int
+    seconds: float
+    killed: bool = False
+
+
+def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float) -> list[Run]:
+    """Runs along pump_counts, up to the first one over the budget."""
+    runs = []
+    for n in pump_counts(kind, largest_n):
+        runs.append(time_at(n, timeout_s))
+        if runs[-1].seconds > budget_s:
+            break
+    return runs
+
+
+def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list[Run]:
+    """Extra runs between the last one under the budget and the first one far
+    over it, until one lands between budget_s and OVERSHOOT_FACTOR * budget_s.
+
+    Each extra run is stopped at that upper bound: a longer one could not be
+    the proof anyway, so waiting for it would only cost time.
+    """
+    ceiling = OVERSHOOT_FACTOR * budget_s
+    if len(runs) < 2 or not (runs[-1].killed or runs[-1].seconds > ceiling):
+        return []
+    low, high = runs[-2].n, runs[-1].n
+    extra = []
+    while high - low > 1:
+        run = time_at((low + high) // 2, min(timeout_s, ceiling))
+        extra.append(run)
+        if run.seconds <= budget_s:
+            low = run.n
+        elif run.killed or run.seconds > ceiling:
+            high = run.n
+        else:
+            break
+    return extra
+
+
+def choose_proof_run(runs: list[Run], budget_s: float) -> Run | None:
+    """The run a proof should rest on: the shortest completed run between the
+    budget and OVERSHOOT_FACTOR times it; else the shortest completed run over
+    the budget; else the shortest killed one (only a lower bound); else None."""
+    over = sorted((run for run in runs if run.seconds > budget_s), key=lambda run: run.n)
+    completed = [run for run in over if not run.killed]
+    landed = [run for run in completed if run.seconds <= OVERSHOOT_FACTOR * budget_s]
+    for choice in (landed, completed, over):
+        if choice:
+            return choice[0]
+    return None
+
+
+def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
+    """The curve up to the proof run (completed runs only, by length), then the proof."""
+    chosen = choose_proof_run(runs, budget_s)
+    limit = math.inf if chosen is None else chosen.n
+    below = sorted((run for run in runs if not run.killed and run.n < limit), key=lambda run: run.n)
+    curve = below + ([chosen] if chosen is not None else [])
+    stopped_at = chosen.seconds if chosen is not None and chosen.killed else None
+    growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in below],
+                             len(pump.pump), stopped_at)
+    return Proof(call=f"re.{mode}", curve=tuple((run.chars, run.seconds) for run in curve),
+                 proven=chosen is not None, growth=growth)
 
 
 def _check_arguments(mode: str, pump: Pump, budget_s: float, cap_chars: int,
@@ -237,7 +306,7 @@ def _next_count(kind: str, n: int) -> int:
     return n + n // 8
 
 
-def describe_growth(kind: str, curve, pump_chars: int, killed_at: float | None = None) -> str:
+def describe_growth(kind: str, curve, pump_chars: int, stopped_at: float | None = None) -> str:
     """Fit the slowest runs of the curve: "x2.0 per +1 chars" or "~n^2.0".
 
     Exponential: the factor the time grows by per added pump. Polynomial: the
@@ -251,8 +320,8 @@ def describe_growth(kind: str, curve, pump_chars: int, killed_at: float | None =
         text = f"x{exponential_ratio(points, pump_chars):.1f} per +{pump_chars} chars"
     else:
         text = f"~n^{polynomial_degree(points):.1f}"
-    if killed_at is not None:
-        text += f" (last run killed at the {killed_at:g} s limit)"
+    if stopped_at is not None:
+        text += f" (proof run stopped at the {stopped_at:g} s limit: its time is a lower bound)"
     return text
 
 

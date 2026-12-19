@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 
 from hangproof.model import Fix, Proof, Pump, Result, Verdict
 
@@ -20,6 +21,21 @@ MAX_CURVE_ROWS = 8
 
 # Past this, the pattern line would push the verdict and the attack off screen.
 MAX_PATTERN_DISPLAY_CHARS = 200
+
+# A fix made of more rewrite steps than this is summarised; JSON keeps every step.
+MAX_FIX_STEPS = 4
+
+# prove.describe_growth ends the growth text with "(last run killed at the N s
+# limit)" when the run that proved the hang was stopped at the per-run limit.
+# Its time is then only a lower bound, and Proof carries no other sign of it.
+_STOPPED_MARKER = "killed at the"
+
+# fix's account of a rewrite: steps joined by "; then ", the changes within one
+# step by "; ", each change written "before -> after"; the verifier appends its
+# verdict, which the report already shows on its own row.
+_STEP_SEPARATOR = "; then "
+_CHANGE_SEPARATOR = "; "
+_VERIFIER_REMARKS = ("NOT equivalent", "not verified")
 
 _FLAG_NAMES = (
     ("ASCII", re.ASCII), ("IGNORECASE", re.IGNORECASE), ("LOCALE", re.LOCALE),
@@ -33,6 +49,7 @@ _HEADLINE_COLOUR = {
 }
 
 _LABEL_WIDTH = 9
+_SCAN_INDENT = "    "
 
 
 def use_colour(stream, environ=os.environ) -> bool:
@@ -46,13 +63,17 @@ def use_colour(stream, environ=os.environ) -> bool:
     return bool(isatty and isatty())
 
 
-def render_text(result: Result, colour: bool = False) -> str:
-    """The full human report for one checked pattern, ending in a newline."""
+def render_text(result: Result, colour: bool = False, width: int | None = None) -> str:
+    """The full human report for one checked pattern, ending in a newline.
+
+    width is the terminal's (asked of the system when None); only the
+    summarised fix steps are cut to it, never code a reader may paste.
+    """
     lines = [headline(result, colour)]
     lines += _labelled("pattern", ["P = " + _display_literal(result.pattern)])
     if result.flags:
         lines += _labelled("flags", [flag_expression(result.flags)])
-    lines += _evidence_lines(result)
+    lines += _evidence_lines(result, width or _terminal_width())
     return "\n".join(lines) + "\n"
 
 
@@ -156,18 +177,20 @@ def scan_to_json(root: str, checked, skipped) -> dict:
     }
 
 
-def render_scan_text(checked, skipped, files_scanned: int, colour: bool = False) -> str:
+def render_scan_text(checked, skipped, files_scanned: int, colour: bool = False,
+                     width: int | None = None) -> str:
     """One line per regex site, the evidence under each one that is not safe, then a summary."""
+    evidence_width = (width or _terminal_width()) - len(_SCAN_INDENT)
     lines: list[str] = []
     for site, result in checked:
         word = _paint(_headline_parts(result)[0], result.verdict, colour)
         location = _printable(f"{site.file}:{site.line}:{site.col}")
         lines.append(f"{location}  {word}  {site.call}  {_display_literal(site.pattern)}")
         if result.verdict is not Verdict.SAFE:
-            details = [headline(result)] + _evidence_lines(result)
+            details = [headline(result)] + _evidence_lines(result, evidence_width)
             if site.note:
                 details += _labelled("site", [site.note])
-            lines += ["    " + line for line in details]
+            lines += [_SCAN_INDENT + line for line in details]
     for item in skipped:
         where = f"{item.file}:{item.line}" if item.line else item.file
         lines.append(_printable(f"{where}  SKIPPED  {item.reason}"))
@@ -187,8 +210,11 @@ def _headline_parts(result: Result) -> tuple[str, str]:
     growth = _growth_kind(result.pumps[0])
     if result.verdict is Verdict.HANGS_PROVEN:
         chars, seconds = result.proof.curve[-1]
-        return "HANGS", (f"{result.proof.call} took {seconds:.2f} s on a {chars:,}-character "
-                         f"input ({growth})")
+        if _last_run_stopped(result.proof):
+            timing = f"ran for over {seconds:g} s (stopped)"
+        else:
+            timing = f"took {seconds:.2f} s"
+        return "HANGS", f"{result.proof.call} {timing} on a {chars:,}-character input ({growth})"
     return "CAN HANG", f"{growth} backtracking under {call}; not proven by a measured run"
 
 
@@ -198,7 +224,7 @@ def _paint(word: str, verdict: Verdict, colour: bool) -> str:
     return f"\x1b[{_HEADLINE_COLOUR[verdict]}m{word}\x1b[0m"
 
 
-def _evidence_lines(result: Result) -> list[str]:
+def _evidence_lines(result: Result, width: int) -> list[str]:
     lines: list[str] = []
     attack = attack_code(result)
     if attack:
@@ -208,7 +234,7 @@ def _evidence_lines(result: Result) -> list[str]:
         lines += _labelled("curve", _curve_rows(result.proof))
         lines += _labelled("growth", [result.proof.growth])
     if result.fix:
-        lines += _labelled("fix", _fix_rows(result.fix))
+        lines += _labelled("fix", _fix_rows(result.fix, width - _LABEL_WIDTH))
     for note in result.notes:
         lines += _labelled("note", [note])
     return lines
@@ -234,13 +260,20 @@ def _curve_rows(proof: Proof) -> list[str]:
         rows.append(f"{'...':>9}  ({hidden} shorter inputs not shown)")
     for chars, seconds in shown:
         rows.append(f"{chars:>9,}  {seconds:>9.4f}")
-    if proof.proven:
+    if _last_run_stopped(proof):
+        chars, seconds = shown[-1]
+        rows[-1] = f"{chars:>9,}  {'>' + format(seconds, 'g'):>9}  <- hang (stopped at the limit)"
+    elif proof.proven:
         rows[-1] += "  <- hang"
     return rows
 
 
-def _fix_rows(fix: Fix) -> list[str]:
-    rows = ["P = " + _display_literal(fix.pattern), f"how: {fix.how}"]
+def _last_run_stopped(proof: Proof) -> bool:
+    return bool(proof.curve) and _STOPPED_MARKER in proof.growth
+
+
+def _fix_rows(fix: Fix, width: int) -> list[str]:
+    rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.how, width)
     compared = fix.agreed + fix.disagreed
     if fix.verified:
         rows.append(f"evidence: the attack now runs in {fix.attack_seconds_after:.4f} s; same "
@@ -255,6 +288,52 @@ def _fix_rows(fix: Fix) -> list[str]:
     if fix.residual:
         rows.append("residual worst case: " + _residual_text(fix.residual))
     return rows
+
+
+def _step_rows(how: str, width: int) -> list[str]:
+    """The rewrite as a numbered list: one step a line, each cut to the terminal width."""
+    steps = [_short_step(step) for step in how.split(_STEP_SEPARATOR)]
+    rows = [_fit(f"{number}. {step}", width)
+            for number, step in enumerate(steps[:MAX_FIX_STEPS], start=1)]
+    if len(steps) > MAX_FIX_STEPS:
+        rows.append(f"... {len(steps) - MAX_FIX_STEPS} more steps (--json has the full text)")
+    return rows
+
+
+def _short_step(step: str) -> str:
+    """"rule: part touched, ...": the rule's name and the left side of each change."""
+    changes = [change for change in step.split(_CHANGE_SEPARATOR)
+               if not change.startswith(_VERIFIER_REMARKS)]
+    if not changes:
+        return step
+    rule, first = _rule_and_rest(changes[0])
+    touched = [part for part in (_before_arrow(first), *map(_before_arrow, changes[1:])) if part]
+    return f"{rule}: {', '.join(touched)}" if touched else rule
+
+
+def _rule_and_rest(change: str) -> tuple[str, str]:
+    # Rules name themselves either before a colon ("atomic group: x -> y") or
+    # as the first word ("possessive x -> y").
+    colon, arrow = change.find(": "), change.find(" -> ")
+    if colon >= 0 and (arrow < 0 or colon < arrow):
+        return change[:colon], change[colon + 2:]
+    rule, _, rest = change.partition(" ")
+    return rule, rest
+
+
+def _before_arrow(change: str) -> str:
+    return change.split(" -> ")[0].strip()
+
+
+def _fit(text: str, width: int) -> str:
+    # Never cut below a readable stub, however narrow the terminal claims to be.
+    width = max(width, 20)
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+def _terminal_width() -> int:
+    # COLUMNS, then the terminal, then 80 for a pipe: what the reader will see.
+    return shutil.get_terminal_size().columns
 
 
 def _residual_text(residual: str) -> str:

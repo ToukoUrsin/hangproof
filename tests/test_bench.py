@@ -166,6 +166,15 @@ class RecheckFormTest(unittest.TestCase):
         for text in ("12.5 #", "7#", "x"):
             self.assertEqual(bool(re.fullmatch(verbose, text, re.VERBOSE)), bool(re.fullmatch(plain, text)))
 
+    def test_runner_line_with_escaped_line_separators_parses(self):
+        line = '{"id":"dev/x","status":"vulnerable","attack":{"string":"a\\u2028\\ud800b"}}'
+        self.assertEqual(recheck_tool.parse_line(line)["attack"]["string"], "a\u2028\ud800b")
+
+    def test_damaged_runner_line_is_a_tool_error_for_its_row(self):
+        result = recheck_tool.parse_line('{"id":"dev/x","status":"vulnerable","attack":{"string":"a')
+        self.assertEqual((result["id"], result["status"]), ("dev/x", "unknown"))
+        self.assertEqual(recheck_tool.verdict(result).status, ABSTAIN)
+
     def test_attack_selfcheck_rebuilds_recheck_string(self):
         raw = {"attack": {"pumps": [{"prefix": "x", "pump": "ab", "bias": 1}], "suffix": "!",
                           "base": 2, "string": "xababab!"}}

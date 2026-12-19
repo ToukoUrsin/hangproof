@@ -12,10 +12,10 @@
     {
      "kind": "polynomial",
      "degree": 4,
-     "prefix": "",
-     "pump": "\"",
-     "suffix": "!",
-     "where": "the search scan (re.search tries every start: an implicit (?s:.)*? in front) then (?:\"|'|\\]|\\}|\\\\|\\d|nan|infinity|true|false|null|undefined|symbol|math|`|\\-|\\+)+ then .* then .*"
+     "prefix": "-",
+     "pump": "-",
+     "suffix": "",
+     "where": "(?:\"|'|\\]|\\}|\\\\|\\d|nan|infinity|true|false|null|undefined|symbol|math|`|\\-|\\+)+ then (?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)* then .* then .*"
     }
    ],
    "proof": {
@@ -23,53 +23,55 @@
     "curve": [
      [
       2,
-      4.3579999982057416e-06
+      5.025000000102864e-06
      ],
      [
       3,
-      5.807000000856988e-06
+      5.421000000893628e-06
      ],
      [
       5,
-      6.745000000307755e-06
+      7.5019999989933694e-06
      ],
      [
       9,
-      1.5683999997406772e-05
+      2.2034000000559217e-05
      ],
      [
       17,
-      5.585199999558199e-05
+      0.00014667699999648676
      ],
      [
       33,
-      0.0003002190000032101
+      0.0012584619999991276
      ],
      [
       65,
-      0.002589753000002304
+      0.020780345999998673
      ],
      [
       129,
-      0.017851643000000195
+      0.481084869
      ],
      [
       257,
-      0.24892991900000538
-     ],
-     [
-      513,
-      3.5537500359999967
+      10.0
      ]
     ],
     "proven": true,
-    "growth": "~n^3.5"
+    "growth": "~n^4.4 (last run killed at the 10 s limit)"
    },
-   "fix": null,
+   "fix": {
+    "pattern": "(?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)++\\)*+;?+((?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)*+.*=.*+)",
+    "how": "collapsed .*.* -> .*; then search starts only where a run of the leading repeat begins: (?<![\"'\\]\\}\\\\\\d`\\-\\+]) before (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)+; then possessive (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)+ -> (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)++ (what follows still matches from the end of the full run); \\)* -> \\)*+ (what follows still matches from the end of the full run); ;? -> ;?+ (what follows still matches from the end of the full run); (?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)* -> (?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)*+ (what follows still matches from the end of the full run); .* -> .*+ (nothing after it can start with a character it matches)",
+    "attack_seconds_after": 1.5923999999500893e-05,
+    "agreed": 5975,
+    "disagreed": 0,
+    "counterexample": null,
+    "residual": "polynomial, degree 2 (the rewrite still runs its attack for over 0.5 s at 50,000 chars)"
+   },
    "unsupported": [],
-   "notes": [
-    "no rewrite found that hangproof could verify"
-   ]
+   "notes": []
   }
  },
  {
@@ -80,14 +82,99 @@
    "pattern": "^[\\s\\u200c]+|[\\s\\u200c]+$",
    "flags": 0,
    "mode": "search",
-   "verdict": "safe",
-   "pumps": [],
-   "proof": null,
-   "fix": null,
+   "verdict": "hangs-proven",
+   "pumps": [
+    {
+     "kind": "polynomial",
+     "degree": 2,
+     "prefix": "!",
+     "pump": " ",
+     "suffix": "!",
+     "where": "the search scan (re.search tries every start: an implicit (?s:.)*? in front) then [\\s\\u200c]+"
+    }
+   ],
+   "proof": {
+    "call": "re.search",
+    "curve": [
+     [
+      3,
+      2.2980000018435476e-06
+     ],
+     [
+      4,
+      1.6430000009393098e-06
+     ],
+     [
+      6,
+      1.4909999990209144e-06
+     ],
+     [
+      10,
+      6.9160000002455035e-06
+     ],
+     [
+      18,
+      3.4519999978499527e-06
+     ],
+     [
+      34,
+      7.276000001610328e-06
+     ],
+     [
+      66,
+      1.8520000001132075e-05
+     ],
+     [
+      130,
+      0.00010822399999810273
+     ],
+     [
+      258,
+      0.00018160300000147345
+     ],
+     [
+      514,
+      0.0007015030000019351
+     ],
+     [
+      1026,
+      0.002680229999999284
+     ],
+     [
+      2050,
+      0.010530575000000653
+     ],
+     [
+      4098,
+      0.04175148700000264
+     ],
+     [
+      8194,
+      0.14245063999999985
+     ],
+     [
+      16386,
+      0.6084750399999983
+     ],
+     [
+      32770,
+      2.683956541000004
+     ]
+    ],
+    "proven": true,
+    "growth": "~n^2.0"
+   },
+   "fix": {
+    "pattern": "^[\\s\\u200c]+|(?<![\\s\\u200c])[\\s\\u200c]+$",
+    "how": "search starts only where a run of the leading repeat begins: (?<![\\s\\u200c]) before [\\s\\u200c]+",
+    "attack_seconds_after": 0.0009544560000023239,
+    "agreed": 5000,
+    "disagreed": 0,
+    "counterexample": null,
+    "residual": "safe"
+   },
    "unsupported": [],
-   "notes": [
-    "re.search matches at the first start on ' ' * n whatever follows, so trying later starts adds nothing"
-   ]
+   "notes": []
   }
  },
  {
@@ -114,106 +201,112 @@
     "curve": [
      [
       3,
-      2.9549999993605525e-06
+      2.750000000162345e-06
      ],
      [
       4,
-      2.711000000488184e-06
+      2.6909999988333766e-06
      ],
      [
       5,
-      3.4500000012371856e-06
+      3.153999998062318e-06
      ],
      [
       6,
-      5.680000001007102e-06
+      5.3370000046015775e-06
      ],
      [
       7,
-      1.1766000000079657e-05
+      8.328999996365383e-06
      ],
      [
       8,
-      1.2706999996225932e-05
+      1.247000000148546e-05
      ],
      [
       9,
-      2.0214999999268457e-05
+      2.164100000356939e-05
      ],
      [
       10,
-      4.4377000001816214e-05
+      3.5123000003522975e-05
      ],
      [
       11,
-      7.091599999853315e-05
+      0.00013290500000096017
      ],
      [
       12,
-      0.00013940000000189912
+      0.00012282499999827223
      ],
      [
       13,
-      0.00032206999999573327
+      0.00024175600000120312
      ],
      [
       14,
-      0.0005470159999987345
+      0.0005232079999970551
      ],
      [
       15,
-      0.0012878240000020469
+      0.0009920339999993644
      ],
      [
       16,
-      0.0023010369999951763
+      0.0020013439999999605
      ],
      [
       17,
-      0.004792667000003803
+      0.003918005999999252
      ],
      [
       18,
-      0.009865683999997543
+      0.008123985000004552
      ],
      [
       19,
-      0.019739280999999664
+      0.016037164000003656
      ],
      [
       20,
-      0.039617584999994904
+      0.03143155400000097
      ],
      [
       21,
-      0.07817216899999835
+      0.06380963700000564
      ],
      [
       22,
-      0.15767630300000235
+      0.1250661319999935
      ],
      [
       23,
-      0.311795661000005
+      0.25449979799999767
      ],
      [
       24,
-      0.6341282879999994
+      0.5200538039999998
      ],
      [
       25,
-      1.2435485669999977
+      0.8737177770000031
+     ],
+     [
+      26,
+      1.6805885989999965
      ]
     ],
     "proven": true,
-    "growth": "x2.0 per +1 chars"
+    "growth": "x1.9 per +1 chars"
    },
    "fix": {
     "pattern": "^(?>(\\w+\\s?))*$",
     "how": "atomic group: (\\w+\\s?)* -> (?>(\\w+\\s?))*",
-    "attack_seconds_after": 4.171000000496861e-06,
+    "attack_seconds_after": 3.0519999967282274e-06,
     "agreed": 5000,
-    "disagreed": 0
+    "disagreed": 0,
+    "counterexample": null,
+    "residual": "safe"
    },
    "unsupported": [],
    "notes": []

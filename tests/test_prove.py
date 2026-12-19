@@ -10,8 +10,9 @@ import time
 import unittest
 
 from hangproof.model import Pump
-from hangproof.prove import (ChildMatcher, describe_growth, exponential_ratio, polynomial_degree,
-                             prove, pump_counts)
+from hangproof.prove import (OVERSHOOT_FACTOR, ChildMatcher, Run, choose_proof_run,
+                             describe_growth, exponential_ratio, polynomial_degree, prove,
+                             pump_counts)
 
 # 2**47 backtracking steps: hours of work for re, so it can only end by a kill.
 RUNAWAY_PATTERN = r"^(a+)+$"
@@ -141,7 +142,23 @@ class ProveTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5.0)
         self.assertTrue(proof.proven)
         self.assertEqual(proof.curve, ((49, 0.3),))
-        self.assertIn("killed at the 0.3 s limit", proof.growth)
+        # Nothing completed to bisect towards, so the proof rests on the kill and says so.
+        self.assertIn("stopped at the 0.3 s limit", proof.growth)
+
+    def test_a_jump_past_the_budget_is_bisected_to_a_measured_run(self):
+        # Degree 6: doubling the input multiplies the time by about 64, so the
+        # doubling schedule lands far past the budget or in the kill; the
+        # proof must still be a completed run just over the budget.
+        budget = 0.05
+        proof = prove(r"a*a*a*a*a*a*b", 0, "match", polynomial(6), budget_s=budget,
+                      per_try_timeout_s=0.3)
+        self.assertTrue(proof.proven)
+        chars, seconds = proof.curve[-1]
+        self.assertGreater(seconds, budget)
+        self.assertLessEqual(seconds, OVERSHOOT_FACTOR * budget)
+        self.assertNotIn("stopped", proof.growth)
+        lengths = [length for length, _ in proof.curve]
+        self.assertEqual(lengths, sorted(set(lengths)), "one run per length, shortest first")
 
     def test_rejects_arguments_that_could_not_prove_anything(self):
         pump = exponential()
@@ -162,6 +179,25 @@ class ProveTest(unittest.TestCase):
     def test_invalid_pattern_raises_re_error(self):
         with self.assertRaises(re.error):
             prove("(", 0, "search", exponential(), budget_s=0.1)
+
+
+class ChooseProofRunTest(unittest.TestCase):
+    """Which run a proof rests on, on hand-made runs (budget 0.1 s)."""
+
+    def test_a_completed_run_just_over_the_budget_wins(self):
+        runs = [Run(4, 4, 0.05), Run(8, 8, 10.0, killed=True), Run(6, 6, 0.9), Run(5, 5, 0.3)]
+        self.assertEqual(choose_proof_run(runs, 0.1), Run(5, 5, 0.3))
+
+    def test_a_completed_overshoot_beats_a_kill(self):
+        runs = [Run(4, 4, 0.05), Run(8, 8, 0.9), Run(9, 9, 10.0, killed=True)]
+        self.assertEqual(choose_proof_run(runs, 0.1), Run(8, 8, 0.9))
+
+    def test_a_kill_is_the_last_resort(self):
+        runs = [Run(1, 49, 0.3, killed=True)]
+        self.assertEqual(choose_proof_run(runs, 0.1), runs[0])
+
+    def test_nothing_over_the_budget_proves_nothing(self):
+        self.assertIsNone(choose_proof_run([Run(1, 2, 0.01), Run(2, 3, 0.02)], 0.1))
 
 
 class GrowthFitTest(unittest.TestCase):
@@ -197,8 +233,9 @@ class GrowthFitTest(unittest.TestCase):
 
     def test_killed_run_is_named(self):
         curve = [(n, 1e-3 * 2 ** n) for n in range(1, 6)]
-        self.assertEqual(describe_growth("exponential", curve, 1, killed_at=10.0),
-                         "x2.0 per +1 chars (last run killed at the 10 s limit)")
+        self.assertEqual(describe_growth("exponential", curve, 1, stopped_at=10.0),
+                         "x2.0 per +1 chars (proof run stopped at the 10 s limit: "
+                         "its time is a lower bound)")
 
 
 if __name__ == "__main__":

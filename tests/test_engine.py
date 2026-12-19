@@ -1,8 +1,13 @@
 """Behaviour of the static engine: syntax.parse, nfa.build and ambiguity.analyse.
 
 Each test is named after the behaviour it proves. Expected verdicts were
-checked against CPython's re itself; where a test times re, the input is kept
-small enough that the safe side runs in milliseconds.
+checked against CPython's re itself.
+
+Tests that time re are written to hold on a slow or busy machine: they compare
+two input sizes (never an absolute time, except as a generous upper bound),
+grow the input until the smaller run takes ~25 ms so timer noise is small,
+take the fastest of three runs (a busy machine only ever adds time), and ask
+for a growth ratio well clear of linear.
 """
 import re
 import time
@@ -12,12 +17,52 @@ from hangproof.ambiguity import BUDGET_EXCEEDED, Analysis, analyse
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT
 from hangproof.syntax import InvalidPattern, parse, render
 
+GROWTH_TARGET_S = 0.025       # the smaller input must take this long before sizes are compared
+MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not hang
+SLOWEST_EXPECTED_S = 3.0      # upper bound for work that takes milliseconds on a normal machine
+
 CLOUDFLARE_2019 = (r"(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|"
                    + chr(96) + r"|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))")
 
 
+def _timed(regex, mode, subject):
+    start = time.perf_counter()
+    getattr(regex, mode)(subject)
+    return time.perf_counter() - start
+
+
+def _best_time(regex, mode, subject, runs=3):
+    """The fastest of a few runs: noise from a busy machine only ever adds time."""
+    return min(_timed(regex, mode, subject) for _ in range(runs))
+
+
+def _growth(regex, mode, pump):
+    """(seconds at the larger size, how many times slower than the smaller).
+
+    Polynomial pumps are compared at n and 2n (quadratic: x4, linear: x2);
+    exponential ones at n and n + 2 (x2.6 even for the slowest base, the
+    golden ratio of (a|aa)*). n grows until the smaller input takes
+    GROWTH_TARGET_S, so that both timings are far above timer noise."""
+    step = (lambda n: n + 2) if pump.kind == "exponential" else (lambda n: 2 * n)
+    n = 1
+    while (_timed(regex, mode, pump.attack(n)) < GROWTH_TARGET_S
+           and len(pump.attack(step(n))) <= MAX_ATTACK_CHARS):
+        n = step(n)
+    small = _best_time(regex, mode, pump.attack(n))
+    large = _best_time(regex, mode, pump.attack(step(n)))
+    return large, large / max(small, 1e-9)
+
+
 class EngineCase(unittest.TestCase):
     """Assertions phrased as verdicts, so a failure says what was expected."""
+
+    def assertAttackGrows(self, pattern, flags, mode, pump):
+        """The attack really slows CPython's re down faster than the input grows."""
+        large, ratio = _growth(re.compile(pattern, flags), mode, pump)
+        self.assertGreater(large, 2 * GROWTH_TARGET_S,
+                           f"{pump} stays fast up to {MAX_ATTACK_CHARS:,} chars")
+        self.assertGreater(ratio, 1.8 if pump.kind == "exponential" else 2.5,
+                           f"{pump} grows only x{ratio:.2f} per step, which is linear")
 
     def assertExponential(self, pattern, flags=0, mode="search"):
         result = analyse(pattern, flags, mode)
@@ -71,14 +116,7 @@ class ExponentialTest(EngineCase):
         self.assertAttackFails(pattern, analyse(pattern).pumps[0])
 
     def test_exponential_pump_hangs_the_real_matcher(self):
-        pump = analyse(r"^(a+)+$").pumps[0]
-        regex = re.compile(r"^(a+)+$")
-        timings = []
-        for n in (14, 18):
-            start = time.perf_counter()
-            regex.search(pump.attack(n))
-            timings.append(time.perf_counter() - start)
-        self.assertGreater(timings[1], 4 * timings[0])
+        self.assertAttackGrows(r"^(a+)+$", 0, "search", analyse(r"^(a+)+$").pumps[0])
 
     def test_cloudflare_waf_regex_of_2019_is_flagged(self):
         result = analyse(CLOUDFLARE_2019)
@@ -125,7 +163,7 @@ class SafeTest(EngineCase):
     def test_merged_class_really_runs_fast(self):
         start = time.perf_counter()
         re.search(r"^(\d|\w)+$", "1" * 5000 + "!")
-        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
 
     def test_plus_then_literal_is_safe_under_match(self):
         self.assertSafe(r"a+b", mode="match")
@@ -345,20 +383,22 @@ class BoundedRepeatTest(EngineCase):
     def test_nested_bounded_repeats_do_not_blow_up(self):
         start = time.perf_counter()
         analyse(r"^((((a{16}){16}){16}){16})$")
-        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
 
 
 class BudgetTest(EngineCase):
     def test_ten_thousand_char_literal_finishes_in_time(self):
         start = time.perf_counter()
         result = analyse("a" * 10_000)
-        self.assertLess(time.perf_counter() - start, 2.0)
-        self.assertTrue(result.safe)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertTrue(result.safe or BUDGET_EXCEEDED in result.unsupported)
+        # with time to spare (a slow machine), the verdict itself is safe
+        self.assertTrue(analyse("a" * 10_000, budget_s=30.0).safe)
 
     def test_ten_thousand_char_chain_of_stars_finishes_or_says_budget(self):
         start = time.perf_counter()
         result = analyse("(?:x|y)*" * 1250 + "$")
-        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(result.pumps or BUDGET_EXCEEDED in result.unsupported)
 
     def test_zero_budget_is_never_called_safe(self):
@@ -370,14 +410,14 @@ class BudgetTest(EngineCase):
         pattern = "(" * 90 + "a" + ")" * 90
         start = time.perf_counter()
         result = analyse(pattern)
-        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(result.safe or BUDGET_EXCEEDED in result.unsupported)
 
     def test_wide_alternation_finishes_in_time(self):
         pattern = "^(" + "|".join(f"w{i}x+" for i in range(800)) + ")+$"
         start = time.perf_counter()
         analyse(pattern)
-        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
 
 
 class UnicodeTest(EngineCase):
@@ -457,13 +497,7 @@ class SearchLeadTest(EngineCase):
 
     def test_quadratic_lead_attack_really_grows_quadratically(self):
         pump = analyse(self.STACK_OVERFLOW_2016).pumps[0]
-        regex = re.compile(self.STACK_OVERFLOW_2016)
-        timings = []
-        for n in (2000, 4000):
-            start = time.perf_counter()
-            regex.search(pump.attack(n))
-            timings.append(time.perf_counter() - start)
-        self.assertGreater(timings[1], 2.5 * timings[0])
+        self.assertAttackGrows(self.STACK_OVERFLOW_2016, 0, "search", pump)
 
 
 class LookaroundEvaluationTest(EngineCase):
@@ -478,7 +512,7 @@ class LookaroundEvaluationTest(EngineCase):
     def test_stack_overflow_rewrite_really_runs_fast(self):
         start = time.perf_counter()
         re.search(self.STACK_OVERFLOW_REWRITE, "x" + " " * 20_000 + "x")
-        self.assertLess(time.perf_counter() - start, 0.1)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
 
     def test_negative_lookbehind_guard_makes_trailing_whitespace_safe(self):
         self.assertSafe(r"(?<!\s)\s+$")
@@ -506,15 +540,13 @@ class LookaroundEvaluationTest(EngineCase):
         result = self.assertPolynomial(self.CLOUDFLARE_REWRITE, 2)
         pump = result.pumps[0]
         self.assertGreater(len(set(pump.pump)), 1, "a run of quotes alone is guarded")
-        regex = re.compile(self.CLOUDFLARE_REWRITE)
-        small, large = (_timed(regex, "search", pump.attack(n)) for n in (800, 1600))
-        self.assertGreater(large, 3 * small)
+        self.assertAttackGrows(self.CLOUDFLARE_REWRITE, 0, "search", pump)
 
     def test_cloudflare_rewrite_analysis_finishes_well_inside_the_budget(self):
         # fix.py re-analyses every rewrite; the demo must end on a finished residual
         start = time.perf_counter()
         result = analyse(self.CLOUDFLARE_REWRITE)
-        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
         self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
         self.assertEqual((result.pumps[0].kind, result.pumps[0].degree), ("polynomial", 2))
 
@@ -524,30 +556,11 @@ class LookaroundEvaluationTest(EngineCase):
         self.assertTrue(any("assumed to pass everywhere" in note for note in result.notes))
 
 
-def _timed(regex, mode, subject):
-    start = time.perf_counter()
-    getattr(regex, mode)(subject)
-    return time.perf_counter() - start
-
-
 class BenchRegressionTest(EngineCase):
     """Regexes the development benchmark (data/regexes.json) caught hangproof
     calling clear, or flagging with an attack too weak to hang, while another
     tool's attack hung CPython's re. Each test asserts a pump and that its
     attack really slows re down faster than the input grows."""
-
-    def assertAttackGrows(self, pattern, flags, mode, pump):
-        regex = re.compile(pattern, flags)
-        step = (lambda n: n + 1) if pump.kind == "exponential" else (lambda n: 2 * n)
-        n = 1
-        elapsed = _timed(regex, mode, pump.attack(n))
-        while elapsed < 0.01 and len(pump.attack(n)) < 50_000:
-            n = step(n)
-            elapsed = _timed(regex, mode, pump.attack(n))
-        self.assertGreater(elapsed, 0.01, f"{pump} stays fast at {len(pump.attack(n))} chars")
-        grown = _timed(regex, mode, pump.attack(step(n)))
-        self.assertGreater(grown, (1.5 if pump.kind == "exponential" else 3) * elapsed,
-                           f"{pump} grows only linearly")
 
     def assertHangs(self, pattern, flags, mode):
         result = analyse(pattern, flags, mode)

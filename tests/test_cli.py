@@ -212,6 +212,15 @@ class TextReportTest(unittest.TestCase):
             with self.subTest(verdict=verdict):
                 self.assertTrue(report.render_text(result).startswith(expected[verdict]))
 
+    def test_a_run_stopped_at_the_limit_is_reported_as_a_lower_bound(self):
+        stopped = Proof("re.search", ((131, 0.02), (257, 10.0)), True,
+                        "~n^3.1 (last run killed at the 10 s limit)")
+        text = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=stopped))
+        self.assertEqual(text.splitlines()[0], "HANGS: re.search ran for over 10 s (stopped) "
+                                               "on a 257-character input (exponential)")
+        self.assertNotIn("took", text)
+        self.assertIn("      257        >10  <- hang (stopped at the limit)", text)
+
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]
         self.assertEqual(
@@ -262,6 +271,40 @@ class TextReportTest(unittest.TestCase):
         unverified = report.render_text(a_result(fix=collapse))
         self.assertIn("UNVERIFIED: differs from the original on 3 of 800 test strings", unverified)
         self.assertIn("counterexample: 'a\\n'", unverified)
+
+    FIVE_STEPS = ("possessive \\s* -> \\s*+ (nothing after it overlaps); .* -> .*+ (end)"
+                  "; then atomic group: (a+)+ -> (?>a+)+"
+                  "; then collapsed x|x -> x"
+                  "; then lazy .*? stops at the first =: -> [^=]*="
+                  "; then search starts only where a run of the leading repeat begins: "
+                  "(?<!a) before a+")
+
+    def test_fix_steps_are_a_short_numbered_list_and_json_keeps_the_full_text(self):
+        rewrite = Fix("x", self.FIVE_STEPS, 0.0001, 900, 0, residual="safe")
+        rows = report.render_text(a_result(fix=rewrite), width=100).splitlines()
+        start = rows.index("fix      P = r'x'")
+        self.assertEqual(rows[start + 1:start + 6], [
+            "         1. possessive: \\s*, .*",
+            "         2. atomic group: (a+)+",
+            "         3. collapsed: x|x",
+            "         4. lazy .*? stops at the first =",
+            "         ... 1 more steps (--json has the full text)",
+        ])
+        self.assertEqual(report.result_to_json(a_result(fix=rewrite))["fix"]["how"],
+                         self.FIVE_STEPS)
+
+    def test_fix_steps_are_cut_to_the_terminal_width(self):
+        rewrite = Fix("x", "possessive " + " -> y; ".join(["a" * 30] * 5) + " -> y", 0.1, 9, 0)
+        step = [row for row in report.render_text(a_result(fix=rewrite), width=60).splitlines()
+                if "1. possessive" in row][0]
+        self.assertEqual(len(step), 60)
+        self.assertTrue(step.endswith("..."))
+
+    def test_the_verifiers_remark_is_not_repeated_as_a_step(self):
+        rewrite = Fix("x", "collapsed a|a -> a; NOT equivalent: 'b' matches only one", 0.1, 5, 1)
+        text = report.render_text(a_result(fix=rewrite), width=100)
+        self.assertIn("1. collapsed: a|a\n", text)
+        self.assertNotIn("NOT equivalent", text)
 
     def test_a_fix_that_only_defuses_this_attack_says_it_is_still_not_linear(self):
         partial = Fix("^a*b*$", "possessive", 0.0002, 800, 0, residual="polynomial, degree 2")
@@ -332,7 +375,7 @@ class JsonReportTest(unittest.TestCase):
 
 def run_cli(*args, stdin: bytes = b"", timeout: float = 120) -> subprocess.CompletedProcess:
     """Run ``python3 -m hangproof ARGS`` the way a user would, without colour."""
-    env = dict(os.environ, NO_COLOR="1", PYTHONPATH=str(REPO_ROOT))
+    env = dict(os.environ, NO_COLOR="1", PYTHONPATH=str(REPO_ROOT), COLUMNS="100")
     return subprocess.run([sys.executable, "-m", "hangproof", *args], input=stdin,
                           capture_output=True, cwd=REPO_ROOT, env=env, timeout=timeout)
 
@@ -430,6 +473,13 @@ class CommandLineVerdictTest(CommandLineTestCase):
         completed = run_cli("check", r"(a)\1", "--no-prove")
         self.assertEqual(completed.returncode, 3, completed.stderr)
         self.assertTrue(self.first_line(completed).startswith("UNSUPPORTED"))
+
+    def test_the_cloudflare_demo_text_fits_one_screen(self):
+        completed = run_cli("demo", "cloudflare", "--budget", "0.2", timeout=300)
+        lines = completed.stdout.decode().splitlines()
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertTrue(lines[1].startswith("HANGS: re.search "), lines[1])
+        self.assertLessEqual(len(lines), 30, "\n".join(lines))
 
     def test_the_cloudflare_demo_reproduces_the_2019_hang(self):
         completed = run_cli("demo", "cloudflare", "--budget", "0.2", "--json", timeout=300)

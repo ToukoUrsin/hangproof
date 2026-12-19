@@ -32,10 +32,18 @@ async function checkOne(item) {
   };
 }
 
+// One result per line, in pure ASCII: every non-ASCII code unit is written as a \uXXXX escape.
+// Attack strings can hold U+2028/U+2029 (line breaks to Python's splitlines) and lone surrogates
+// (not encodable as UTF-8); escaped, neither can split or corrupt a line.
+function asciiLine(result) {
+  const escape = (unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0");
+  return JSON.stringify(result).replace(/[\u007f-\uffff]/g, escape) + "\n";
+}
+
 const queue = JSON.parse(readFileSync(0, "utf8"));
 async function worker() {
   for (let item = queue.shift(); item; item = queue.shift()) {
-    process.stdout.write(JSON.stringify(await checkOne(item)) + "\n");
+    process.stdout.write(asciiLine(await checkOne(item)));
   }
 }
 await Promise.all(Array.from({ length: availableParallelism() }, worker));

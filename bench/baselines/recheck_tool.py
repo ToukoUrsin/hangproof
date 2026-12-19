@@ -106,8 +106,32 @@ def run_batch(rows: list[dict]) -> dict[str, dict]:
         jobs.append({"id": row["key"], "source": source, "flags": flags})
     done = subprocess.run(["node", str(RUNNER)], input=json.dumps(jobs), capture_output=True,
                           text=True, timeout=BATCH_LIMIT_SECONDS, check=True)
-    results = (json.loads(line) for line in done.stdout.splitlines())
-    return {result["id"]: result for result in results}
+    raw = {}
+    for line in done.stdout.split("\n"):   # not splitlines(): it also breaks at U+2028 and friends
+        if line.strip():
+            result = parse_line(line)
+            raw[result["id"]] = result
+    for job in jobs:
+        raw.setdefault(job["id"], _tool_error(job["id"], "recheck runner returned no result"))
+    return raw
+
+
+def parse_line(line: str) -> dict:
+    """One runner result; a line that is not valid JSON becomes a tool error, not a crash."""
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError as error:
+        return _tool_error(_id_prefix(line), f"unreadable runner output: {error}")
+
+
+def _id_prefix(line: str) -> str:
+    """The row id of a damaged line, read from its start (the runner writes "id" first)."""
+    match = re.match(r'\{"id":("(?:[^"\\]|\\.)*")', line)
+    return json.loads(match.group(1)) if match else "?"
+
+
+def _tool_error(key: str, message: str) -> dict:
+    return {"id": key, "status": "unknown", "error": {"kind": "runner", "message": message}}
 
 
 def _attack(attack: dict) -> Attack:
