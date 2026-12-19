@@ -19,7 +19,8 @@ from pathlib import Path
 from unittest import mock
 
 from hangproof import api, report, syntax
-from hangproof.__main__ import CLOUDFLARE_2019, python_version_problem
+from hangproof.ambiguity import Analysis
+from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, python_version_problem
 from hangproof.model import Fix, Proof, Pump, Result, Verdict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,12 +36,11 @@ PROVEN = Proof("re.search", ((21, 0.01), (31, 1.5)), True, "x2.0 per +2 chars")
 UNPROVEN = Proof("re.search", ((20, 0.01), (100_000, 0.2)), False, "~n^1.1")
 
 
-def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None) -> dict:
+def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=()) -> dict:
     """Replace every analysis stage; returns the mocks by stage name."""
+    found = Analysis(tuple(pumps), tuple(unsupported), ())
     mocks = {
-        "parse": mock.patch("hangproof.syntax.parse"),
-        "build": mock.patch("hangproof.nfa.build"),
-        "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=list(pumps)),
+        "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=found),
         "prove": mock.patch("hangproof.prove.prove", side_effect=list(proofs)),
         "suggest": mock.patch("hangproof.fix.suggest", return_value=fix),
     }
@@ -57,7 +57,7 @@ class CheckPipelineTest(unittest.TestCase):
         result = self.check("(")
         self.assertIs(result.verdict, Verdict.INVALID)
         self.assertIn("missing )", result.notes[0])
-        self.stages["parse"].assert_not_called()
+        self.stages["analyse"].assert_not_called()
 
     def test_errors_only_the_compiler_raises_still_make_the_pattern_invalid(self):
         self.assertIs(self.check("(?<=a+)b").verdict, Verdict.INVALID)
@@ -105,10 +105,17 @@ class CheckPipelineTest(unittest.TestCase):
 
     def test_unsupported_constructs_are_named_and_never_called_safe(self):
         with ExitStack() as stack:
-            stub_pipeline(stack)["parse"].side_effect = syntax.Unsupported("backreference")
+            stub_pipeline(stack, unsupported=["backreference"])
             result = api.check(r"(a)\1")
         self.assertIs(result.verdict, Verdict.UNSUPPORTED)
-        self.assertIn("backreference", result.unsupported[0])
+        self.assertEqual(result.unsupported, ("backreference",))
+
+    def test_an_invalid_pattern_found_by_the_analysis_is_invalid(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack)["analyse"].side_effect = syntax.InvalidPattern("bad")
+            result = api.check("a")
+        self.assertIs(result.verdict, Verdict.INVALID)
+        self.assertEqual(result.notes, ("bad",))
 
     def test_nesting_beyond_the_recursion_limit_is_unsupported_not_a_crash(self):
         with ExitStack() as stack:
@@ -120,7 +127,10 @@ class CheckPipelineTest(unittest.TestCase):
         rewrite = Fix("(?>a+)+$", "atomic group", 0.0001, 500, 0)
         result = self.check(pumps=[QUADRATIC, EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite)
         self.assertIs(result.fix, rewrite)
-        self.assertEqual(self.stages["suggest"].call_args.args[2], (EXPONENTIAL, QUADRATIC))
+        suggest = self.stages["suggest"].call_args
+        self.assertEqual(suggest.args[3], (EXPONENTIAL, QUADRATIC))
+        # The fix is verified at the very length that proved the hang.
+        self.assertEqual(suggest.kwargs["attack_chars"], PROVEN.curve[-1][0])
         result = self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite, fix=False)
         self.assertIsNone(result.fix)
         self.stages["suggest"].assert_not_called()
@@ -154,8 +164,8 @@ class RankPumpsTest(unittest.TestCase):
 class CheckWorstTest(unittest.TestCase):
     def test_the_most_dangerous_mode_wins_and_only_it_is_proved(self):
         # (a|a)* is the textbook case: instant under search, exponential under fullmatch.
-        def pumps_for(automaton, mode):
-            return [EXPONENTIAL] if mode == "fullmatch" else []
+        def pumps_for(pattern, flags, mode):
+            return Analysis((EXPONENTIAL,) if mode == "fullmatch" else (), (), ())
         with ExitStack() as stack:
             stages = stub_pipeline(stack, proofs=[PROVEN])
             stages["analyse"].side_effect = pumps_for
@@ -244,11 +254,19 @@ class TextReportTest(unittest.TestCase):
         self.assertLess(max(len(line) for line in text.splitlines()), 300)
 
     def test_a_fix_is_shown_with_its_evidence_or_marked_unverified(self):
-        atomic = Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0)
+        atomic = Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0, residual="safe")
         verified = report.render_text(a_result(fix=atomic))
         self.assertIn("same result as the original on all 800 test strings", verified)
-        unverified = report.render_text(a_result(fix=Fix("^a+$", "collapse", 0.0002, 797, 3)))
+        self.assertIn("residual worst case: safe", verified)
+        collapse = Fix("^a+$", "collapse", 0.0002, 797, 3, counterexample="a\n")
+        unverified = report.render_text(a_result(fix=collapse))
         self.assertIn("UNVERIFIED: differs from the original on 3 of 800 test strings", unverified)
+        self.assertIn("counterexample: 'a\\n'", unverified)
+
+    def test_a_fix_that_only_defuses_this_attack_says_it_is_still_not_linear(self):
+        partial = Fix("^a*b*$", "possessive", 0.0002, 800, 0, residual="polynomial, degree 2")
+        self.assertIn("residual worst case: polynomial, degree 2: defuses this attack, "
+                      "still not linear", report.render_text(a_result(fix=partial)))
 
     def test_flags_are_spelled_as_python(self):
         self.assertEqual(report.flag_expression(re.IGNORECASE | re.MULTILINE),
@@ -299,12 +317,15 @@ class JsonReportTest(unittest.TestCase):
 
     def test_a_full_result_round_trips_through_json(self):
         result = a_result(Verdict.HANGS_PROVEN, proof=PROVEN, flags=re.I,
-                          fix=Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0), notes=("n",))
+                          fix=Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0,
+                                  residual="safe"), notes=("n",))
         document = json.loads(json.dumps(report.result_to_json(result)))
         self.assertEqual(document["verdict"], "hangs-proven")
         self.assertEqual(document["flag_names"], ["IGNORECASE"])
         self.assertEqual(document["proof"]["curve"], [[21, 0.01], [31, 1.5]])
         self.assertTrue(document["fix"]["verified"])
+        self.assertEqual(document["fix"]["residual"], "safe")
+        self.assertIsNone(document["fix"]["counterexample"])
         self.assertEqual(document["pumps"][0]["pump"], "aa")
         self.assertEqual(document["attack"], "re.search(P, 'aa' * 15 + '!', re.IGNORECASE)")
 
@@ -461,6 +482,12 @@ class CloudflareDemoTest(unittest.TestCase):
                        "|\\`|\\-|\\+)+[)]*;?((?:\\s|-|~|!|{}|\\|\\||\\+)*.*(?:.*=.*)))")
         self.assertEqual(CLOUDFLARE_2019, post_mortem)
         self.assertEqual(len(CLOUDFLARE_2019), 132)
+
+    def test_the_demo_header_says_only_what_the_post_mortem_says(self):
+        header = DEMOS["cloudflare"][0]
+        self.assertIn("every CPU core that handles HTTP/HTTPS traffic", header)
+        self.assertIn("went down for 27 minutes", header)
+        self.assertNotIn("100%", header)
 
 
 class PythonVersionTest(unittest.TestCase):

@@ -58,7 +58,9 @@ CLOUDFLARE_2019 = (r"""(?:(?:\"|'|\]|\}|\\|\d|"""
                    r"""|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))""")
 
 DEMOS = {
-    "cloudflare": ("Cloudflare WAF rule, 2 July 2019: 27 minutes of 100% CPU worldwide. "
+    "cloudflare": ("Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles "
+                   "HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went "
+                   "down for 27 minutes. "
                    "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
                    CLOUDFLARE_2019),
 }

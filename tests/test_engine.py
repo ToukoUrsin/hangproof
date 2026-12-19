@@ -419,5 +419,52 @@ class ResultShapeTest(EngineCase):
         self.assertEqual(analyse(r"^(\w+\s?)*$"), analyse(r"^(\w+\s?)*$"))
 
 
+class SearchLeadTest(EngineCase):
+    """Under re.search the text before the pumps is part of the attack: it can
+    make an anchored alternative fail so that every later start is tried."""
+
+    STACK_OVERFLOW_2016 = r"^[\s\u200c]+|[\s\u200c]+$"
+
+    def test_stack_overflow_outage_regex_is_quadratic_under_search(self):
+        result = self.assertPolynomial(self.STACK_OVERFLOW_2016, 2)
+        self.assertTrue(result.pumps[0].prefix, "needs a lead that defeats the ^ alternative")
+        self.assertAttackFails(self.STACK_OVERFLOW_2016, result.pumps[0])
+
+    def test_stack_overflow_outage_regex_is_linear_under_match(self):
+        self.assertSafe(self.STACK_OVERFLOW_2016, mode="match")
+
+    def test_stack_overflow_outage_regex_is_linear_under_fullmatch(self):
+        self.assertSafe(self.STACK_OVERFLOW_2016, mode="fullmatch")
+
+    def test_anchored_alternative_does_not_hide_an_unanchored_one(self):
+        pattern = r"^\d+x|\d+$"
+        result = self.assertPolynomial(pattern, 2)
+        self.assertAttackFails(pattern, result.pumps[0])
+
+    def test_anchored_whitespace_alternative_needs_a_leading_non_space(self):
+        pattern = r"^\s|\s+$"
+        result = self.assertPolynomial(pattern, 2)
+        self.assertFalse(result.pumps[0].prefix[:1].isspace())
+        self.assertAttackFails(pattern, result.pumps[0])
+
+    def test_trailing_whitespace_attack_also_works_after_a_non_space(self):
+        pump = analyse(r"\s+$").pumps[0]
+        self.assertIsNone(re.search(r"\s+$", "x" + pump.pump * 50 + pump.suffix))
+
+    def test_late_success_does_not_hide_the_quadratic_scan(self):
+        # every ending lets \s\S match at the last space, after n failed starts
+        self.assertPolynomial(r"\s+$|\s\S", 2)
+
+    def test_quadratic_lead_attack_really_grows_quadratically(self):
+        pump = analyse(self.STACK_OVERFLOW_2016).pumps[0]
+        regex = re.compile(self.STACK_OVERFLOW_2016)
+        timings = []
+        for n in (2000, 4000):
+            start = time.perf_counter()
+            regex.search(pump.attack(n))
+            timings.append(time.perf_counter() - start)
+        self.assertGreater(timings[1], 2.5 * timings[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,10 +5,10 @@ the attack and agrees with the original on every generated string; a rewrite
 that changes meaning is never called verified, and names a string where the
 two really differ; and when no rewrite works it says so.
 """
-import ast
 import re
 import unittest
 
+from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.fix import (FAST_S, atomic_rewrites, collapse_rewrite, possessive_rewrite,
                            search_start_rewrite, suggest, write_pattern)
 from hangproof.generate import StringGenerator, parse_tree, sample
@@ -135,13 +135,36 @@ class PossessiveRewriteTest(unittest.TestCase):
                 self.assertIsNone(rewritten(possessive_rewrite, pattern))
 
 
+class AbsorbingFollowerTest(unittest.TestCase):
+    """The second possessive condition: the rest of the pattern can still
+    match from the end of a run whose rounds match one way."""
+
+    def test_rest_that_absorbs_the_give_back_allows_possessive(self):
+        cases = [
+            (r"(?:a|bc)+.*=", r"(?:a|bc)++.*="), (r"(?:ab)+.*c", r"(?:ab)++.*c"),
+            (r"a+a*", r"a++a*+"), (r"(?:a|b)+-*.*=", r"[ab]++\-*+.*="),
+        ]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(possessive_rewrite, pattern), expected)
+
+    def test_rest_that_needs_a_given_back_character_is_left_alone(self):
+        # (a|ab) can cut a run two ways; 'a' and (?:ab)* need an 'a' back;
+        # a lookahead is not reasoned about; a backreference could see the cut.
+        cases = [(r"(?:a|ab)+.*x", None), (r"a+ab", None), (r"a+(?:ab)*b", None),
+                 (r"a+(?=b).*", r"a+(?=b).*+"), (r"(a)+.*\1", None)]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(possessive_rewrite, pattern), expected)
+
+
 class CollapseRewriteTest(unittest.TestCase):
     def test_redundancy_is_collapsed(self):
         cases = [
             (r"(?:a+)+", r"a+"), (r"(a+)+", r"(a+)"), (r"(?P<w>a+)+", r"(?P<w>a+)"),
             (r"(a|a)", r"(a)"), (r"(?:ab|ab)c", r"abc"), (r"\d+\d*", r"\d+"),
             (r"x{2}x{3}", r"x{5}"), (r"a*a+", r"a+"), (r"(?:a*)*", r"a*"),
-            (r".*(?:.*=)", r".*="), (r"(?:ab|cd|ab)", r"(?:ab|cd)"),
+            (r".*(?:.*=)", r".*="), (r"(?:ab|cd|ab)", r"ab|cd"),
         ]
         for pattern, expected in cases:
             with self.subTest(pattern=pattern):
@@ -161,6 +184,16 @@ class SearchStartRewriteTest(unittest.TestCase):
         for pattern, expected in cases:
             with self.subTest(pattern=pattern):
                 self.assertEqual(rewritten(search_start_rewrite, pattern, "search"), expected)
+
+    def test_guard_goes_inside_leading_groups_and_into_each_alternative(self):
+        cases = [(r"^\s+|\s+$", r"^\s+|(?<!\s)\s+$"), (r"(?:a|bc)+x", r"(?<!a)(?:a|bc)+x"),
+                 (r"(\s+)x", r"((?<!\s)\s+)x"), (r"(?i:a+)b", r"(?i:(?<!a)a+)b")]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(search_start_rewrite, pattern, "search"), expected)
+
+    def test_backreferences_rule_out_the_guard(self):
+        self.assertIsNone(rewritten(search_start_rewrite, r"(a+)\1", "search"))
 
     def test_only_unbounded_leading_runs_under_search(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"^\s+$", "search"))
@@ -216,6 +249,39 @@ DISAGREEING = [
 ]
 
 
+# Stack Overflow's outage of 20 July 2016: a 20,000-space line in a post.
+STACK_OVERFLOW_2016 = r"^[\s\u200c]+|[\s\u200c]+$"
+
+# What the general rewrites make of the Cloudflare rule: the start guarded,
+# .*(?:.*=.*) collapsed, and the leading alternation, ")*", ";?", the
+# alternation inside group 1 and the last .* made possessive.
+CLOUDFLARE_FIXED = (r"""(?<!["'\]\}\\\d`\-\+])"""
+                    r"""(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++"""
+                    r"""\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)""")
+
+
+class FlagshipTest(unittest.TestCase):
+    """The two outages the demos show, fixed by the general rules above."""
+
+    def test_cloudflare_2019(self):
+        attack = Pump("polynomial", 4, '""', '"', "\n", "test")
+        fix = suggest(CLOUDFLARE_2019, 0, "search", [attack], samples=TEST_SAMPLES, attack_chars=515)
+        self.assertEqual(fix.pattern, CLOUDFLARE_FIXED, fix.how)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertLess(fix.attack_seconds_after, FAST_S)
+        self.assertTrue(fix.residual)
+
+    def test_stack_overflow_2016(self):
+        attack = Pump("polynomial", 2, "x", " ", "x", "test")
+        fix = suggest(STACK_OVERFLOW_2016, 0, "search", [attack], samples=TEST_SAMPLES,
+                      attack_chars=20_000)
+        self.assertEqual(fix.pattern, r"^[\s\u200c]+|(?<![\s\u200c])[\s\u200c]+$", fix.how)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertLess(fix.attack_seconds_after, FAST_S)
+        self.assertTrue(fix.residual)
+
+
+
 class SuggestTest(unittest.TestCase):
     def test_known_hangs_get_a_verified_fast_rewrite(self):
         for pattern, flags, mode, (prefix, repeated, suffix), expected in VERIFIED:
@@ -228,6 +294,8 @@ class SuggestTest(unittest.TestCase):
                 # Patterns like ^(a|a)*$ allow few distinct short strings.
                 self.assertGreater(fix.agreed, 100)
                 self.assertLess(fix.attack_seconds_after, FAST_S)
+                self.assertIsNone(fix.counterexample)
+                self.assertTrue(fix.residual)
 
     def test_meaning_changing_rewrite_is_never_called_verified(self):
         for pattern, flags, mode, (prefix, repeated, suffix) in DISAGREEING:
@@ -238,14 +306,13 @@ class SuggestTest(unittest.TestCase):
                 self.assertFalse(fix.verified)
                 self.assertGreater(fix.disagreed, 0)
                 self.assertIn("NOT equivalent", fix.how)
+                self.assertTrue(fix.residual)
                 self.assert_counterexample_is_real(pattern, flags, mode, fix)
 
     def assert_counterexample_is_real(self, pattern, flags, mode, fix):
-        """The string named in fix.how really gets different answers from re."""
-        quoted = re.search(r"NOT equivalent: on (.+?) the original gives", fix.how).group(1)
-        text = ast.literal_eval(quoted)
-        old = getattr(re.compile(pattern, flags), mode)(text)
-        new = getattr(re.compile(fix.pattern, flags), mode)(text)
+        """The counterexample really gets different answers from re."""
+        old = getattr(re.compile(pattern, flags), mode)(fix.counterexample)
+        new = getattr(re.compile(fix.pattern, flags), mode)(fix.counterexample)
         self.assertNotEqual(old and old.regs, new and new.regs)
 
     def test_no_candidate_at_all_says_so_with_none(self):

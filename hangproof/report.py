@@ -117,7 +117,8 @@ def result_to_json(result: Result) -> dict:
     pumps        [{kind, degree, prefix, pump, suffix, where}], the attack first
     attack       str | null, Python that reproduces the attack against P
     proof        null | {call, curve: [[chars, seconds], ...], proven, growth}
-    fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified}
+    fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified,
+                         counterexample (str | null), residual ("safe", a growth, or "")}
     unsupported  [str], constructs that stopped the analysis
     notes        [str]
     """
@@ -248,7 +249,19 @@ def _fix_rows(fix: Fix) -> list[str]:
                     f"{compared:,} test strings")
     else:
         rows.append("UNVERIFIED: no test strings were compared")
+    if fix.counterexample is not None and not fix.verified:
+        rows.append(f"counterexample: {fix.counterexample!r} (the two patterns disagree on it)")
+    if fix.residual:
+        rows.append("residual worst case: " + _residual_text(fix.residual))
     return rows
+
+
+def _residual_text(residual: str) -> str:
+    # A rewrite can defuse the measured attack yet keep a gentler super-linear
+    # path; saying only "fixed" would read as "now linear".
+    if residual == "safe":
+        return "safe"
+    return f"{residual}: defuses this attack, still not linear"
 
 
 def _growth_kind(pump: Pump) -> str:
@@ -319,7 +332,8 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
         return None
     return {"pattern": fix.pattern, "how": fix.how,
             "attack_seconds_after": fix.attack_seconds_after,
-            "agreed": fix.agreed, "disagreed": fix.disagreed, "verified": fix.verified}
+            "agreed": fix.agreed, "disagreed": fix.disagreed, "verified": fix.verified,
+            "counterexample": fix.counterexample, "residual": fix.residual}
 
 
 def _site_to_json(site, result: Result) -> dict:

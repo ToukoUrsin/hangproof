@@ -45,6 +45,7 @@ MAX_PRODUCT_STATES = 100_000
 MAX_LINK_SEARCH_STATES = 5_000
 MAX_LINK_CANDIDATES = 8
 MAX_CHAIN_WORDS = 12
+MAX_LEADS = 48             # distinct search states tried in front of a pump
 MAX_PUMPS = 8
 GROWTH_PUMPS = 32           # run counts are compared at n = 32 and n = 64 pumps
 SUPERLINEAR = 1.5           # log2 of the growth when n doubles: 1 is linear, 2 quadratic
@@ -292,6 +293,7 @@ class _PumpFinder:
         # except under fullmatch, which must also reach the end of the string.
         self.top_dead = set() if mode == "fullmatch" else {
             x for x, paths in automaton.final.items() if paths.free}
+        self._lead_cache: tuple[list[str], bool] | None = None
         self.killers = sorted(automaton.alphabet, key=lambda c: (c.isalnum(), c.isspace(), c == "\n"))
 
     def run(self) -> None:
@@ -390,7 +392,7 @@ class _PumpFinder:
         if best is None:
             return
         chain, holding, word = best
-        if self._search_stops_at_first_start(loops[chain[0]], word):
+        if self._scan_is_idle(loops[chain[0]], word):
             chain = chain[1:]
         if len(chain) < 2:
             return
@@ -398,21 +400,27 @@ class _PumpFinder:
         self._report(view, "polynomial", len(chain), holding[chain[0], chain[1]], word,
                      self._scoped(view, where))
 
-    def _search_stops_at_first_start(self, component: frozenset, word: str) -> bool:
-        """re.search moves to the next start only when the current one fails. If
-        the pattern matches at the first start whatever follows the pumps, the
-        scan never advances and adds no degree. Decided only when simulation
-        is exact, since a simulated match must then be a real one."""
+    def _scan_is_idle(self, component: frozenset, word: str) -> bool:
+        """Whether the search scan adds no degree to this chain.
+
+        re.search moves to the next start only when the current one fails, so
+        the scan costs a factor n only if the starts inside the pumps are
+        reached. They are not if, whatever comes before the pumps (every lead,
+        see _leads) and whatever comes after them, the match succeeds at a
+        start before the pumps. Decided only when the leads are complete and
+        simulation is exact, since a simulated match must then be a real one.
+        """
         scan = self.automaton.search_scan
-        if scan not in component or not self.automaton.exact:
+        leads, complete = self._leads()
+        if scan not in component or not complete or not self.automaton.exact:
             return False
-        body = word * 3
-        stops = all(self._succeeds(self.top_view, START, "", body + c, use_scan=False)
-                    for c in self.killers + [""])
-        if stops:
-            self._note(f"re.search matches at the first start on {word!r} * n whatever "
-                       f"follows, so trying later starts adds nothing")
-        return stops
+        idle = all(self._succeeds(self.top_view, START, lead, lead + word * 3 + ending,
+                                  last_start=len(lead))
+                   for lead in leads for ending in self.killers + [""])
+        if idle:
+            self._note(f"re.search succeeds before reaching {word!r} * n whatever surrounds "
+                       f"it, so trying later starts adds nothing")
+        return idle
 
     def _loops(self, view: _View) -> list[frozenset[int]]:
         """Components of live positions that can repeat, sources first."""
@@ -511,6 +519,12 @@ class _PumpFinder:
         prefix = self._prefix(view.scope, position)
         if prefix is None:
             return
+        attack = self._failing_attack(view, position, prefix, word)
+        if attack is None:
+            self._note(f"no prefix and suffix make the match fail around {word!r} * n in the "
+                       f"model; the matcher may succeed before backtracking through every parse")
+            attack = prefix, self.killers[0]
+        prefix, suffix = attack
         growth = self._growth(view, position, prefix, word)
         if growth < SUPERLINEAR:
             self._note(f"dropped the pump {word!r} at {where}: with assertions evaluated, the "
@@ -520,7 +534,6 @@ class _PumpFinder:
             degree = min(degree, round(growth))
             if degree < 2:
                 return
-        suffix = self._suffix(view, position, prefix, word)
         self.pumps.append(Pump(kind, degree, prefix, word, suffix, where))
 
     def _prefix(self, scope: int, target: int) -> str | None:
@@ -537,6 +550,61 @@ class _PumpFinder:
                     yield positions[y].mask, y
 
         return _shortest_word(self.automaton, START, target, neighbours, len(positions) + 1)
+
+    def _failing_attack(self, view: _View, position: int, prefix: str,
+                        word: str) -> tuple[str, str] | None:
+        r"""(prefix, suffix) such that no run succeeds on prefix + word * n + suffix,
+        so the matcher has to backtrack through every parse before giving up.
+
+        Under re.search what stands before the pumps matters as much as what
+        follows them: in ^\s+|\s+$ the first alternative succeeds at once on
+        "   x" but fails on "x   x". So every lead (see _leads) is tried in
+        front of the prefix; the search scan lets a run reach the pump after
+        any lead."""
+        leads = self._leads()[0] if view.scope == TOP_SCOPE else [""]
+        for lead in leads:
+            body = lead + prefix + word * 3
+            for ending in self.killers + [""]:
+                if not self._succeeds(view, position, lead + prefix, body + ending):
+                    return lead + prefix, ending
+        return None
+
+    def _leads(self) -> tuple[list[str], bool]:
+        """Short strings that put re.search in every distinct state it can be in
+        before the pumps begin, without having succeeded yet; and whether that
+        list is complete. Two leads are the same state when they leave the
+        same automaton positions alive and end in the same kind of character:
+        all an assertion at the next index can see of the past is whether
+        there is one, whether it is a word character and whether it is a
+        newline.
+
+        Without the scan (match, fullmatch) nothing may precede the pattern's
+        own prefix, so the only lead is the empty one."""
+        if self._lead_cache is not None:
+            return self._lead_cache
+        scan = self.automaton.search_scan
+        if scan is None:
+            self._lead_cache = [""], False
+            return self._lead_cache
+        leads, seen, frontier = [], set(), [""]
+        while frontier and len(leads) < MAX_LEADS:
+            lead = frontier.pop(0)
+            # a sentinel after the lead keeps $ and \Z from seeing an end there
+            alive = self._run(self.top_view, {START}, lead + "\x00", 0, len(lead), True)
+            key = (frozenset(alive), self._look_back(lead)) if alive is not None else None
+            if key is None or key in seen:
+                continue
+            seen.add(key)
+            leads.append(lead)
+            frontier.extend(lead + ch for ch in self.automaton.alphabet)
+        self._lead_cache = leads, not frontier
+        return self._lead_cache
+
+    def _look_back(self, lead: str) -> tuple[bool, bool] | None:
+        r"""What \b, \B and multiline ^ at the end of lead can see of it."""
+        if not lead:
+            return None
+        return syntax.is_word_char(lead[-1], self.automaton.ascii_only), lead[-1] == "\n"
 
     def _runs_from(self, view: _View, position: int, prefix: str) -> tuple[dict[int, int], int]:
         """Where the matcher stands when the pump begins: the whole match starts
@@ -570,36 +638,30 @@ class _PumpFinder:
             total += sum(counts.values())
         return total
 
-    def _suffix(self, view: _View, position: int, prefix: str, word: str) -> str:
-        """A last character after which no run can succeed, so the matcher has
-        to backtrack through every parse of the pumps before giving up."""
-        body = prefix + word * 3
-        for candidate in self.killers + [""]:
-            if not self._succeeds(view, position, prefix, body + candidate):
-                return candidate
-        self._note(f"no suffix makes the match fail after {word!r} * n in the model; "
-                   f"the matcher may succeed before backtracking through every parse")
-        return self.killers[0]
-
     def _succeeds(self, view: _View, position: int, prefix: str, subject: str,
-                  use_scan: bool = True) -> bool:
+                  last_start: int | None = None) -> bool:
         """Exact simulation: does some run succeed on subject? For the top scope
-        under fullmatch only the end of the string counts; use_scan=False tries
-        the first start only."""
+        under fullmatch only the end of the string counts. last_start stops the
+        search scan there, so only starts up to that index are tried."""
         runs, start = self._runs_from(view, position, prefix)
-        states = set(runs)
         anywhere = view.scope != TOP_SCOPE or self.mode != "fullmatch"
-        for index in range(start, len(subject) + 1):
+        alive = self._run(view, set(runs), subject, start, len(subject), anywhere, last_start)
+        return alive is None or view.accepts(alive, subject, len(subject))
+
+    def _run(self, view: _View, states: set[int], subject: str, start: int, stop: int,
+             anywhere: bool, last_start: int | None = None) -> set[int] | None:
+        """Simulate subject[start:stop]: the positions alive at stop, or None if a
+        run succeeded at an index before stop (when anywhere allows that)."""
+        for index in range(start, stop):
             self.budget.check()
-            at_end = index == len(subject)
-            if (anywhere or at_end) and view.accepts(states, subject, index):
-                return True
-            if at_end or not states:
-                return False
+            if anywhere and view.accepts(states, subject, index):
+                return None
+            if not states:
+                return states
             states = view.step(states, subject, index)
-            if not use_scan:
+            if last_start is not None and index >= last_start:
                 states.discard(self.automaton.search_scan)
-        return False
+        return states
 
     def _loop_text(self, view: _View, position: int) -> str:
         loops = self.automaton.positions[position].loops

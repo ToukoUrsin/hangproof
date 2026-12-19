@@ -5,8 +5,10 @@ under 10 ms (timed in a child process, like the proof), and the old and new
 patterns must give the same answer (match or not, the span, and every group's
 span when the groups are unchanged) on thousands of generated strings. A
 candidate that is fast but disagrees is still returned, with verified False
-and the first counterexample in its how, so a report can say why no safe
-rewrite was found.
+and the shortest string they disagree on as its counterexample, so a report
+can say why no safe rewrite was found. Every returned fix also carries its
+residual: what a fresh static analysis of the rewrite still finds, so a fix
+that only defuses the measured attack never reads as linear.
 
 Rewrites are tried from the most to the least certain. Possessive repeats,
 collapsing redundancy and guarding where re.search starts preserve meaning by
@@ -16,11 +18,14 @@ test alone.
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, replace
 from functools import partial
+from itertools import combinations
 from re import _constants as C
 
+from . import ambiguity
 from .generate import (REPEATS, SINGLE_CHARACTER_OPS, Tree, accepts, alphabet, children,
                        parse_tree, sample, scoped_flags)
 from .model import Fix, Pump
@@ -36,6 +41,7 @@ ATTACK_TIMEOUT_S = 0.5
 # whatever else the machine was doing.
 ATTACK_REPEATS = 3
 SAMPLE_TIMEOUT_S = 0.5
+RESIDUAL_FLOOR_S = 0.001
 # Besides the strings shaped by the original pattern, one in this many comes
 # from the rewrite's own tree, to catch strings only the rewrite matches.
 OWN_SAMPLES_SHARE = 5
@@ -55,9 +61,11 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
 
     attack_chars is the attack length the rewrite must survive in under
     FAST_S; pass the length at which the proof hung. Returns the first
-    verified rewrite; otherwise the fast candidate with the fewest
-    disagreements (verified False, counterexample in how); None when no
-    candidate even defuses the attacks.
+    verified rewrite that a fresh analysis finds safe; else the verified
+    rewrite that runs the attacks still found in it fastest (its residual
+    says how fast, even when that is still slow); else the fast
+    candidate with the fewest disagreements (verified False, with a
+    counterexample); None when no candidate even defuses the attacks.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
@@ -68,7 +76,8 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
         return None
     tree = parse_tree(pattern, flags)
     tried = {pattern}
-    best = None
+    best = closest = None
+    best_seconds = math.inf
     with ChildMatcher() as child:
         verifier = _Verifier(pattern, flags, mode, pumps, samples, seed, attack_chars, child)
         for rewrite in _candidates(tree, mode):
@@ -79,15 +88,23 @@ def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, see
             fix = verifier.check(candidate, rewrite.how)
             if fix is None:
                 continue
-            if fix.verified:
-                return fix
-            if best is None or fix.disagreed < best.disagreed:
-                best = fix
+            if not fix.verified:
+                if closest is None or fix.disagreed < closest.disagreed:
+                    closest = fix
+                continue
+            remaining, seconds = verifier.residual(candidate)
+            if remaining == "safe":
+                return replace(fix, residual=remaining)
+            # Times under a millisecond are noise; only a clear speed-up replaces an earlier pick.
+            if best is None or (best_seconds > RESIDUAL_FLOOR_S and seconds < best_seconds / 2):
+                best, best_seconds = replace(fix, residual=remaining), seconds
+        if best is None and closest is not None:
+            best = replace(closest, residual=verifier.residual(closest.pattern)[0])
     return best
 
 
 def _candidates(tree: Tree, mode: str):
-    exact = (possessive_rewrite(tree), collapse_rewrite(tree),
+    exact = (collapse_rewrite(tree), possessive_rewrite(tree),
              search_start_rewrite(tree, mode), combined_rewrite(tree, mode))
     yield from (rewrite for rewrite in exact if rewrite is not None)
     yield from atomic_rewrites(tree)
@@ -96,24 +113,17 @@ def _candidates(tree: Tree, mode: str):
 # --- (1) possessive repeats -------------------------------------------------
 
 def possessive_rewrite(tree: Tree) -> Rewrite | None:
-    """X{m,n} -> X{m,n}+ where X is one character class and nothing that can
-    come after the repeat starts with a character X matches.
-
-    Why meaning is kept: backtracking into the repeat hands back characters X
-    matched. For the rest of the pattern to succeed at one of those positions
-    it must accept that character first, since an empty rest would already
-    have succeeded at the furthest position (or, under fullmatch, fails at
-    every position before the end). With the two sets disjoint, every position
-    the possessive form skips would have failed anyway. Rests that look at
-    more than the next character (lookarounds, \\b, ^, backreferences) are not
-    reasoned about, so those repeats are left alone.
+    """R -> R+ (a possessive repeat) wherever giving characters back could
+    never lead to a match the full run misses. Two conditions show that;
+    each _PossessiveWriter method below proves its own. Parts that test more
+    than characters (lookarounds, \\b, ^, backreferences) are not reasoned
+    about, so a repeat followed by one is left alone.
     """
     writer = _PossessiveWriter(tree)
-    items = writer.sequence(tree.items, tree.flags, frozenset())
+    items = writer.sequence(tree.items, tree.flags, frozenset(), continuation=[])
     if not writer.changed:
         return None
-    return Rewrite(items, f"possessive {', '.join(writer.changed)} (nothing after them can "
-                          "start with a character they match, so giving one back never helps)")
+    return Rewrite(items, "possessive " + "; ".join(writer.changed))
 
 
 class _FirstSets:
@@ -192,21 +202,136 @@ class _PossessiveWriter:
     def __init__(self, tree: Tree):
         self._sets = _FirstSets(tree)
         self._names = tree.group_names
+        self._has_backreferences = _contains_op(tree.items, _BACKREFERENCES)
         self.changed: list[str] = []
 
-    def sequence(self, items, flags: int, after: frozenset | None) -> list:
+    def sequence(self, items, flags: int, after: frozenset | None,
+                 continuation: list | None = None) -> list:
+        """items rebuilt. continuation is what follows items up to the end of
+        the pattern, when that is all that can follow them (items at the top
+        level, or inside top-level groups and alternatives); else None."""
         rebuilt = []
         for index, (op, av) in enumerate(items):
-            follow = self._sets.follow(items[index + 1:], flags, after)
-            rebuilt.append(self._node(op, av, flags, follow))
-        return rebuilt
-
-    def _node(self, op, av, flags: int, follow: frozenset | None):
-        if op is C.MAX_REPEAT and self._can_be_possessive(av, flags, follow):
+            rest = items[index + 1:]
+            follow = self._sets.follow(rest, flags, after)
+            to_end = None if continuation is None else rest + continuation
+            reason = self._reason(op, av, flags, follow, to_end)
+            if reason is None:
+                rebuilt.append(self._node(op, av, flags, follow, to_end))
+                continue
             possessive = (C.POSSESSIVE_REPEAT, av)
             self.changed.append(f"{write_node(op, av, self._names)} -> "
-                                f"{write_node(*possessive, self._names)}")
-            return possessive
+                                f"{write_node(*possessive, self._names)} ({reason})")
+            rebuilt.append(possessive)
+        return rebuilt
+
+    def _reason(self, op, av, flags: int, follow, to_end) -> str | None:
+        """Why the repeat (op, av) may become possessive, or None if it may not.
+
+        to_end is what follows the repeat up to the end of the pattern, or
+        None when more than that can follow it.
+        """
+        if op is not C.MAX_REPEAT or av[0] == av[1]:
+            return None
+        if self._nothing_follows_from_its_class(av, flags, follow):
+            return "nothing after it can start with a character it matches"
+        if to_end is not None and self._rest_absorbs_give_back(av, flags, to_end):
+            return "what follows still matches from the end of the full run"
+        return None
+
+    def _nothing_follows_from_its_class(self, av, flags: int, follow) -> bool:
+        """X{m,n} for one character class X, when no character X matches can
+        start what follows.
+
+        Proof: backtracking hands back characters X matched. For the rest to
+        succeed at one of those positions it must accept that character
+        first, since an empty rest would already have succeeded at the
+        furthest position (or, under fullmatch, fails at every position
+        before the end). With the sets disjoint, every position the
+        possessive form skips would have failed anyway.
+        """
+        body = av[2]
+        if follow is None or not _is_single_character(body):
+            return False
+        return not follow & self._sets.chars(*body[0], flags)
+
+    def _rest_absorbs_give_back(self, av, flags: int, to_end) -> bool:
+        """A repeat R whose rounds match one way, when what follows it to the
+        end of the pattern, F, is a run of items that let a match through R's
+        end. (Only R's own alternative of an alternation is affected: if F
+        fails, R behaves the same in both forms.)
+
+        Call an item transparent if (D) no character R can consume can start
+        it, or (S) it is X{0,} and every alternative of X that can start with
+        such a character is one character long.
+
+        Proof. Rounds of R match one way each (_one_way_region), so R can end
+        only after its k-th round, and greedy matching reaches the last such
+        end e first; the possessive form keeps only e. Every character before
+        e that R consumed lies in R's region. Greedy tries F at e first, so
+        the two forms differ only if F fails at e but matches from an earlier
+        end p. Take that match: items I1..Im of F consume consecutive pieces.
+        A piece that starts before e starts with a region character, so a D
+        item there is empty and an S item consists of one-character rounds
+        while inside the region. Items whose pieces end before e can match
+        empty from e (S items and empty D items are nullable). The item
+        whose piece crosses e is an S item, and its rounds after e are a
+        match of it from e. Later items match as before, and nothing can
+        see the difference, since patterns with backreferences are left
+        alone. If no piece reaches e, the match ended inside the region:
+        impossible under fullmatch, and under match or search F then matches
+        empty at e too. Either way F matches at e: a contradiction. A
+        non-nullable D item cannot match inside the region, so the scan can
+        stop at the first one.
+        """
+        if self._has_backreferences:
+            return False
+        region = self._one_way_region(av[2], flags)
+        if region is None:
+            return False
+        for op, item in _linear(to_end):
+            first, nullable = self._sets.node(op, item, flags)
+            if first is None:
+                return False
+            if not first & region:
+                if not nullable:
+                    return True
+            elif not self._one_character_rounds_where(op, item, region, flags):
+                return False
+        return True
+
+    def _one_way_region(self, body, flags: int) -> frozenset | None:
+        """The characters a round of body can consume, if every round can
+        match a given text in at most one way; None otherwise.
+
+        One way: every alternative is a fixed string of character classes,
+        and no two alternatives can match at the same place, because at
+        some position their classes share no character.
+        """
+        alternatives = _alternatives(body)
+        for alternative in alternatives:
+            if not alternative or any(op not in SINGLE_CHARACTER_OPS for op, _ in alternative):
+                return None
+        for first, second in combinations(alternatives, 2):
+            if all(self._sets.chars(*a, flags) & self._sets.chars(*b, flags)
+                   for a, b in zip(first, second)):
+                return None
+        return frozenset().union(*(self._sets.chars(*node, flags)
+                                   for alternative in alternatives for node in alternative))
+
+    def _one_character_rounds_where(self, op, av, region: frozenset, flags: int) -> bool:
+        """Kind S: X{0,} whose alternatives that can start with a region
+        character are one character long."""
+        if op not in (C.MAX_REPEAT, C.MIN_REPEAT) or av[0] != 0 or av[1] != C.MAXREPEAT:
+            return False
+        for alternative in _alternatives(av[2]):
+            first, _ = self._sets.sequence(alternative, flags)
+            if first is None or (first & region and not _is_single_character(alternative)):
+                return False
+        return True
+
+    def _node(self, op, av, flags: int, follow: frozenset | None, to_end: list | None):
+        """The node with eligible repeats inside it made possessive."""
         if op in REPEATS:
             low, high, body = av
             body_first, _ = self._sets.sequence(body, flags)
@@ -215,19 +340,16 @@ class _PossessiveWriter:
             return (op, (low, high, self.sequence(body, flags, again)))
         if op is C.SUBPATTERN:
             group, add_flags, del_flags, body = av
-            inner = self.sequence(body, scoped_flags(flags, av), follow)
+            # The to-the-end reasoning compares characters under one set of flags.
+            inner_to_end = None if add_flags or del_flags else to_end
+            inner = self.sequence(body, scoped_flags(flags, av), follow, inner_to_end)
             return (op, (group, add_flags, del_flags, inner))
         if op is C.ATOMIC_GROUP:
             return (op, self.sequence(av, flags, follow))
         if op is C.BRANCH:
-            return (op, (None, [self.sequence(alt, flags, follow) for alt in av[1]]))
+            alternatives = [self.sequence(alt, flags, follow, to_end) for alt in av[1]]
+            return (op, (None, alternatives))
         return (op, av)   # lookarounds and conditionals run in their own context: left alone
-
-    def _can_be_possessive(self, av, flags: int, follow: frozenset | None) -> bool:
-        low, high, body = av
-        if follow is None or low == high or not _is_single_character(body):
-            return False
-        return not follow & self._sets.chars(*body[0], flags)
 
 
 # --- (3) collapsing redundancy ----------------------------------------------
@@ -250,7 +372,7 @@ class _Collapser:
         self._names = tree.group_names
         # (X+)+ -> (X+) leaves the group's final text unchanged, but not the
         # texts it held on the way; only a backreference could observe those.
-        self._has_backreferences = _contains_op(tree.items, (C.GROUPREF, C.GROUPREF_EXISTS))
+        self._has_backreferences = _contains_op(tree.items, _BACKREFERENCES)
         self.changed: list[str] = []
 
     def sequence(self, items) -> list:
@@ -364,35 +486,83 @@ class _Collapser:
 # --- (4) where re.search starts -----------------------------------------------
 
 def search_start_rewrite(tree: Tree, mode: str) -> Rewrite | None:
-    """Under re.search, X{m,}... -> (?<!X)X{m,}...: start only where a run of
-    the leading class X begins.
+    """Under re.search, put (?<!X) in front of a repeat R = B{m,} that starts
+    the pattern, or starts one of its top-level alternatives, where X holds
+    the characters that are a whole round of B on their own.
 
-    Why this is needed: re.search retries the whole pattern at every position,
-    so a leading X+ that scans a run of n characters and then fails fails
-    again from each position inside the run, n*n steps in all (trailing
-    \\s+$ is the classic case).
-    Why meaning is kept: a match starting inside a run also exists one
-    character earlier (the repeat takes that character too and the rest is
-    unchanged), so the leftmost match, which is what search returns, never
-    starts inside a run; refusing those positions changes no result.
+    Why this is needed: re.search retries the whole pattern at every
+    position, so a leading R that scans a run of n characters and then
+    fails fails again from each position inside the run, n*n steps in all
+    (trailing \\s+$ is the classic case).
+
+    Why meaning is kept: if an alternative matches from i and s[i-1] is in
+    X, it also matches from i-1: R takes s[i-1] as one more round and
+    everything after R matches as before, from the same position. (No
+    backreference could see the extra round: patterns with any are left
+    alone.) So at the leftmost start, which is what re.search reports, no
+    alternative that the guard blocks could have matched; the alternatives
+    are tried in the same order with the same outcomes, and the guard is
+    zero-width inside any group, so every span is unchanged.
     """
-    if mode != "search" or not tree.items:
+    if mode != "search" or _contains_op(tree.items, _BACKREFERENCES):
         return None
-    op, av = tree.items[0]
-    if op not in REPEATS or av[1] != C.MAXREPEAT or not _is_single_character(av[2]):
+    guarded: list[str] = []
+    items = _guard_leading_repeat(tree.items, guarded, tree.group_names)
+    if not guarded:
         return None
-    guard = (C.ASSERT_NOT, (-1, av[2]))
-    leading = write_sequence(av[2], tree.group_names)
-    return Rewrite([guard] + tree.items,
-                   f"search starts only where a run of {leading} begins (?<!{leading})")
+    return Rewrite(items, "search starts only where a run of the leading repeat begins: "
+                          + "; ".join(guarded))
+
+
+def _guard_leading_repeat(items, guarded: list[str], names: dict) -> list:
+    """items with a guard before each repeat that can come first in a match,
+    looking through leading groups and alternations; notes go to guarded."""
+    if not items:
+        return items
+    (op, av), rest = items[0], items[1:]
+    if op in (C.MAX_REPEAT, C.MIN_REPEAT) and av[1] == C.MAXREPEAT:
+        rounds = [alternative[0] for alternative in _alternatives(av[2])
+                  if _is_single_character(alternative)]
+        if not rounds:
+            return items
+        guard = (C.ASSERT_NOT, (-1, [_union(rounds)]))
+        guarded.append(f"{write_node(*guard, names)} before {write_node(op, av, names)}")
+        return [guard] + items
+    if op is C.SUBPATTERN:
+        group, add_flags, del_flags, body = av
+        inner = _guard_leading_repeat(body, guarded, names)
+        return [(op, (group, add_flags, del_flags, inner))] + rest
+    if op is C.BRANCH:
+        alternatives = [_guard_leading_repeat(alternative, guarded, names) for alternative in av[1]]
+        return [(op, (None, alternatives))] + rest
+    return items
+
+
+def _union(nodes: list):
+    """One node matching any character one of the one-character nodes matches."""
+    if len(nodes) == 1:
+        return nodes[0]
+    members = []
+    for op, av in nodes:
+        if op is C.LITERAL:
+            members.append((op, av))
+        elif op is C.IN and not any(item_op is C.NEGATE for item_op, _ in av):
+            members.extend(av)
+        else:
+            return (C.BRANCH, (None, [[node] for node in nodes]))
+    return (C.IN, members)
 
 
 def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     """The three exact rewrites applied in turn. Each keeps meaning, so their
-    composition does; some hangs need two of them, e.g. .*.*=.* under search
-    needs .*.* collapsed and the start guarded."""
+    composition does; some hangs need all three, e.g. .*.*=.* under search
+    needs .*.* collapsed, the start guarded and the last .* possessive.
+
+    The start is guarded before repeats become possessive because the
+    guard's proof relies on the leading repeat still trying every count.
+    """
     current, hows = tree, []
-    for step in (collapse_rewrite, possessive_rewrite, partial(search_start_rewrite, mode=mode)):
+    for step in (collapse_rewrite, partial(search_start_rewrite, mode=mode), possessive_rewrite):
         rewrite = step(current)
         if rewrite is not None:
             current = replace(current, items=rewrite.items)
@@ -456,38 +626,59 @@ class _Verifier:
         own_count = max(1, self._samples // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
         texts = list(dict.fromkeys(self._texts + own))
-        agreed, disagreed, example = self._compare(candidate, texts, same_groups)
-        if example is not None:
-            how += f"; NOT equivalent: {example}"
+        agreed, disagreed, counterexample, difference = self._compare(candidate, texts, same_groups)
+        if difference is not None:
+            how += f"; NOT equivalent: {difference}"
         elif agreed == 0:
             how += "; not verified: the original timed out on every test string"
-        return Fix(candidate, how, attack_seconds, agreed, disagreed)
+        return Fix(candidate, how, attack_seconds, agreed, disagreed, counterexample=counterexample)
+
+    def residual(self, candidate: str) -> tuple[str, float]:
+        """What a fresh static analysis of the rewrite still finds, and the
+        slowest best time the rewrite takes on the attacks it names.
+
+        The text is "safe", what could not be analysed, or the steepest pump
+        left, e.g. "polynomial, degree 2", with the measured time beside it:
+        the analysis over-approximates some constructs (it lets lookbehinds
+        pass), so a static pump alone does not mean the rewrite is slow.
+        """
+        analysis = ambiguity.analyse(candidate, self._flags, self._mode)
+        if not analysis.pumps:
+            if analysis.unsupported:
+                return "not fully analysed: " + "; ".join(analysis.unsupported), 0.0
+            return "safe", 0.0
+        seconds = max(self._best_time(candidate, self._attack(pump)) for pump in analysis.pumps)
+        worst = analysis.pumps[0]
+        found = "exponential" if worst.kind == "exponential" else f"polynomial, degree {worst.degree}"
+        if seconds >= ATTACK_TIMEOUT_S:
+            measured = f"the rewrite still runs its attack for over {ATTACK_TIMEOUT_S:g} s"
+        else:
+            measured = f"the rewrite runs its attack in {seconds * 1000:.2g} ms"
+        return f"{found} (static finding; {measured} at {self._attack_chars:,} chars)", seconds
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""
-        worst = 0.0
-        for pump in self._pumps:
-            n = max(1, (self._attack_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump))
-            fastest = self._fastest_run(candidate, pump.attack(n))
-            if fastest is None:
-                return None
-            worst = max(worst, fastest)
-        return worst
+        worst = max(self._best_time(candidate, self._attack(pump)) for pump in self._pumps)
+        return worst if worst < FAST_S else None
 
-    def _fastest_run(self, candidate: str, attack: str) -> float | None:
-        """Best of up to ATTACK_REPEATS runs; None once a run times out or none is fast."""
-        fastest = None
+    def _attack(self, pump: Pump) -> str:
+        """The pump's attack string at (about) attack_chars characters."""
+        n = max(1, (self._attack_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump))
+        return pump.attack(n)
+
+    def _best_time(self, candidate: str, attack: str) -> float:
+        """Best of up to ATTACK_REPEATS runs, stopping at the first fast one.
+        A run killed at ATTACK_TIMEOUT_S ends the trial at that time."""
+        best = math.inf
         for _ in range(ATTACK_REPEATS):
             run = self._child.time(candidate, self._flags, self._mode, attack, ATTACK_TIMEOUT_S)
-            if run.timed_out:
-                return None
-            fastest = run.seconds if fastest is None else min(fastest, run.seconds)
-            if fastest < FAST_S:
-                return fastest
-        return None
+            best = min(best, run.seconds)
+            if run.timed_out or best < FAST_S:
+                break
+        return best
 
     def _compare(self, candidate: str, texts: list[str], same_groups: bool):
-        """(agreed, disagreed, shortest counterexample or None) over texts."""
+        """(agreed, disagreed, shortest differing text, how the answers differ) over texts."""
         old_runs = self._old(texts)
         new_runs = self._child.run(candidate, self._flags, self._mode, texts, SAMPLE_TIMEOUT_S)
         agreed = 0
@@ -500,12 +691,12 @@ class _Verifier:
             else:
                 differing.append((text, old, new))
         if not differing:
-            return agreed, 0, None
+            return agreed, 0, None, None
         # The shortest is the easiest for a reader to check by hand.
         text, old, new = min(differing, key=lambda case: len(case[0]))
-        example = (f"on {text!r} the original gives {_describe(old, same_groups)}, "
-                   f"the rewrite gives {_describe(new, same_groups)}")
-        return agreed, len(differing), example
+        difference = (f"on the counterexample the original gives {_describe(old, same_groups)}, "
+                      f"the rewrite gives {_describe(new, same_groups)}")
+        return agreed, len(differing), text, difference
 
     def _old(self, texts: list[str]) -> list[MatchRun]:
         """The original's runs, made once per text and shared by all candidates."""
@@ -534,6 +725,33 @@ def _describe(run: MatchRun, with_groups: bool) -> str:
 
 
 # --- tree surgery -------------------------------------------------------------
+
+_BACKREFERENCES = (C.GROUPREF, C.GROUPREF_EXISTS)
+
+
+def _alternatives(items) -> list:
+    """items as a list of alternatives, looking through nested alternations
+    and through groups that change no flags (a group's boundaries do not
+    change which texts it matches)."""
+    if len(items) == 1:
+        op, av = items[0]
+        if op is C.BRANCH:
+            return [nested for alternative in av[1] for nested in _alternatives(alternative)]
+        if op is C.SUBPATTERN and not av[1] and not av[2]:
+            return _alternatives(av[3])
+    return [items]
+
+
+def _linear(items) -> list:
+    """items with every group that changes no flags opened up into its items."""
+    linear = []
+    for op, av in items:
+        if op is C.SUBPATTERN and not av[1] and not av[2]:
+            linear.extend(_linear(av[3]))
+        else:
+            linear.append((op, av))
+    return linear
+
 
 def _is_single_character(items) -> bool:
     return len(items) == 1 and items[0][0] in SINGLE_CHARACTER_OPS
@@ -636,7 +854,12 @@ def write_pattern(items, tree: Tree) -> str:
     original text set inline are written out.
     """
     letters = _flag_letters(tree.inline_flags)
-    return (f"(?{letters})" if letters else "") + write_sequence(items, tree.group_names)
+    prefix = f"(?{letters})" if letters else ""
+    if len(items) == 1 and items[0][0] is C.BRANCH:
+        # An alternation that is the whole pattern needs no group of its own.
+        alternatives = items[0][1][1]
+        return prefix + "|".join(write_sequence(alt, tree.group_names) for alt in alternatives)
+    return prefix + write_sequence(items, tree.group_names)
 
 
 def write_sequence(items, names: dict) -> str:

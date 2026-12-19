@@ -10,7 +10,8 @@ REGEXPLOIT_VERSION=1.0.0
 RECHECK_VERSION=4.6.2
 WORK=bench/_work
 
-python3 -m pip install --quiet --disable-pip-version-check --break-system-packages \
+# --target keeps regexploit out of the system Python; Debian's pip still wants the override flag.
+python3 -m pip install --quiet --disable-pip-version-check --break-system-packages --upgrade \
     --target "$WORK/python" "regexploit==$REGEXPLOIT_VERSION"
 npm install --silent --no-save --prefix "$WORK" "recheck@$RECHECK_VERSION" >/dev/null
 
