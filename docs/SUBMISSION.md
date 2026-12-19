@@ -1,0 +1,12 @@
+# Submission (Code Olympics Winter Championship 2026)
+
+- Team name: Touko Ursin
+- Project name: hangproof
+- Contact email: touko@heliosone.fi
+- Team members: Touko Ursin, touko@heliosone.fi, (no Discord)
+- Discipline: Precision
+- What it does: hangproof tells you whether a Python regular expression can hang your service through catastrophic backtracking, proves it by building an attack string and timing CPython's own re on it, and suggests a rewrite that it checks is equivalent and fast. On 191 regexes from published ReDoS advisories it proved 182 hangs with measured runs, using the standard library only.
+- Public GitHub repository: https://github.com/ToukoUrsin/hangproof
+- Live link: https://hk-codeolympics-com-winte.fly.dev
+- Command that runs your tests: python3 -m unittest discover -s tests
+- Anything the judges should know: Python 3.11+, nothing to install: python3 -m hangproof demo cloudflare. The test suite (about 340 tests) takes about a minute; timing tests compare growth between two sizes with wide margins, so a busy laptop does not make them flaky. Every number in the README is reproduced by bash bench/run.sh (it installs the two comparison tools, regexploit and recheck, into bench/_work only) and printed by python3 -m bench.readme_numbers. Limits: backreferences and conditionals are reported as unsupported, never as safe; some lookarounds are assumed to pass and the output says so; scan reads literal patterns only. The live demo measures on a small shared server, one check at a time.

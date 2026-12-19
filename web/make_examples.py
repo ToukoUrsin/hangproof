@@ -22,8 +22,8 @@ EXAMPLES = [
      "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/"),
     ("Stack Overflow, 20 Jul 2016", r"^[\s\u200c]+|[\s\u200c]+$", "search",
      "https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016"),
-    ("Nested repeat", r"^(\w+\s?)*$", "fullmatch", ""),
-    ("A safe one", r"^[a-z0-9]+(?:-[a-z0-9]+)*$", "fullmatch", ""),
+    (r"Nested repeat ^(\w+\s?)*$", r"^(\w+\s?)*$", "fullmatch", ""),
+    ("A safe regex", r"^[a-z0-9]+(?:-[a-z0-9]+)*$", "fullmatch", ""),
 ]
 
 
