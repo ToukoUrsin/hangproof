@@ -202,6 +202,17 @@ bench/numbers.json; nothing in it re-measures.
   (numbers.json counts them under measured_hang and redacted, and names none of them). That is
   why both truths are reported.
 
+- **Run-to-run noise in the headline counts.** A rerun by a judge got dev proven 183 against
+  our 184 for hangproof, 170 against 171 for recheck, recheck static recall 0.942 against 0.948,
+  and 267 against 268 confirmed HANGS claims. That is the size the timing noise predicts. An
+  outcome can only flip when an attack was timed at the last size the 100,000-character cap
+  allows and landed within a factor of two of the 1 s line: 1-2 s if it hung, 0.5-1 s if it
+  did not (an earlier size that falls short is simply grown again). In the committed run,
+  5 of hangproof's and 6 of recheck's attacks on the 191 published-vulnerable dev rows are
+  in that band, and 5 and 2 on the 40 held-out ones (python3 -m bench.readme_numbers
+  prints these counts). recheck's static verdict can also change when its 10 s timeout fires
+  under load. Differences of a row or two between runs are noise, not a change in the tool.
+
 ## Responsible disclosure
 
 Some regexes that are not published vulnerabilities still make CPython's re run for 1 s or more

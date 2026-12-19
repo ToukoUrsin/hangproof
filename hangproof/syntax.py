@@ -20,8 +20,10 @@ resolved into the node, so later stages never look at flags again.
 """
 from __future__ import annotations
 
+import _sre
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from re import _casefix, _parser
 from re import _constants as sre
 
@@ -68,19 +70,35 @@ def in_category(name: str, ch: str, ascii_only: bool) -> bool:
 
 
 def case_variants(ch: str, ascii_only: bool) -> set[str]:
-    """Characters that IGNORECASE treats as equal to ch.
+    """Characters that IGNORECASE treats as equal to ch, exactly as sre does.
 
-    sre compares simple lowercase forms and then consults re._casefix for
-    the folds lowercasing misses (s and the long s, k and the Kelvin sign).
-    Under ASCII only ASCII letters fold.
+    sre does not use str.lower(): it lowers with the simple one-character
+    mapping (_sre.unicode_tolower), under which U+0130 (dotted capital I)
+    becomes "i" though "\u0130".lower() is two characters, and then adds
+    the folds that mapping misses from re._casefix (s and the long s, k and
+    the Kelvin sign). So ch's variants are every character whose simple
+    lowercase is ch's, or one of those extra folds. Under ASCII only ASCII
+    letters fold.
     """
     if ascii_only:
         return {ch, ch.lower(), ch.upper()} if ch.isascii() else {ch}
-    variants = {ch}
-    variants.update(v for v in (ch.lower(), ch.upper()) if len(v) == 1)
-    for v in list(variants):
-        variants.update(chr(c) for c in _casefix._EXTRA_CASES.get(ord(v), ()))
-    return variants
+    lowered = _sre.unicode_tolower(ord(ch))
+    folds = (lowered, *_casefix._EXTRA_CASES.get(lowered, ()))
+    classes = _lowering_classes()
+    return {ch} | {chr(cp) for fold in folds for cp in classes.get(fold, (fold,))}
+
+
+@lru_cache(maxsize=1)
+def _lowering_classes() -> dict[int, tuple[int, ...]]:
+    """Each lowercase code point with every code point sre lowers to it.
+    Built once per process (a pass over all code points, about 0.3 s), and
+    only when a pattern uses IGNORECASE."""
+    classes: dict[int, list[int]] = {}
+    for cp in range(0x110000):
+        lowered = _sre.unicode_tolower(cp)
+        if lowered != cp:
+            classes.setdefault(lowered, [lowered]).append(cp)
+    return {lowered: tuple(members) for lowered, members in classes.items()}
 
 
 @dataclass(frozen=True)
@@ -97,33 +115,27 @@ class CharSet:
     text: str
 
     def matches(self, ch: str) -> bool:
-        candidates = case_variants(ch, self.ascii_only) if self.ignorecase else (ch,)
-        return any(self._item_matches(c) for c in candidates) != self.negated
-
-    def _item_matches(self, ch: str) -> bool:
-        cp = ord(ch)
-        for item in self.items:
-            if item[0] == "char" and cp == item[1]:
-                return True
-            if item[0] == "range" and item[1] <= cp <= item[2]:
-                return True
-            if item[0] == "category" and in_category(item[1], ch, self.ascii_only) != item[2]:
-                return True
-        return False
+        """Asked of sre itself, compiled from this set alone: case folding,
+        categories and ranges then behave exactly as in the matcher."""
+        return _compiled(self).fullmatch(ch) is not None
 
     def sample_points(self) -> set[int]:
         """Code points at which this predicate can change its answer: every
-        literal and range end, its neighbours and its case variants."""
-        ends = set()
+        literal and range end, its neighbours and, under IGNORECASE, its case
+        variants (every member's, for ranges short enough to walk)."""
+        ends, members = set(), set()
         for item in self.items:
             if item[0] == "char":
                 ends.add(item[1])
+                members.add(item[1])
             elif item[0] == "range":
                 ends.update((item[1], item[2]))
-        points = set()
-        for cp in ends:
-            points.update((cp - 1, cp, cp + 1))
-            points.update(ord(v) for v in case_variants(chr(cp), self.ascii_only))
+                if item[2] - item[1] <= _WALKED_RANGE:
+                    members.update(range(item[1], item[2] + 1))
+        points = {p for cp in ends for p in (cp - 1, cp, cp + 1)}
+        if self.ignorecase:
+            points.update(ord(v) for cp in members | ends
+                          for v in case_variants(chr(cp), self.ascii_only))
         return {p for p in points if 0 <= p <= 0x10FFFF}
 
     def ranges(self) -> list[tuple[int, int]]:
@@ -131,6 +143,28 @@ class CharSet:
 
     def categories(self) -> set[str]:
         return {item[1] for item in self.items if item[0] == "category"}
+
+
+_WALKED_RANGE = 512
+
+
+@lru_cache(maxsize=4096)
+def _compiled(charset: CharSet) -> re.Pattern:
+    """The set written back as a regular expression with its own flags."""
+    flags = (re.IGNORECASE if charset.ignorecase else 0) | (re.ASCII if charset.ascii_only else 0)
+    if not charset.items:
+        return re.compile(r"(?s:.)" if charset.negated else r"[^\s\S]", flags)
+    if len(charset.items) == 1 and charset.items[0][0] == "char" and not charset.negated:
+        return re.compile(re.escape(chr(charset.items[0][1])), flags)
+    parts = []
+    for item in charset.items:
+        if item[0] == "char":
+            parts.append(re.escape(chr(item[1])))
+        elif item[0] == "range":
+            parts.append(f"{re.escape(chr(item[1]))}-{re.escape(chr(item[2]))}")
+        else:
+            parts.append(_CATEGORY_TEXT[item[1], item[2]])
+    return re.compile("[" + ("^" if charset.negated else "") + "".join(parts) + "]", flags)
 
 
 @dataclass(frozen=True)

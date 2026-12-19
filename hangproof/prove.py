@@ -21,6 +21,10 @@ from dataclasses import dataclass, replace
 from .model import Proof, Pump
 
 MODES = ("search", "match", "fullmatch")
+# What the child can run: one call in a mode, every non-overlapping match
+# (what findall, finditer, sub and split see), or searches from later
+# positions (pattern.search(s, pos), where lookbehinds see before pos).
+CALLS = MODES + ("finditer", "search_from")
 KINDS = ("exponential", "polynomial")
 
 # Runs faster than this are dominated by timer resolution and interpreter
@@ -47,17 +51,26 @@ EXPONENTIAL_SINGLE_STEPS = 64
 # pipe never count towards a measured time.
 _CHILD_SOURCE = """\
 import json, re, sys, time
+def regs(found):
+    return found.regs if found else None
+def answer(regex, method, text):
+    if method == "finditer":
+        return [found.regs for found in regex.finditer(text)]
+    if method == "search_from":
+        positions = [pos for pos in (1, 2, len(text) // 2) if 0 < pos <= len(text)]
+        return [regs(regex.search(text, pos)) for pos in positions]
+    return regs(getattr(regex, method)(text))
 compiled = {}
 for line in sys.stdin:
     pattern, flags, method, texts = json.loads(line)
     if (pattern, flags) not in compiled:
         compiled[pattern, flags] = re.compile(pattern, flags)
-    call = getattr(compiled[pattern, flags], method)
+    regex = compiled[pattern, flags]
     for text in texts:
         start = time.perf_counter()
-        found = call(text)
+        result = answer(regex, method, text)
         seconds = time.perf_counter() - start
-        print(json.dumps([seconds, found.regs if found else None]), flush=True)
+        print(json.dumps([seconds, result]), flush=True)
 """
 
 
@@ -66,7 +79,9 @@ class MatchRun:
     """The outcome of one re call made in the child process."""
 
     seconds: float   # perf_counter time of the call; the time limit when it was killed
-    regs: tuple | None   # Match.regs: the span, then each group's span; None for no match
+    # Match.regs (the span, then each group's span) or None for no match; for
+    # "finditer" a tuple of those, for "search_from" one per start position.
+    regs: tuple | None
     timed_out: bool = False
 
 
@@ -119,8 +134,8 @@ class ChildMatcher:
         time.monotonic() value) bounds the whole batch: no wait runs past
         it, and once it has passed the remaining texts are not run.
         """
-        if method not in MODES:
-            raise ValueError(f"method must be one of {', '.join(MODES)}, not {method!r}")
+        if method not in CALLS:
+            raise ValueError(f"method must be one of {', '.join(CALLS)}, not {method!r}")
         runs: list[MatchRun] = []
         while len(runs) < len(texts):
             remaining = texts[len(runs):]
@@ -184,9 +199,15 @@ def _copy_lines(stream, answers: queue.Queue) -> None:
 
 
 def _parse_answer(line: bytes) -> MatchRun:
-    seconds, regs = json.loads(line)
-    spans = None if regs is None else tuple(tuple(span) for span in regs)
-    return MatchRun(seconds, spans)
+    seconds, answer = json.loads(line)
+    return MatchRun(seconds, _frozen(answer))
+
+
+def _frozen(value):
+    """JSON lists as tuples, all the way down, so answers can be compared and hashed."""
+    if isinstance(value, list):
+        return tuple(_frozen(item) for item in value)
+    return value
 
 
 def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0,

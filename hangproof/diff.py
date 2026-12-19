@@ -83,10 +83,13 @@ def _why_not_rewritten(site, result: Result) -> str | None:
         return "no rewrite found"
     if not result.fix.verified:
         return "the rewrite was not verified equivalent"
-    # The fix is verified for one call mode; other uses could change meaning.
-    if len(site.modes) != 1:
-        return (f"used in several call modes; the rewrite was verified for "
-                f"re.{result.mode} only")
+    # Agreeing on one re.search says nothing about findall or a search from pos:
+    # every way this site's pattern is used must be one the fix was checked for.
+    if not site.uses:
+        return "how this pattern is used was not recorded"
+    unchecked = [use for use, shape in site.uses if shape not in result.fix.verified_for]
+    if unchecked:
+        return "fix not checked for " + ", ".join(dict.fromkeys(unchecked))
     if site.pattern_line != site.line:
         return "the pattern comes from a name other code may use; rewrite its definition by hand"
     return None

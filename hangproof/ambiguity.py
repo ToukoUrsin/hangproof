@@ -138,13 +138,14 @@ def _straight(root) -> bool:
 
 
 def _unfinished(pumps, unsupported, notes, reason: str) -> Analysis:
+    kept = (f"the {len(pumps)} pump(s) found so far are kept" if pumps
+            else "no pump was found before it stopped")
     if reason == TIME_SAFETY_NET:
         explanation = (f"{TIME_SAFETY_NET} ({TIME_SAFETY_NET_S:g} s): this machine was too "
-                       f"slow to finish; pumps found so far are kept, but it is not called safe")
+                       f"slow to finish; {kept}, and the pattern is not called safe")
     else:
         explanation = (f"{BUDGET_EXCEEDED}: the pattern is too large or too nested to finish "
-                       f"within the work limit; pumps found so far are kept, but it is not "
-                       f"called safe")
+                       f"within the work limit; {kept}, and the pattern is not called safe")
     return Analysis(tuple(pumps), _unique(tuple(unsupported) + (reason,)),
                     _unique(tuple(notes) + (explanation,)))
 
@@ -256,7 +257,7 @@ class _PumpFinder:
             # cycle with a diagonal pair; with it, a long literal would square
             # the pair space for nothing.
             graph[state] = [step for step in view.successors(state, through_dead=True)
-                            if scan not in step[1]]
+                            if scan not in step[1] and self._worth_exploring(view, state, step[1])]
             for _, nxt, _ in graph[state]:
                 if nxt not in seen:
                     if len(seen) >= MAX_PRODUCT_STATES:
@@ -279,13 +280,24 @@ class _PumpFinder:
         return graph
 
     @staticmethod
+    def _worth_exploring(view: View, state: tuple, step: tuple) -> bool:
+        """A pair that stands on a position where the match may end only
+        matters as the common prefix of both runs, on the way to a pump
+        behind it: off the diagonal it could only lead into more dead ends,
+        and in (?:a|b)* x 40 that is most of a huge product."""
+        if not any(x in view.dead for x in step):
+            return True
+        return len(set(step)) == 1 and len(set(state)) == 1
+
+    @staticmethod
     def _without_dead_ends(view: View, graph: dict) -> dict:
         """The pair graph without positions where the match may end. Paths may
         cross them (the matcher tries its other options there before ending:
         a(?:(a+)+b|) explores (a+)+b before the empty branch), but a pump may
-        not cycle through them: there the next failure ends the match."""
+        not cycle through them: there the next failure ends the match. Nor
+        through a conditional, whose branch depends on the input."""
         def live(state):
-            return not any(x in view.dead for x in state)
+            return not any(x in view.dead or x in view.nfa.conditional for x in state)
         return {state: [step for step in steps if live(step[1])]
                 for state, steps in graph.items() if live(state)}
 
@@ -367,9 +379,15 @@ class _PumpFinder:
             self.unconfirmed.append(self.attacks.slow_attack(view, position, pump))
 
     def found(self) -> tuple[Pump, ...]:
-        """Confirmed pumps steepest first, then the unconfirmed ones."""
+        """Steepest first: every exponential pump before any polynomial one,
+        and within a kind and degree, confirmed pumps (whose attack makes the
+        match fail) before unconfirmed ones."""
+        confirmed = {id(pump) for pump in self.pumps}
+        ordered = sorted(self.pumps + self.unconfirmed, key=lambda p: (
+            p.kind != "exponential", -(p.degree or 0), id(p) not in confirmed,
+            len(p.pump), len(p.prefix)))
         kept = {}
-        for pump in _steepest_first(self.pumps) + _steepest_first(self.unconfirmed):
+        for pump in ordered:
             kept.setdefault((pump.kind, pump.where), pump)
         return tuple(kept.values())[:MAX_PUMPS]
 
@@ -383,7 +401,10 @@ class _PumpFinder:
         for component in reversed(components(live, successors, self.budget)):
             self.budget.check()
             members = frozenset(component)
-            if len(members) > 1 or members & set(successors(component[0])):
+            loops = len(members) > 1 or members & set(successors(component[0]))
+            # a loop through a conditional repeats whichever branch the input
+            # picks; it is reported as unsupported, never as a pump
+            if loops and not members & self.automaton.conditional:
                 found.append(members)
         return found
 

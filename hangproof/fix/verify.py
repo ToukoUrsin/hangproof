@@ -5,8 +5,12 @@ process (prove.ChildMatcher) so that a runaway match can be killed:
 
 * the attack that hung must now run in under FAST_S, at the length that hung;
 * old and new must give the same answer (match or not, span, and every
-  group's span when the groups are unchanged) on thousands of generated
-  strings; the shortest disagreement becomes the counterexample;
+  group's span when the groups are unchanged) on at least MIN_DECIDED
+  generated strings; the shortest disagreement becomes the counterexample.
+  The same comparison is then made for the other ways code calls a regex
+  (another mode, finditer, a search from a later position), and the fix
+  records which of them it holds for: a rewrite verified for re.search is
+  not automatically a drop-in for findall or sub;
 * what a fresh static analysis still finds in the rewrite (its residual) is
   timed at a length where it is not noise, so a rewrite that only defuses the
   measured attack never reads as linear, and rewrites can be ranked.
@@ -35,6 +39,12 @@ SAMPLE_TIMEOUT_S = 0.1
 # A rewrite is only called verified when the original answered on all but
 # this share of the test strings; otherwise the comparison proves too little.
 UNANSWERED_SHARE_ALLOWED = 0.1
+# Fewer decided strings than this are too little evidence to call a rewrite verified.
+MIN_DECIDED = 2_000
+# Every way the comparison is made, and how a report names a missing one.
+CALL_SHAPES = ("search", "match", "fullmatch", "finditer", "search_from")
+SHAPE_WORDS = {"search": "re.search", "match": "re.match", "fullmatch": "re.fullmatch",
+               "finditer": "finditer/findall/sub/split", "search_from": "a search from a later pos"}
 # Attacks the analysis still finds in a rewrite are timed at least this long:
 # at the few hundred characters where an exponential original hangs, a
 # quadratic residual still looks instant.
@@ -82,6 +92,41 @@ class Residual:
         return other.seconds > RESIDUAL_FLOOR_S and self.seconds * NOISE_FACTOR < other.seconds
 
 
+class _Tally:
+    """Old and new answers compared on test strings for one call shape."""
+
+    def __init__(self, shape: str, total: int):
+        self.shape, self.total = shape, total
+        self.agreed = 0
+        self.unanswered = 0
+        self.differing: list[tuple[str, MatchRun, MatchRun]] = []
+
+    def add(self, text: str, old: MatchRun, new: MatchRun, same_groups: bool) -> None:
+        if old.timed_out:
+            return   # the original is too slow on this text for us to know its answer
+        visible = (_visible(old, same_groups, self.shape), _visible(new, same_groups, self.shape))
+        if not new.timed_out and visible[0] == visible[1]:
+            self.agreed += 1
+        else:
+            self.differing.append((text, old, new))
+
+    def shortfall(self) -> str | None:
+        """Why the agreement is too little evidence, or None when it is enough."""
+        if self.unanswered > UNANSWERED_SHARE_ALLOWED * self.total:
+            return (f"the original gave no answer within {SAMPLE_TIMEOUT_S:g} s on "
+                    f"{self.unanswered} of {self.total} test strings, so only {self.agreed} "
+                    "could be compared")
+        if self.agreed < MIN_DECIDED:
+            return f"checked on {self.agreed:,} strings (below the {MIN_DECIDED:,} minimum)"
+        return None
+
+    def counterexample(self, same_groups: bool) -> tuple[str, str]:
+        """The shortest differing text (the easiest to check by hand) and the difference."""
+        text, old, new = min(self.differing, key=lambda case: len(case[0]))
+        return text, (f"on the counterexample the original gives {_describe(old, same_groups)}, "
+                      f"the rewrite gives {_describe(new, same_groups)}")
+
+
 class OutOfTime(Exception):
     """The fix search reached its deadline; the evidence for the current candidate is incomplete."""
 
@@ -106,7 +151,7 @@ class Verifier:
         self._texts = sample(pattern, flags, samples, seed, pumps)
         self._check_time()
         self._groups = re.compile(pattern, flags).groups
-        self._old_runs: dict[str, MatchRun] = {}
+        self._old_runs: dict[tuple[str, str], MatchRun] = {}
 
     def check(self, candidate: str, how: str) -> Fix | None:
         """The candidate's Fix, or None if it fails to compile or an attack is still slow."""
@@ -120,18 +165,36 @@ class Verifier:
         own_count = max(1, self._samples // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
         texts = list(dict.fromkeys(self._texts + own))
-        agreed, disagreed, counterexample, difference = self._compare(candidate, texts, same_groups)
-        unanswered = sum(self._old_runs[text].timed_out for text in texts)
-        if difference is not None:
-            how += f"; NOT equivalent: {difference}"
-        elif unanswered > UNANSWERED_SHARE_ALLOWED * len(texts):
-            # Too little evidence to vouch for the rewrite: it is reported as
-            # unverified (agreed 0), with what could be compared in words.
-            how += (f"; not verified: the original gave no answer within {SAMPLE_TIMEOUT_S:g} s "
-                    f"on {unanswered} of {len(texts)} test strings, so only {agreed} could be "
-                    "compared")
-            agreed = 0
-        return Fix(candidate, how, attack_seconds, agreed, disagreed, counterexample=counterexample)
+        tally = self._tally(candidate, texts, self._mode, same_groups)
+        if tally.differing:
+            text, difference = tally.counterexample(same_groups)
+            return Fix(candidate, f"{how}; NOT equivalent: {difference}", attack_seconds,
+                       tally.agreed, len(tally.differing), counterexample=text)
+        shortfall = tally.shortfall()
+        if shortfall is not None:
+            # Too little evidence to vouch for the rewrite: reported as
+            # unverified (agreed 0), with what was checked in words.
+            return Fix(candidate, f"{how}; not verified: {shortfall}", attack_seconds, 0, 0)
+        shapes = (self._mode,) + tuple(shape for shape in CALL_SHAPES if shape != self._mode
+                                       and self._holds(candidate, texts, shape, same_groups))
+        return Fix(candidate, how + _shapes_note(shapes), attack_seconds, tally.agreed, 0,
+                   verified_for=shapes)
+
+    def _holds(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> bool:
+        """Whether the rewrite gives the same result as the original when called as shape."""
+        tally = self._tally(candidate, texts, shape, same_groups)
+        return not tally.differing and tally.shortfall() is None
+
+    def _tally(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> _Tally:
+        """Old and new compared on texts when both are called as shape."""
+        old_runs = self._old(texts, shape)
+        # A rewrite that takes too long on a test string is no fix: stop it there.
+        new_runs = self._run(candidate, texts, SAMPLE_TIMEOUT_S, stop_at_timeout=True, method=shape)
+        tally = _Tally(shape, len(texts))
+        for text, old, new in zip(texts, old_runs, new_runs):
+            tally.add(text, old, new, same_groups)
+        tally.unanswered = sum(run.timed_out for run in old_runs)
+        return tally
 
     def residual(self, candidate: str) -> Residual:
         """What a fresh static analysis of the rewrite still finds, with the
@@ -155,13 +218,38 @@ class Verifier:
             text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
                     f"attack measured {_measured(seconds, chars)}")
             return Residual(text, seconds, math.inf)
-        seconds = self._slowest(candidate, analysis.pumps, chars)
+        timed = [(self._best_time(candidate, self._attack(pump, chars)), pump)
+                 for pump in analysis.pumps]
+        seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
+        growth = self._measured_growth(candidate, slowest_pump, chars, seconds)
         worst = analysis.pumps[0]
         if worst.kind == "exponential":
             found, degree = "exponential", math.inf
         else:
             found, degree = f"polynomial, degree {worst.degree}", worst.degree
-        return Residual(describe_residual(found, seconds, chars), seconds, degree)
+        if growth is not None:
+            degree = growth   # what the real engine did outranks what the analysis allows
+        return Residual(describe_residual(found, seconds, chars, growth), seconds, degree)
+
+    def _measured_growth(self, candidate: str, pump: Pump, chars: int,
+                         seconds: float) -> float | None:
+        """k in time ~ n^k, from the attack at two lengths, or None when no
+        two runs fall between the noise floor and the time limit.
+
+        A degree is never read off one point: a run under a millisecond says
+        nothing about growth, and one stopped at the limit only bounds it.
+        """
+        if seconds < RESIDUAL_FLOOR_S:
+            return None
+        if seconds >= ATTACK_TIMEOUT_S:
+            chars //= 2
+            seconds = self._best_time(candidate, self._attack(pump, chars))
+            if not RESIDUAL_FLOOR_S <= seconds < ATTACK_TIMEOUT_S:
+                return None
+        shorter = self._best_time(candidate, self._attack(pump, chars // 2))
+        if not RESIDUAL_FLOOR_S <= shorter < ATTACK_TIMEOUT_S:
+            return None
+        return math.log(seconds / shorter) / math.log(2)
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""
@@ -190,45 +278,24 @@ class Verifier:
                 break
         return best
 
-    def _compare(self, candidate: str, texts: list[str], same_groups: bool):
-        """(agreed, disagreed, shortest differing text, how the answers differ) over texts."""
-        old_runs = self._old(texts)
-        # A rewrite that takes too long on a test string is no fix: stop it there.
-        new_runs = self._run(candidate, texts, SAMPLE_TIMEOUT_S, stop_at_timeout=True)
-        agreed = 0
-        differing = []
-        for text, old, new in zip(texts, old_runs, new_runs):
-            if old.timed_out:
-                continue   # the original is too slow on this text for us to know its answer
-            if not new.timed_out and _visible(old, same_groups) == _visible(new, same_groups):
-                agreed += 1
-            else:
-                differing.append((text, old, new))
-        if not differing:
-            return agreed, 0, None, None
-        # The shortest is the easiest for a reader to check by hand.
-        text, old, new = min(differing, key=lambda case: len(case[0]))
-        difference = (f"on the counterexample the original gives {_describe(old, same_groups)}, "
-                      f"the rewrite gives {_describe(new, same_groups)}")
-        return agreed, len(differing), text, difference
-
-    def _old(self, texts: list[str]) -> list[MatchRun]:
-        """The original's runs, made once per text and shared by all candidates.
+    def _old(self, texts: list[str], shape: str) -> list[MatchRun]:
+        """The original's runs as shape, made once per text and shared by all candidates.
 
         Shortest texts first: the original is slowest on long ones, so when
         the deadline cuts the batch, the most answers are already in.
         """
-        missing = sorted((text for text in texts if text not in self._old_runs), key=len)
-        runs = self._child.run(self.pattern, self._flags, self._mode, missing, SAMPLE_TIMEOUT_S,
+        missing = sorted((text for text in texts if (shape, text) not in self._old_runs), key=len)
+        runs = self._child.run(self.pattern, self._flags, shape, missing, SAMPLE_TIMEOUT_S,
                                deadline=self._deadline)
-        self._old_runs.update(zip(missing, runs))
+        self._old_runs.update(((shape, text), run) for text, run in zip(missing, runs))
         self._check_time()
-        return [self._old_runs[text] for text in texts]
+        return [self._old_runs[shape, text] for text in texts]
 
     def _run(self, pattern: str, texts: list[str], timeout_s: float,
-             stop_at_timeout: bool = False) -> list[MatchRun]:
-        """ChildMatcher.run under the deadline; OutOfTime if it was reached."""
-        runs = self._child.run(pattern, self._flags, self._mode, texts, timeout_s,
+             stop_at_timeout: bool = False, method: str | None = None) -> list[MatchRun]:
+        """ChildMatcher.run under the deadline (in the pattern's mode unless
+        method says otherwise); OutOfTime if the deadline was reached."""
+        runs = self._child.run(pattern, self._flags, method or self._mode, texts, timeout_s,
                                stop_at_timeout=stop_at_timeout, deadline=self._deadline)
         self._check_time()
         return runs
@@ -238,19 +305,20 @@ class Verifier:
             raise OutOfTime
 
 
-def describe_residual(found: str, seconds: float, chars: int) -> str:
+def describe_residual(found: str, seconds: float, chars: int, growth: float | None) -> str:
     """The residual in words, never contradicting its own measurement.
 
-    The static label says how time could grow; the measurement says how it
-    did on the rewrite. When the label's attack runs fast (under
-    CLEARLY_SLOW_S at chars characters), the label is shown as static and
-    the growth as not reproduced.
+    The static label says how time could grow; the measured growth says how
+    it did grow on the rewrite, and is the one given a degree. Without two
+    usable measurements (too fast, or stopped at the limit) no growth is
+    claimed at all.
     """
+    measured = _measured(seconds, chars)
+    if growth is not None:
+        return f"static: {found}; measured growth ~n^{growth:.1f} ({measured})"
     if seconds >= ATTACK_TIMEOUT_S:
-        return f"{found} (the rewrite still runs its attack for {_measured(seconds, chars)})"
-    if seconds < CLEARLY_SLOW_S:
-        return f"static: {found}; its attack measured {_measured(seconds, chars)} (not reproduced)"
-    return f"{found} (the rewrite runs its attack in {_measured(seconds, chars)})"
+        return f"static: {found}; the rewrite still runs its attack for {measured}, no growth fitted"
+    return f"static: {found}; its attack measured {measured}, too fast to fit a growth"
 
 
 def _measured(seconds: float, chars: int) -> str:
@@ -259,11 +327,23 @@ def _measured(seconds: float, chars: int) -> str:
     return f"{seconds * 1000:.3g} ms at {chars:,} chars"
 
 
-def _visible(run: MatchRun, with_groups: bool):
-    """What a caller can observe: no match, the span, or every group's span too."""
-    if run.regs is None:
-        return None
-    return run.regs if with_groups else run.regs[0]
+def _shapes_note(shapes: tuple[str, ...]) -> str:
+    """Nothing when the rewrite holds for every call shape; else which ones it does not."""
+    missing = [SHAPE_WORDS[shape] for shape in CALL_SHAPES if shape not in shapes]
+    if not missing:
+        return ""
+    return (f"; same results only for {', '.join(SHAPE_WORDS[shape] for shape in shapes)}: "
+            f"not a drop-in for {', '.join(missing)}")
+
+
+def _visible(run: MatchRun, with_groups: bool, shape: str):
+    """What a caller can observe: no match, the span, or every group's span too
+    (for finditer and search_from, that of each answer in turn)."""
+    if with_groups or run.regs is None:
+        return run.regs
+    if shape in ("finditer", "search_from"):
+        return tuple(None if regs is None else regs[0] for regs in run.regs)
+    return run.regs[0]
 
 
 def _describe(run: MatchRun, with_groups: bool) -> str:

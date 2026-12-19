@@ -55,6 +55,11 @@ class Fix:
     # worst case (e.g. "polynomial, degree 2"). A fix that only defuses the one
     # attack we measured must not read as "linear".
     residual: str = ""
+    # The call shapes the rewrite gave the same result for on every decided test
+    # string: re.search / match / fullmatch, "finditer" (all non-overlapping
+    # matches, as findall, sub and split see them) and "search_from" (search
+    # starting at later positions). A rewrite is a drop-in only for these.
+    verified_for: tuple[str, ...] = ()
 
     @property
     def verified(self) -> bool:

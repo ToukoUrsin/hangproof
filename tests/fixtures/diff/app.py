@@ -1,17 +1,21 @@
 """Fixture: regex literals in every quoting style that --diff meets."""
 import re
 
-RAW = re.compile(r"^(a+)+$")
-PLAIN = re.compile("^(b\\d+)+$")
-TRIPLE = re.compile(r'''^(c+)+$''')
-QUOTES = re.compile(r"^(['x]+)+$")
-SPLIT = re.compile(r"^(d+)" r"+$")
-FSTRING = re.compile(f"^(e+)+$")
-NAMED = r"^(g+)+$"
-LEAKED = re.compile(r"^(k+)+$")
+_RAW = re.compile(r"^(a+)+$")
+_PLAIN = re.compile("^(b\\d+)+$")
+_TRIPLE = re.compile(r'''^(c+)+$''')
+_QUOTES = re.compile(r"^(['x]+)+$")
+_SPLIT = re.compile(r"^(d+)" r"+$")
+_FSTRING = re.compile(f"^(e+)+$")
+_NAMED = r"^(g+)+$"
+_LEAKED = re.compile(r"^(k+)+$")
+_PRICE = re.compile(r"\d+\.\d\d")
+_STARTS = re.compile(r"^(s+)+$")
+PUBLIC = re.compile(r"^(p+)+$")
 
 
 def use(text):
-    found = [RAW.match(text), PLAIN.match(text), TRIPLE.match(text), QUOTES.match(text)]
-    found += [SPLIT.match(text), FSTRING.match(text), re.match(NAMED, text)]
+    found = [_RAW.match(text), _PLAIN.match(text), _TRIPLE.match(text), _QUOTES.match(text)]
+    found += [_SPLIT.match(text), _FSTRING.match(text), re.match(_NAMED, text)]
+    found += [_PRICE.findall(text), _STARTS.match(text, 1), PUBLIC.match(text)]
     return found

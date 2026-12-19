@@ -106,6 +106,15 @@ class FixtureTreeTest(unittest.TestCase):
         self.assertEqual([site.pattern for site in sites_in(self.found, "star.py")],
                          ["<p>(.*?)</p>"])
 
+    def test_each_use_records_the_call_shape_a_rewrite_must_be_checked_for(self):
+        uses = {site.line: site.uses for site in sites_in(self.found, "calls.py")}
+        self.assertEqual(uses[6], (("re.search", "search"),))
+        self.assertEqual(uses[10], (("re.findall", "finditer"),))
+        self.assertEqual(uses[12], ((".fullmatch", "fullmatch"),))
+        traced = {site.pattern: site.uses for site in sites_in(self.found, "traced.py")}
+        self.assertEqual(traced[r"\s+"], ((".match", "match"), (".fullmatch", "fullmatch")))
+        self.assertIn(("an untraced use", "finditer"), traced[r"\w+"])
+
     def test_another_engine_named_re_is_not_mistaken_for_re(self):
         self.assertEqual(sites_in(self.found, "not_re.py"), [])
 
@@ -210,6 +219,14 @@ class HostileTreeTest(unittest.TestCase):
         self.assertEqual(found.sites, ())
         self.assertTrue(found.skipped)
 
+    def test_a_position_argument_makes_its_own_call_shape(self):
+        self.write("positions.py", "import re\n_P = re.compile('a')\n\n\ndef f(text):\n"
+                                   "    return _P.search(text, 3), _P.match(text, endpos=2), "
+                                   "_P.findall(text)\n")
+        site = scan(str(self.root)).sites[0]
+        self.assertEqual(site.uses, ((".search with pos", "search_from"),
+                                     (".match with pos", "match_from"), (".findall", "finditer")))
+
     def test_a_lone_surrogate_in_a_literal_survives_to_the_report(self):
         self.write("surrogate.py", 'import re\nre.search("\\ud800+", "x")\n')
         site = scan(str(self.root)).sites[0]
@@ -246,7 +263,7 @@ class ScanReportRenderingTest(unittest.TestCase):
         document = report.scan_to_json("root", self.checked(), [Skipped("c.py", 0, "why")])
         self.assertEqual(set(document), {"schema", "root", "sites", "skipped"})
         self.assertEqual(set(document["sites"][1]),
-                         {"file", "line", "col", "pattern_line", "call", "modes", "note",
+                         {"file", "line", "col", "pattern_line", "call", "modes", "uses", "note",
                           "result"})
         self.assertEqual(document["sites"][1]["modes"], list(MODES))
         self.assertEqual(document["skipped"], [{"file": "c.py", "line": 0, "reason": "why"}])

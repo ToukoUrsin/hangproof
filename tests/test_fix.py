@@ -15,7 +15,7 @@ from hangproof.api import check
 from hangproof.fix import FAST_S, search, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
-from hangproof.fix.verify import Residual, Verifier, describe_residual
+from hangproof.fix.verify import CALL_SHAPES, Residual, Verifier, describe_residual
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, parse_tree, sample
 from hangproof.model import Pump
@@ -23,7 +23,7 @@ from hangproof.prove import MatchRun
 
 # Enough strings to find the disagreements below every time, few enough to
 # keep the file fast; suggest() itself defaults to 5000.
-TEST_SAMPLES = 1500
+TEST_SAMPLES = 2000
 
 
 def pump(prefix, repeated, suffix, kind="exponential"):
@@ -84,6 +84,10 @@ class GeneratorTest(unittest.TestCase):
         self.assertIn("aaa!", strings, "the attack at small sizes")
         outcomes = {re.fullmatch(r"^(\w+\s?)*$", text) is None for text in strings}
         self.assertEqual(outcomes, {True, False})
+
+    def test_a_pattern_with_few_matching_strings_still_yields_thousands(self):
+        # ^(a|a)*$ has four short walks; chained edits around them reach 2,500.
+        self.assertEqual(len(sample(r"^(a|a)*$", 0, 2500, seed=0)), 2500)
 
     def test_pattern_with_one_string_still_gets_near_misses(self):
         strings = sample("abc", 0, 50, seed=0)
@@ -334,23 +338,54 @@ DISAGREEING = [
 
 
 class ResidualTextTest(unittest.TestCase):
-    def test_a_static_label_whose_attack_runs_fast_is_marked_not_reproduced(self):
-        self.assertEqual(describe_residual("exponential", 0.0038, 50_000),
-                         "static: exponential; its attack measured 3.8 ms at 50,000 chars "
-                         "(not reproduced)")
-
-    def test_a_reproduced_residual_keeps_its_label(self):
-        self.assertEqual(describe_residual("polynomial, degree 2", 0.25, 50_000),
-                         "polynomial, degree 2 (the rewrite runs its attack in 250 ms at "
+    def test_measured_growth_is_named_beside_the_static_label(self):
+        # Exponential on paper, but the rewrite needs 50,000 chars to pass 0.5 s.
+        self.assertEqual(describe_residual("exponential", 0.5, 50_000, 2.0),
+                         "static: exponential; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)")
+        self.assertEqual(describe_residual("polynomial, degree 2", 0.25, 50_000, 1.96),
+                         "static: polynomial, degree 2; measured growth ~n^2.0 (250 ms at "
                          "50,000 chars)")
-        self.assertEqual(describe_residual("polynomial, degree 3", 0.5, 50_000),
-                         "polynomial, degree 3 (the rewrite still runs its attack for over "
-                         "0.5 s at 50,000 chars)")
+
+    def test_no_degree_is_claimed_without_two_usable_runs(self):
+        self.assertEqual(describe_residual("exponential", 0.0004, 50_000, None),
+                         "static: exponential; its attack measured 0.4 ms at 50,000 chars, "
+                         "too fast to fit a growth")
+        self.assertEqual(describe_residual("polynomial, degree 3", 0.5, 50_000, None),
+                         "static: polynomial, degree 3; the rewrite still runs its attack for "
+                         "over 0.5 s at 50,000 chars, no growth fitted")
 
 
 # Russ Cox's example: a backtracking matcher takes 2**25 steps on the very
 # strings it should match, so the fixer's own test strings hang the original.
 RUSS_COX = r"(a?){25}a{25}"
+
+
+class CallShapeTest(unittest.TestCase):
+    """A fix records the ways of calling the regex it was verified for."""
+
+    def test_a_start_guard_is_not_a_drop_in_for_searches_from_a_later_pos(self):
+        # Judge round 2: (?<!\d)\d+\.\d\d sees the digit before pos, so
+        # compiled.search("x12.34", 2) stops matching.
+        pattern = r"\d+\.\d\d"
+        fix = suggest(pattern, 0, "search", [pump("", "1", "", "polynomial")], samples=TEST_SAMPLES)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertIn("search", fix.verified_for)
+        self.assertNotIn("search_from", fix.verified_for)
+        self.assertIn("not a drop-in for", fix.how)
+        old, new = re.compile(pattern), re.compile(fix.pattern)
+        for text in ("1.2345.67", "x12.34", "12.34 5.67"):
+            if "finditer" in fix.verified_for:
+                self.assertEqual(old.findall(text), new.findall(text), text)
+
+    def test_an_anchored_collapse_holds_for_every_call_shape(self):
+        fix = suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        self.assertEqual(set(fix.verified_for), set(CALL_SHAPES), fix.how)
+
+    def test_too_few_decided_strings_is_not_verified(self):
+        fix = suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "a", "!")], samples=300)
+        self.assertFalse(fix.verified)
+        self.assertIn("below the 2,000 minimum", fix.how)
+        self.assertEqual(fix.verified_for, ())
 
 
 class TimeBoundTest(unittest.TestCase):
@@ -444,8 +479,11 @@ class FlagshipTest(unittest.TestCase):
         self.assert_honest_fix(fix)
         # Of the verified rewrites, the pick is the one with the least left:
         # the possessive-only one keeps .*.*= and its cubic attack.
+        measured = re.search(r"measured growth ~n\^([\d.]+)", fix.residual)
         degree = re.search(r"degree (\d+)", fix.residual)
-        if fix.residual.startswith("not fully analysed"):
+        if measured:
+            self.assertLessEqual(float(measured.group(1)), 2.5, fix.residual)
+        elif fix.residual.startswith("not fully analysed"):
             # No static degree to compare, so the pick rests on measured time:
             # the guarded, collapsed rewrite is the one that runs fastest.
             self.assertTrue(fix.pattern.startswith("(?<!"), fix.pattern)

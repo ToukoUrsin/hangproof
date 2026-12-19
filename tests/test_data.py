@@ -6,6 +6,7 @@ is the held-out set, written separately in its own schema and only ever run, nev
 import json
 import re
 import unittest
+import warnings
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / "data"
@@ -43,7 +44,11 @@ def compiles(pattern, letters):
     for letter in letters:
         bits |= FLAG_BITS[letter]
     try:
-        re.compile(pattern, bits)
+        # Some dataset regexes are what CPython warns may change meaning one day
+        # ("Possible nested set"); the row records how they compile today.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            re.compile(pattern, bits)
     except re.error:
         return False
     return True

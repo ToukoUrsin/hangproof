@@ -251,13 +251,17 @@ class StringGenerator:
     def sample(self, count: int, pumps: tuple[Pump, ...] = ()) -> list[str]:
         """Up to count distinct strings: the empty string, each attack at small
         sizes (with and without its final character), then walks and near
-        misses in turn. Fewer come back when the pattern allows fewer."""
+        misses in turn. A near miss is one edit away from a walk or from an
+        earlier string, so edits chain: a pattern with few matching strings
+        (^(a|a)*$ has four short ones) still yields thousands of distinct
+        strings around them. Fewer come back when even that runs dry."""
         found = dict.fromkeys([""])
         for pump in pumps:
             for n in range(SMALL_ATTACK_PUMPS):
                 found.setdefault(pump.attack(n))
                 found.setdefault(pump.prefix + pump.pump * n)
         walks: list[str] = []
+        seen = list(found)
         for attempt in range(count * ATTEMPTS_PER_STRING):
             if len(found) >= count:
                 break
@@ -267,10 +271,17 @@ class StringGenerator:
                     continue
                 walks.append(text)
             else:
-                base = self._rng.choice(walks) if walks else ""
-                text = self.near_miss(base, pumps)
-            found.setdefault(text)
+                text = self.near_miss(self._base(walks, seen), pumps)
+            if text not in found:
+                found[text] = None
+                seen.append(text)
         return list(found)[:count]
+
+    def _base(self, walks: list[str], seen: list[str]) -> str:
+        """What the next near miss edits: a walk or any earlier string, evenly."""
+        if walks and self._rng.random() < 0.5:
+            return self._rng.choice(walks)
+        return self._rng.choice(seen)
 
     def _walk(self, items, flags: int, out: list[str], captured: dict) -> None:
         for op, av in items:

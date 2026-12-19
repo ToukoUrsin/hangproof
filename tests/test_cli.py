@@ -200,6 +200,27 @@ class InProcessCommandTest(unittest.TestCase):
         self.assertEqual(past_limit[0], 2)
         self.assertIn("at most 60 seconds", past_limit[2])
 
+    def test_the_stackoverflow_demo_tells_its_story_and_checks_the_trim_regex(self):
+        with ExitStack() as stack:
+            stages = stub_pipeline(stack)
+            code, stdout, stderr = run_main("demo", "stackoverflow")
+        self.assertEqual(code, 0, stderr)
+        self.assertTrue(stdout.startswith("Stack Overflow, 20 July 2016"))
+        self.assertEqual(stages["analyse"].call_args.args[0], "^[\\s\\u200c]+|[\\s\\u200c]+$")
+        self.assertIn("roughly 20,000 consecutive whitespace characters", stdout)
+        self.assertIn("34 minutes", stdout)
+
+    def test_a_dash_value_of_an_option_is_not_taken_for_a_pattern(self):
+        code, _, stderr = run_main("check", "--budget", "-1", "a")
+        self.assertEqual(code, 2)
+        self.assertIn("must be above 0", stderr)
+        self.assertNotIn("starts with '-'", stderr)
+
+    def test_a_dash_argument_after_the_pattern_is_an_unknown_option(self):
+        code, _, stderr = run_main("check", "a", "-x")
+        self.assertEqual(code, 2)
+        self.assertIn("unrecognized arguments: -x", stderr)
+
     def test_the_demo_tells_its_story_and_checks_the_cloudflare_regex(self):
         with ExitStack() as stack:
             stages = stub_pipeline(stack)

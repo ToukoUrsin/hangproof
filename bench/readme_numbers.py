@@ -13,6 +13,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from bench import measure
+
 ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
 DEV_SET = ROOT / "data" / "regexes.json"
@@ -62,6 +64,32 @@ def print_recall_differences(name: str, summary: dict) -> None:
         print(f"{name}: {kind} recall, hangproof minus {d['best_baseline']}: {d['difference']} "
               f"(95% CI {d['low']} to {d['high']}, {includes_zero}; {d['n']} vulnerable regexes, "
               f"{d['resamples']} paired bootstrap resamples, seed {d['seed']})")
+
+
+# An attack can only flip between runs if it was timed at the last size the cap allows (any
+# earlier size that fell short is simply grown again) and landed within a factor of two of the
+# 1 s line: 1-2 s if it hung, 0.5-1 s if it did not.
+BORDERLINE_FACTOR = 2.0
+
+
+def is_borderline(witness: dict | None) -> bool:
+    if not witness or not witness.get("curve"):
+        return False
+    slowest = max(seconds for _, seconds in witness["curve"])
+    if witness["hangs"]:
+        at_last_size = witness["length"] > measure.CAP_CHARS // 2
+        near_line = slowest < measure.HANG_SECONDS * BORDERLINE_FACTOR
+        return at_last_size and not witness["killed"] and near_line
+    return slowest >= measure.HANG_SECONDS / BORDERLINE_FACTOR
+
+
+def print_borderline(name: str, results: list[dict]) -> None:
+    """Published-vulnerable rows whose proven/not-proven outcome could flip on a rerun."""
+    counts = Counter(tool for row in results
+                     if row["dataset"] == name and row["label"] == "vulnerable" and row.get("tools")
+                     for tool, entry in row["tools"].items() if is_borderline(entry["witness"]))
+    print(f"{name}: borderline attacks on published-vulnerable rows (could flip proven on a rerun): "
+          + ", ".join(f"{tool} {counts[tool]}" for tool in ("hangproof", "recheck", "regexploit")))
 
 
 def print_claims(name: str, claims: dict) -> None:
@@ -117,6 +145,7 @@ def main() -> int:
         print_tool_table(name, summary["tools"])
         print_recall_differences(name, summary)
         print_claims(name, summary["hangproof_claims"])
+        print_borderline(name, numbers["regexes"])
     print()
     print_combined_claims(present)
     print()

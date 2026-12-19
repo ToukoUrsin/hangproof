@@ -82,7 +82,7 @@
   <h1>Can this regex hang your service?</h1>
   <p class="story">At 13:42 UTC on 2 July 2019 a Cloudflare engineer deployed one firewall rule. Its regular expression exhausted every CPU core serving HTTP traffic worldwide, and Cloudflare was down for 27 minutes
     (<a href="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/">post-mortem</a>).
-    hangproof finds that kind of regex, proves the hang by timing Python's own&nbsp;<code>re</code>, and proves its fix.</p>
+    hangproof finds that kind of regex, proves the hang by timing Python's own&nbsp;<code>re</code>, and tests its fix.</p>
 
   <form id="form">
     <div class="try" id="chips"><span>Try a real incident:</span></div>
@@ -304,7 +304,7 @@ function showHint() {
 
 async function runCheck(event) {
   if (event) event.preventDefault();
-  const pattern = $("pattern").value.replace(/\n$/, "");
+  const pattern = $("pattern").value;
   $("error").hidden = true;
   $("go").disabled = true;
   $("go").textContent = "Measuring...";

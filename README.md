@@ -1,6 +1,6 @@
 # hangproof
 
-**Can this regular expression hang your Python service? hangproof answers with a measurement, not a warning, and then writes a fix that it proves.**
+**Can this regular expression hang your Python service? hangproof answers with a measurement, not a warning, and then writes a fix that it tests.**
 
 Live demo: **https://hk-codeolympics-com-winte.fly.dev** · Discipline: **Precision** · Python 3.11+, standard library only, zero dependencies
 
@@ -71,7 +71,7 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 
 1. **Finds the attack.** It analyses the pattern *as CPython's own parser compiles it* (`re._parser`), builds the backtracking automaton and looks for exponential (EDA) and polynomial (IDA, degree k) ambiguity, then constructs a prefix, a pump and a suffix that force the engine to try every path.
 2. **Proves it.** It runs the attack in a separate Python process against the real `re` module, growing the input until a run takes longer than the budget (1 s by default), and prints the measured curve and a reproduction you can paste into a Python prompt. **It never says "hangs" without a measured run.**
-3. **Proves the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left.
+3. **Tests the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left.
 
 `python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, and checks it. `--diff` turns the verified fixes into a patch.
 

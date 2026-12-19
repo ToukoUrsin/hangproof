@@ -32,6 +32,21 @@ METHOD_MODES = {
     "subn": "search", "split": "search", "findall": "search", "finditer": "search",
 }
 
+# The call shapes a rewrite must be verified for (model.Fix.verified_for). A
+# rewrite that agrees with the original on one re.search from position 0 can
+# still differ where findall resumes after each match, or where pos/endpos
+# start or stop the match inside the string. The fixer checks "search_from";
+# a match or fullmatch given pos/endpos has a shape no fix is checked for, so
+# such a site is never rewritten.
+SHAPES = ("search", "match", "fullmatch", "finditer", "search_from", "match_from",
+          "fullmatch_from")
+METHOD_SHAPES = {
+    "search": "search", "match": "match", "fullmatch": "fullmatch", "findall": "finditer",
+    "finditer": "finditer", "sub": "finditer", "subn": "finditer", "split": "finditer",
+}
+# A use the scan could not see needs the rewrite checked for every shape.
+UNTRACED_USES = tuple(("an untraced use", shape) for shape in SHAPES)
+
 # Attributes of a compiled pattern that only describe it and run no match.
 DESCRIPTIVE_ATTRIBUTES = {"pattern", "flags", "groups", "groupindex"}
 
@@ -74,6 +89,9 @@ class Site:
     # Where the pattern's text starts: the call's own line for an inline literal, the
     # assignment's line for a pattern passed by name. 0 when not recorded.
     pattern_line: int = 0
+    # Each use as written (".findall", ".search with pos", "re.sub") with its call
+    # shape from SHAPES: what a rewrite must be verified for before it replaces this one.
+    uses: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -245,12 +263,14 @@ class _SiteFinder:
             self._skip(call, f"{written}: {why_not}")
             return
         if function == "compile":
-            modes, note = self._compiled_modes(call)
+            modes, uses, note = self._compiled_modes(call)
         else:
+            # Module-level functions take no pos or endpos.
             modes, note = (FUNCTION_MODES[function],), ""
+            uses = ((written, METHOD_SHAPES[function]),)
         note = "; ".join(part for part in (origin, note) if part)
         self.sites.append(Site(self.file, call.lineno, call.col_offset + 1, pattern, flags,
-                               modes, written, note, node.lineno))
+                               modes, written, note, node.lineno, uses))
 
     def _constant_value(self, name: ast.Name) -> ast.expr | None:
         """The literal a name holds, when the file binds it exactly once, by ``NAME = "..."``.
@@ -314,29 +334,36 @@ class _SiteFinder:
                 return FLAG_VALUES[node.attr]
         return None
 
-    def _compiled_modes(self, call: ast.Call) -> tuple[tuple[str, ...], str]:
-        """The modes a compiled pattern is used in, traced through the name it is bound to."""
+    def _compiled_modes(self, call: ast.Call):
+        """(modes, uses, note) of a compiled pattern, traced through the name it is bound to."""
         parent = self.parents.get(call)
         if (isinstance(parent, ast.Attribute) and parent.attr in METHOD_MODES
                 and self._is_called(parent)):
-            return (METHOD_MODES[parent.attr],), ""
+            use = _use(parent.attr, self.parents[parent])
+            return (METHOD_MODES[parent.attr],), (use,), ""
         binding = self._binding(call)
         if binding is None:
-            return MODES, ("compiled object is not bound to a name; its use was not traced, "
-                           + _ALL_MODES_NOTE)
+            return MODES, UNTRACED_USES, ("compiled object is not bound to a name; its use "
+                                          "was not traced, " + _ALL_MODES_NOTE)
         keys, scope, public = binding
         calls, escapes = self._method_calls(keys, scope)
         if escapes:
-            return MODES, f"compiled object is passed on or stored, {_ALL_MODES_NOTE}"
+            return (MODES, UNTRACED_USES,
+                    f"compiled object is passed on or stored, {_ALL_MODES_NOTE}")
         if not calls:
-            return MODES, f"no method is called on it in this file, {_ALL_MODES_NOTE}"
-        used_modes = {METHOD_MODES[method] for method, _ in calls}
+            return (MODES, UNTRACED_USES,
+                    f"no method is called on it in this file, {_ALL_MODES_NOTE}")
+        used_modes = {METHOD_MODES[method] for method, _, _ in calls}
         modes = tuple(mode for mode in MODES if mode in used_modes)
-        in_order = sorted(set(calls), key=lambda call_site: (call_site[1], call_site[0]))
+        uses = tuple(dict.fromkeys(_use(method, method_call) for method, _, method_call in calls))
+        in_order = sorted({(method, line) for method, line, _ in calls},
+                          key=lambda call_site: (call_site[1], call_site[0]))
         note = "used as " + ", ".join(f".{method} (line {line})" for method, line in in_order)
         if public:
+            # Another module may call any method on it, so only every shape will do.
             note += "; uses from other modules are not traced"
-        return modes, note
+            uses += UNTRACED_USES
+        return modes, uses, note
 
     def _binding(self, call: ast.Call):
         """For ``X = re.compile(...)``: (reference keys, scope to search, public module name?)."""
@@ -361,14 +388,14 @@ class _SiteFinder:
             return {f"self.{target.attr}", f"cls.{target.attr}"}, owner, False
         return None
 
-    def _method_calls(self, keys: set[str], scope: ast.AST) -> tuple[list[tuple[str, int]], bool]:
-        """(method, line) of each call on a bound compiled pattern, and whether it escapes.
+    def _method_calls(self, keys: set[str], scope: ast.AST):
+        """(method, line, call) of each call on a bound compiled pattern, and whether it escapes.
 
         Nested functions are searched too, since they read the name from the
         enclosing scope; a shadowing rebinding there can only add a mode,
         never hide one, so the result errs on the side of checking more.
         """
-        calls: list[tuple[str, int]] = []
+        calls: list[tuple[str, int, ast.Call]] = []
         escapes = False
         for node in ast.walk(scope):
             if _reference_key(node) not in keys or not isinstance(node.ctx, ast.Load):
@@ -376,7 +403,7 @@ class _SiteFinder:
             parent = self.parents.get(node)
             if isinstance(parent, ast.Attribute) and parent.value is node:
                 if parent.attr in METHOD_MODES and self._is_called(parent):
-                    calls.append((parent.attr, node.lineno))
+                    calls.append((parent.attr, node.lineno, self.parents[parent]))
                 elif parent.attr not in DESCRIPTIVE_ATTRIBUTES:
                     escapes = True
             else:
@@ -392,6 +419,20 @@ class _SiteFinder:
         while node is not None and not isinstance(node, kinds):
             node = self.parents.get(node)
         return node
+
+
+def _use(method: str, call: ast.Call) -> tuple[str, str]:
+    """(the use as written, its call shape) for one method call on a compiled pattern."""
+    shape = METHOD_SHAPES[method]
+    if shape in ("search", "match", "fullmatch") and _passes_position(call):
+        return f".{method} with pos", f"{shape}_from"
+    return f".{method}", shape
+
+
+def _passes_position(call: ast.Call) -> bool:
+    """Pattern.search(string, pos, endpos): anything past the string, or unknown, counts."""
+    return (len(call.args) > 1 or any(isinstance(arg, ast.Starred) for arg in call.args)
+            or any(keyword.arg in ("pos", "endpos", None) for keyword in call.keywords))
 
 
 def _re_imports(tree: ast.Module) -> tuple[set[str], dict[str, str], dict[str, int]]:

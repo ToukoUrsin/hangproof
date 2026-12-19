@@ -49,6 +49,9 @@ def _to_json(value):
 def _allowed(client: str) -> bool:
     now = time.monotonic()
     with _rate_lock:
+        # Forget idle clients so the table cannot grow without bound.
+        for idle in [c for c, times in _recent_requests.items() if not times or now - times[-1] >= 60]:
+            del _recent_requests[idle]
         window = [t for t in _recent_requests[client] if now - t < 60]
         if len(window) >= REQUESTS_PER_MINUTE:
             _recent_requests[client] = window

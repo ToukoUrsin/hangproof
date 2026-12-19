@@ -9,6 +9,7 @@ grow the input until the smaller run takes ~25 ms so timer noise is small,
 take the fastest of three runs (a busy machine only ever adds time), and ask
 for a growth ratio well clear of linear.
 """
+import _sre
 import math
 import os
 import re
@@ -16,13 +17,14 @@ import subprocess
 import sys
 import time
 import unittest
+from re import _casefix
 
 from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
 from hangproof.attacks import AttackBuilder
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, Budget, build
-from hangproof.views import View
 from hangproof.prove import ChildMatcher
-from hangproof.syntax import InvalidPattern, parse, render
+from hangproof.syntax import InvalidPattern, case_variants, parse, render
+from hangproof.views import View
 
 GROWTH_TARGET_S = 0.025       # the smaller input must take this long before sizes are compared
 MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not hang
@@ -769,6 +771,65 @@ class FuzzFoundTest(EngineCase):
         result = analyse(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)")
         self.assertTrue(result.pumps)
         self.assertAttackGrows(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search", result.pumps[0])
+
+
+class JudgeRoundTwoTest(EngineCase):
+    """Second round of judge inputs, each named after what it got wrong."""
+
+    def test_dotted_capital_i_folds_to_i_as_in_sre(self):
+        # str.lower() makes U+0130 two characters; sre lowers it to "i"
+        self.assertExponential("(?i)(?:ia|\u0130a)+$", mode="fullmatch")
+
+    def test_exponential_pump_is_ranked_before_polynomial_ones_under_search(self):
+        self.assertExponential("(?i)(?:ia|\u0130a)+$")
+
+    def test_case_variants_agree_with_sre_wherever_folding_is_special(self):
+        # every code point whose full and simple lowercase differ, or whose
+        # casefold differs from its simple lowercase, or with extra folds
+        special = [cp for cp in range(0x110000)
+                   if (chr(cp).lower() != chr(_sre.unicode_tolower(cp))
+                       or chr(cp).casefold() != chr(_sre.unicode_tolower(cp))
+                       or _sre.unicode_tolower(cp) in _casefix._EXTRA_CASES)]
+        self.assertGreater(len(special), 100)
+        for cp in special:
+            ch = chr(cp)
+            literal = re.compile("(?i)" + re.escape(ch))
+            variants = case_variants(ch, ascii_only=False)
+            candidates = variants | set(ch.lower()) | set(ch.upper()) | set(ch.casefold())
+            with self.subTest(code_point=hex(cp)):
+                accepted = {d for d in candidates if literal.fullmatch(d)}
+                self.assertEqual(accepted, variants & candidates)
+                charset = parse("(?i)" + re.escape(ch)).root.charset
+                self.assertEqual({d for d in candidates if charset.matches(d)}, accepted)
+
+    def test_a_pump_through_a_conditional_is_not_reported(self):
+        result = analyse(r"(a)?(?(1)b|c)+$")
+        self.assertEqual(result.pumps, ())
+        self.assertTrue(any("conditional" in item for item in result.unsupported))
+
+    def test_a_pump_outside_a_conditional_is_still_reported(self):
+        result = analyse(r"^(?:(a+)+$|(x)?(?(2)y))")
+        self.assertEqual(result.pumps[0].kind, "exponential")
+        self.assertTrue(any("conditional" in item for item in result.unsupported))
+
+    def test_backreference_is_listed_as_unsupported_next_to_its_pump(self):
+        result = analyse(r"(a+)\1+$")
+        self.assertTrue(any("backreference" in item for item in result.unsupported))
+
+    def test_deeply_nested_bounded_repeats_are_exponential_not_out_of_budget(self):
+        result = self.assertExponential(r"((a{1,10}){1,10}){1,10}$")
+        self.assertTrue(any("analysed as unbounded" in note for note in result.notes))
+
+    def test_many_overlapping_alternatives_are_exponential_within_the_work_limit(self):
+        result = self.assertExponential("(a|aa|aaa|aaaa|aaaaa|aaaaaa|aaaaaaa|aaaaaaaa|aaaaaaaaa|aaaaaaaaaa|aaaaaaaaaaa|aaaaaaaaaaaa|aaaaaaaaaaaaa|aaaaaaaaaaaaaa|aaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)+$")
+        self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
+
+    def test_forty_unanchored_stars_end_at_once_and_are_safe(self):
+        self.assertSafe("(?:a|b)*" * 40)
+
+    def test_running_out_of_work_says_whether_pumps_were_kept(self):
+        result = analyse(r"^(a|b)+$", work_limit=0)
+        self.assertTrue(any("no pump was found" in note for note in result.notes))
 
 
 class BenchRegressionTest(EngineCase):

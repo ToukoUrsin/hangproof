@@ -74,16 +74,18 @@ class RewriteLiteralTest(unittest.TestCase):
         self.assertIsNone(diff.rewrite_literal("name", "x"))
 
 
-def verified(site, pattern: str) -> Result:
-    """A stand-in check result: a measured hang with a verified rewrite."""
+def verified(site, pattern: str, verified_for=("match",)) -> Result:
+    """A stand-in check result: a measured hang with a rewrite verified for verified_for."""
     return Result(site.pattern, site.flags, site.modes[0], Verdict.HANGS_PROVEN,
-                  fix=Fix(pattern, "atomic group", 0.0001, 500, 0, residual="safe"))
+                  fix=Fix(pattern, "atomic group", 0.0001, 500, 0, residual="safe",
+                          verified_for=verified_for))
 
 
 class PlanTest(unittest.TestCase):
     REWRITES = {"^(a+)+$": "^(?>a+)+$", "^(b\\d+)+$": "^(?>b\\d+)+$", "^(c+)+$": "^(?>c+)+$",
                 "^(['x]+)+$": "^(?>['x\"]+)+$", "^(d+)+$": "^(?>d+)+$", "^(e+)+$": "^(?>e+)+$",
-                "^(g+)+$": "^(?>g+)+$", "^(k+)+$": "^(?>k+)+$"}
+                "^(g+)+$": "^(?>g+)+$", "^(k+)+$": "^(?>k+)+$", r"\d+\.\d\d": r"\d++\.\d\d",
+                "^(s+)+$": "^(?>s+)+$", "^(p+)+$": "^(?>p+)+$"}
 
     def setUp(self):
         self.found = scan(str(APP))
@@ -96,19 +98,32 @@ class PlanTest(unittest.TestCase):
 
     def test_each_quoting_style_is_rewritten_in_place(self):
         patched = apply_unified_diff(APP.read_text(), self.patch).splitlines()
-        self.assertEqual(patched[3], 'RAW = re.compile(r"^(?>a+)+$")')
-        self.assertEqual(patched[4], 'PLAIN = re.compile("^(?>b\\\\d+)+$")')
-        self.assertEqual(patched[5], "TRIPLE = re.compile(r'''^(?>c+)+$''')")
-        self.assertEqual(patched[6], 'QUOTES = re.compile("^(?>[\'x\\"]+)+$")')
+        self.assertEqual(patched[3], '_RAW = re.compile(r"^(?>a+)+$")')
+        self.assertEqual(patched[4], '_PLAIN = re.compile("^(?>b\\\\d+)+$")')
+        self.assertEqual(patched[5], "_TRIPLE = re.compile(r'''^(?>c+)+$''')")
+        self.assertEqual(patched[6], '_QUOTES = re.compile("^(?>[\'x\\"]+)+$")')
         self.assertEqual(patched[7:], APP.read_text().splitlines()[7:])
 
     def test_what_cannot_be_rewritten_exactly_is_left_alone_with_a_reason(self):
         self.assertEqual(self.outcome(8).reason,
                          "the pattern is split over several adjacent literals")
         self.assertEqual(self.outcome(9).reason, "the pattern is an f-string")
-        self.assertIn("comes from a name", self.outcome(16).reason)
-        self.assertIn("several call modes", self.outcome(11).reason)
+        self.assertIn("comes from a name", self.outcome(19).reason)
         self.assertEqual(sum(outcome.rewritten for outcome in self.outcomes), 4)
+
+    def test_a_fix_checked_only_for_one_search_does_not_replace_other_uses(self):
+        self.assertEqual(self.outcome(12).reason, "fix not checked for .findall")
+        self.assertEqual(self.outcome(13).reason, "fix not checked for .match with pos")
+        self.assertEqual(self.outcome(11).reason, "fix not checked for an untraced use")
+        # A public module name may be called with anything from another module.
+        self.assertEqual(self.outcome(14).reason, "fix not checked for an untraced use")
+
+    def test_a_findall_site_is_rewritten_once_the_fix_is_checked_for_finditer(self):
+        price = next(site for site in self.found.sites if site.line == 12)
+        patch, outcomes = diff.plan(str(APP), [(price, verified(price, r"\d++\.\d\d",
+                                                                 ("search", "finditer")))])
+        self.assertTrue(outcomes[0].rewritten, outcomes[0].reason)
+        self.assertIn('+_PRICE = re.compile(r"\\d++\\.\\d\\d")', patch)
 
     def test_the_patched_file_reads_back_the_verified_patterns(self):
         with tempfile.TemporaryDirectory() as work:
@@ -141,8 +156,8 @@ class PlanTest(unittest.TestCase):
 class DiffCommandTest(unittest.TestCase):
     """The real pipeline end to end: scan --diff, apply the diff, scan again."""
 
-    SOURCE = 'import re\n\nWORDS = re.compile(r"^(a+)+$")\n\n\ndef words(text):\n' \
-             '    return WORDS.match(text)\n'
+    SOURCE = 'import re\n\n_WORDS = re.compile(r"^(a+)+$")\n\n\ndef words(text):\n' \
+             '    return _WORDS.match(text)\n'
 
     def run_hangproof(self, cwd: str, *args: str) -> subprocess.CompletedProcess:
         env = dict(os.environ, PYTHONPATH=str(REPO_ROOT), NO_COLOR="1")

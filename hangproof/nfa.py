@@ -39,6 +39,7 @@ TOP_SCOPE = 0                # the scope of the whole pattern
 REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
 REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
 MAX_POSITIONS = 20_000
+MAX_UNROLLED = 256           # positions a bounded repeat may unroll into before it is a loop
 MAX_EDGES = 200_000
 LOOKAROUND_KINDS = ("lookahead", "lookbehind")
 SEARCH_SCAN = "re.search retrying at every start position"
@@ -134,6 +135,7 @@ class NFA:
     exact: bool                  # simulation decides membership exactly (no approximation was made)
     history: int                 # characters a lookbehind reads (0: no lookbehind)
     assertions: bool             # some path crosses an assertion (else counting runs is exact)
+    conditional: frozenset[int]  # positions inside a conditional (?(1)...): no pump crosses them
     notes: tuple[str, ...]
 
     def __post_init__(self) -> None:
@@ -248,6 +250,24 @@ def build(parsed: Parsed, search: bool, budget: Budget) -> NFA:
     return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only)
 
 
+def _unrolled_size(node) -> int:
+    """Positions node takes once its bounded repeats are unrolled (an
+    unbounded repeat counts once: it becomes a loop)."""
+    if isinstance(node, Char):
+        return 1
+    if isinstance(node, (Seq, Alt)):
+        return sum(_unrolled_size(part) for part in (node.parts if isinstance(node, Seq)
+                                                     else node.options))
+    if isinstance(node, (Group, Atomic, Look)):
+        return _unrolled_size(node.body)
+    if isinstance(node, Repeat):
+        copies = max(node.lo, 1) if node.hi is None else min(node.hi, REPEAT_EXPANSION_LIMIT)
+        return copies * _unrolled_size(node.body)
+    if isinstance(node, Conditional):
+        return sum(_unrolled_size(branch) for branch in (node.yes, node.no) if branch is not None)
+    return 0
+
+
 @dataclass
 class _Fragment:
     """Glushkov sets of a sub-pattern: positions that can come first and last
@@ -302,6 +322,7 @@ class _Builder:
         self.masks: dict[CharSet, int] = {}
         self.exact = True
         self.history = 0
+        self.conditional: set[int] = set()
         self._position(0, "", ())
 
     def _position(self, mask: int, text: str, loops: tuple[str, ...]) -> int:
@@ -360,9 +381,18 @@ class _Builder:
             self.exact = False
             return _Fragment({}, {}, gated(syntax.UNKNOWN))
         if isinstance(node, Conditional):
-            self.exact = False   # both branches are allowed: a superset of what can match
-            return self.fragment(Alt((node.yes, Seq(()) if node.no is None else node.no)))
+            return self._conditional(node)
         raise TypeError(f"unexpected node {node!r}")
+
+    def _conditional(self, node: Conditional) -> _Fragment:
+        """Both branches are allowed (a superset of what can match), and every
+        position created inside is marked: which branch runs depends on the
+        input, so no pump may pass through them."""
+        self.exact = False
+        first = len(self.positions)
+        fragment = self.fragment(Alt((node.yes, Seq(()) if node.no is None else node.no)))
+        self.conditional.update(range(first, len(self.positions)))
+        return fragment
 
     def _sequence(self, fragments: list[_Fragment]) -> _Fragment:
         result = _Fragment({}, {}, FREE)
@@ -386,7 +416,8 @@ class _Builder:
         if node.kind == "possessive":   # x*+ is exactly (?>x*)
             return self._atomic(Repeat(node.body, node.lo, node.hi, "greedy"), render(node))
         lo = node.lo
-        if lo > REQUIRED_COPIES_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT:
+        too_large = node.hi is not None and node.hi * _unrolled_size(node.body) > MAX_UNROLLED
+        if lo > REQUIRED_COPIES_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT or too_large:
             self.exact = False
         if lo > REQUIRED_COPIES_LIMIT:
             # Required copies are kept up to a high limit because attack prefixes
@@ -394,10 +425,11 @@ class _Builder:
             self._note(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required repetitions "
                        f"are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies hide no loop)")
             lo = REQUIRED_COPIES_LIMIT
-        if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT:
+        if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT or too_large:
             if node.hi is not None:
-                self._note(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT} are analysed as "
-                           f"unbounded, so a pump may stop growing after {node.hi} repetitions")
+                self._note(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a body too "
+                           f"large to unroll {node.hi} times, are analysed as unbounded, so a "
+                           f"pump may stop growing after {node.hi} repetitions")
             return self._unbounded(node, lo)
         return self._bounded(node.body, lo, node.hi)
 
@@ -498,7 +530,8 @@ class _Builder:
         return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
                    self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
                    self.exact and not self._uses_unknown_gates(final), self.history,
-                   any(p.gates for p in self._all_paths(final)), tuple(self.notes))
+                   any(p.gates for p in self._all_paths(final)), frozenset(self.conditional),
+                   tuple(self.notes))
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()

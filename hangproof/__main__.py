@@ -57,13 +57,27 @@ CLOUDFLARE_2019 = (r"""(?:(?:\"|'|\]|\}|\\|\d|"""
                    r"""(?:nan|infinity|true|false|null|undefined|symbol|math)"""
                    r"""|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))""")
 
+# The trim regex behind Stack Overflow's outage of 20 July 2016, as the post-mortem
+# gives it: https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016
+STACKOVERFLOW_2016 = r"^[\s\u200c]+|[\s\u200c]+$"
+
 DEMOS = {
     "cloudflare": ("Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles "
                    "HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went "
                    "down for 27 minutes. "
                    "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
                    CLOUDFLARE_2019),
+    "stackoverflow": ("Stack Overflow, 20 July 2016: a post with roughly 20,000 consecutive "
+                      "whitespace characters on a comment line made this trim regex backtrack; "
+                      "the outage lasted 34 minutes. "
+                      "https://stackstatus.tumblr.com/post/147710624694/"
+                      "outage-postmortem-july-20-2016",
+                      STACKOVERFLOW_2016),
 }
+
+
+# Options of check that take a value: a dash right after one is that value.
+_CHECK_OPTIONS_WITH_VALUES = ("--mode", "--flags", "--budget")
 
 
 class UsageError(Exception):
@@ -118,19 +132,23 @@ def _single_quoted(text: str) -> str:
 
 
 def _dash_pattern(argv: list[str]) -> str | None:
-    """The argument after "check" that looks like a pattern argparse took for an option.
+    """The argument after "check" in PATTERN's place that argparse took for an option.
 
     Every option of check is long (--mode, --flags, ...), so a single-dash
-    argument other than -h and the stdin marker - can only be a pattern.
+    argument can only be a pattern, unless it is the value of the option
+    before it (--budget -1) or comes after the pattern (an unknown option).
     """
     if "check" not in argv:
         return None
-    for argument in argv[argv.index("check") + 1:]:
+    arguments = argv[argv.index("check") + 1:]
+    for index, argument in enumerate(arguments):
         if argument == "--":
             return None
-        is_option = argument.startswith("--") or argument in ("-", "-h")
-        if argument.startswith("-") and not is_option:
-            return argument
+        if index and arguments[index - 1] in _CHECK_OPTIONS_WITH_VALUES:
+            continue
+        if argument.startswith("--") or argument == "-h":
+            continue
+        return argument if argument.startswith("-") and argument != "-" else None
     return None
 
 
