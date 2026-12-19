@@ -317,6 +317,17 @@ class AtomicRewritesTest(unittest.TestCase):
         self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
                          [r"(?>(a+)b)+"])
 
+    def test_atomic_steps_say_tested_not_proven(self):
+        tree = parse_tree(r"^(\w+\s?)*$", 0)
+        (step,) = atomic_rewrites(tree)[0].steps
+        self.assertFalse(step.exact)
+        self.assertTrue(step.reason.startswith("tested, not proven"))
+
+    def test_a_body_with_a_lazy_repeat_is_left_alone(self):
+        # The atomic group would commit to c?? taking nothing, which the c
+        # after the loop may need it to take (found by the differential fuzzer).
+        self.assertEqual(atomic_rewrites(parse_tree(r"(?:\dc??){0,2}c", 0)), [])
+
     def test_repeats_inside_lookarounds_are_left_alone(self):
         # An atomic group there changes what the lookaround accepts, and a
         # random sample rarely shows it (found by the differential fuzzer).
@@ -582,6 +593,12 @@ class SuggestTest(unittest.TestCase):
         self.assertIsNotNone(fix)
         self.assertFalse(fix.verified)
         self.assertIn("gave no answer", fix.how)
+
+    def test_a_tested_not_proven_rewrite_needs_three_times_the_evidence(self):
+        fix = suggest(r"^(\w+\s?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertIn("tested, not proven", fix.how)
+        self.assertGreaterEqual(fix.agreed, 6_000)
 
     def test_meaning_changing_rewrite_is_never_called_verified(self):
         for pattern, flags, mode, (prefix, repeated, suffix) in DISAGREEING:

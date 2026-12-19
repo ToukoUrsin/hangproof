@@ -833,6 +833,34 @@ class JudgeRoundTwoTest(EngineCase):
         self.assertTrue(any("no pump was found" in note for note in result.notes))
 
 
+class FuzzRoundTwoTest(EngineCase):
+    """Second differential fuzz (bench/fuzz.py), each named after its rule."""
+
+    def test_a_lookahead_loop_rereads_the_run_at_every_start(self):
+        result = self.assertPolynomial(r"(?=b+\W)", 2)
+        self.assertAttackGrows(r"(?=b+\W)", 0, "search", result.pumps[0])
+
+    def test_a_lookahead_is_not_decided_by_text_that_is_not_there_yet(self):
+        # a sentinel after the known text once satisfied \W and made the
+        # search look as if it always succeeded at the first start
+        self.assertPolynomial(r"(?=b+b\W|a(?<=a))", 2, flags=re.DOTALL)
+
+    def test_an_unreachable_cycle_does_not_hide_a_reachable_one(self):
+        # the cycle through the dot needs an "a" before it; the b{0,2} one does not
+        for pattern in (r"(b{0,2}|(?<=a).)*", r"([^a]{0,2}|(?<!b)(?<=a).)*?"):
+            with self.subTest(pattern=pattern):
+                result = self.assertExponential(pattern, mode="fullmatch")
+                self.assertAttackGrows(pattern, 0, "fullmatch", result.pumps[0])
+
+    def test_a_cycle_whose_word_the_assertions_block_does_not_hide_another(self):
+        self.assertExponential(r"(?:c{0,2}+((\B|c)(\sa)*+)+b){2,}?\d", mode="fullmatch")
+
+    def test_a_lookahead_inside_an_atomic_loop_rescans_at_every_round(self):
+        pattern = r"a(?>a(?=a[a-c]+b))+"
+        result = self.assertPolynomial(pattern, 2, mode="match")
+        self.assertAttackGrows(pattern, 0, "match", result.pumps[0])
+
+
 class BenchRegressionTest(EngineCase):
     """Regexes the development benchmark (data/regexes.json) caught hangproof
     calling clear, or flagging with an attack too weak to hang, while another

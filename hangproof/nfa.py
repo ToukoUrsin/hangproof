@@ -136,55 +136,65 @@ class NFA:
                 if inner.kind == LOOKAHEAD and s != scope and inner.path[:len(path)] == path
                 and all(self.scopes[t].kind != LOOKBEHIND for t in inner.path[len(path):])]
 
-    def parses(self, paths: Paths, subject: str, index: int,
-               future_known: bool = True) -> int:
+    def parses(self, paths: Paths, subject: str, index: int, known: int | None = None,
+               undecided: bool = False) -> int:
         """How many of paths get past their assertions at index of subject.
-        With future_known False, subject ends where the text is not known yet,
-        and lookaheads, which would need to read on, are assumed to pass."""
+
+        known, when given, is how much of subject is real text: what follows
+        is not chosen yet. A lookahead that would have to read past it is
+        undecided, and counts as the undecided argument says: True to keep
+        every way that might pass (a prefix being built), False to count only
+        what surely passes (deciding that a match surely succeeds)."""
         if not paths.gates:
             return paths.count
-        return paths.passing(lambda gate: self.holds(gate, subject, index, future_known))
+        return paths.passing(lambda gate: self.holds(gate, subject, index, known, undecided))
 
-    def holds(self, gate, subject: str, index: int, future_known: bool = True) -> bool:
-        """Exact meaning of an assertion at index of subject; lookarounds are
-        evaluated by running their body (cached: the same question comes back
-        for every run that reaches the index)."""
+    def holds(self, gate, subject: str, index: int, known: int | None = None,
+              undecided: bool = False) -> bool:
+        """Exact meaning of an assertion at index of subject (see parses for
+        known and undecided); lookarounds are evaluated by running their body
+        (cached: the same question comes back for every run at the index)."""
         if not isinstance(gate, LookGate):
             return syntax.gate_holds(gate, subject, index, self.ascii_only)
-        if gate.ahead and not future_known:
-            return True
-        key = (gate, subject, index)
+        key = (gate, subject, index, known, undecided)
         if key not in self._lookaround_results:
             start = index if gate.ahead else index - gate.width
             matched = start >= 0 and self._body_matches(
-                gate.scope, subject, start, None if gate.ahead else index)
-            self._lookaround_results[key] = matched != gate.negative
+                gate.scope, subject, start, None if gate.ahead else index, known, undecided)
+            self._lookaround_results[key] = (undecided if matched is None
+                                             else matched != gate.negative)
         return self._lookaround_results[key]
 
-    def _body_matches(self, scope: int, subject: str, start: int, end: int | None) -> bool:
+    def _body_matches(self, scope: int, subject: str, start: int, end: int | None,
+                      known: int | None, undecided: bool) -> bool | None:
         """Does the body of a lookaround match subject from start (to exactly end,
-        for a lookbehind; to anywhere, for a lookahead)? A set-of-positions
+        for a lookbehind; to anywhere, for a lookahead)? None when it would
+        have to read past the known text to tell. A set-of-positions
         simulation, linear in the text, so evaluating it cannot hang either."""
+        def passes(paths, at):
+            return self.parses(paths, subject, at, known, undecided)
+
+        limit = len(subject) if known is None else known
         empty = self.scope_empty[scope]
-        if empty is not None and end in (None, start) and self.parses(empty, subject, start):
+        if empty is not None and end in (None, start) and passes(empty, start):
             return True
-        if start >= len(subject):
-            return False
+        if start >= limit:
+            return None if known is not None else False
         bit = self.bit(subject[start])
         states = {y for y, paths in self.scope_entry[scope].items()
-                  if self.positions[y].mask & bit and self.parses(paths, subject, start)}
+                  if self.positions[y].mask & bit and passes(paths, start)}
         exits = self.scope_exit[scope]
-        for index in range(start + 1, len(subject) + 1):
+        for index in range(start + 1, limit + 1):
             if not states or (end is not None and index > end):
                 return False
-            if end in (None, index) and any(
-                    x in exits and self.parses(exits[x], subject, index) for x in states):
+            if end in (None, index) and any(x in exits and passes(exits[x], index)
+                                            for x in states):
                 return True
-            if index == len(subject):
-                return False
+            if index == limit:
+                return None if known is not None else False
             bit = self.bit(subject[index])
             states = {y for x in states for y, paths in self._body_edges(scope, x)
-                      if self.positions[y].mask & bit and self.parses(paths, subject, index)}
+                      if self.positions[y].mask & bit and passes(paths, index)}
         return False
 
     def _body_edges(self, scope: int, x: int) -> list[tuple[int, Paths]]:

@@ -279,7 +279,9 @@ class AttackBuilder:
             self.budget.spend(1 + len(candidates))
             for ch in candidates:
                 text = context + ch
-                if self.automaton.parses(paths, text, len(context), future_known=False):
+                # what follows is not chosen yet: a lookahead that needs it may pass
+                if self.automaton.parses(paths, text, len(context), known=len(text),
+                                         undecided=True):
                     yield y, text[-self.context_chars:]
 
     @staticmethod
@@ -492,15 +494,18 @@ class AttackBuilder:
 
     def _run(self, view: View, states: set[int], subject: str, start: int, stop: int,
              anywhere: bool, last_start: int | None = None) -> set[int] | None:
-        """Simulate subject[start:stop]: the positions alive at stop, or None if a
-        run succeeded at an index before stop (when anywhere allows that)."""
+        r"""Simulate subject[start:stop]: the positions alive at stop, or None if a
+        run surely succeeded at an index before stop (when anywhere allows that).
+        Anything after stop is a sentinel for $ and \Z, not text: a lookahead
+        that would need it is undecided, and what is undecided does not pass."""
+        known = stop if stop < len(subject) else None
         for index in range(start, stop):
             self.budget.check()
-            if anywhere and view.accepts(states, subject, index):
+            if anywhere and view.accepts(states, subject, index, known):
                 return None
             if not states:
                 return states
-            states = view.step(states, subject, index)
+            states = view.step(states, subject, index, known)
             if last_start is not None and index >= last_start:
                 states.discard(self.automaton.search_scan)
         return states

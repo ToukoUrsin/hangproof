@@ -153,11 +153,19 @@ class FuzzSliceTest(unittest.TestCase):
 class FoundByFuzzingTest(unittest.TestCase):
     """Broken promises the full fuzz found (bench/fuzz.json), kept as tests
     until the analysis or the fixer is corrected. Times are CPython 3.12.3 on
-    the 2-vCPU sandbox, each the faster of two runs in a fresh interpreter."""
+    the E2B sandbox, each run in a fresh interpreter by bench.measure."""
 
     def assertNotSafe(self, pattern, flags, mode):
         result = check(pattern, flags, mode, prove=False, fix=False)
         self.assertNotEqual(result.verdict, Verdict.SAFE, f"{pattern!r} under re.{mode}")
+
+    def assertVerifiedFixAgreesOn(self, pattern, flags, mode, text):
+        """If check() calls its rewrite verified, the rewrite answers text as the original does."""
+        fix = check(pattern, flags, mode, prove=False, fix=True).fix
+        if fix is not None and fix.verified:
+            old = getattr(re.compile(pattern, flags), mode)(text)
+            new = getattr(re.compile(fix.pattern, flags), mode)(text)
+            self.assertEqual(old and old.regs, new and new.regs, f"verified rewrite {fix.pattern!r}")
 
     def test_a_branch_that_cannot_start_does_not_hide_a_quadratic_scan(self):
         # re.search on "c" * 20,000: 1.84 s ("c" * 10,000: 0.46 s), and
@@ -178,6 +186,7 @@ class FoundByFuzzingTest(unittest.TestCase):
         # cubic. Fuzz case 231 as generated.
         self.assertNotSafe(r"(?>((?>c{2,}a|\B^).|a[ab](?!a|c{2}a(?<!b))|([bc]c{2,}[a-c]|c+(?<=a)b+?)?+)?"
                            r"\d(?:(\ba*|\w{2,}){1,3}c{1,3}))\b", 0, "fullmatch")
+
     def test_a_lookahead_that_scans_to_the_end_costs_linear_time_at_every_start(self):
         # Fuzz case 837. re.search on "a" + "b" * n: 0.091 s at 10,000 and
         # 0.363 s at 20,000 (x4.0). At every start (?=[ab]*) reads the rest
@@ -195,11 +204,52 @@ class FoundByFuzzingTest(unittest.TestCase):
         # Fuzz case 312: the atomic group stops the lookahead's repeat from
         # giving back what b{2} needs, so on "abbbbabb" the original matches
         # (regs ((0, 2), (1, 2), (1, 6))) and the suggested rewrite does not.
-        pattern = r"\b\w(a{1,3}+[bc]|(?=b$|\d[a-c]a|([bc]{2}b{1,3}+|[ab]{2}[bc][^a]\w)+b{2})[^a])"
-        fix = check(pattern, 0, "search", prove=False, fix=True).fix
-        if fix is not None and fix.verified:
-            old, new = re.search(pattern, "abbbbabb"), re.search(fix.pattern, "abbbbabb")
-            self.assertEqual(old and old.regs, new and new.regs, f"verified rewrite {fix.pattern!r}")
+        self.assertVerifiedFixAgreesOn(
+            r"\b\w(a{1,3}+[bc]|(?=b$|\d[a-c]a|([bc]{2}b{1,3}+|[ab]{2}[bc][^a]\w)+b{2})[^a])",
+            0, "search", "abbbbabb")
+
+    def test_a_positive_lookahead_with_a_loop_costs_linear_time_at_every_start(self):
+        # Fuzz case 2997 is (?=b+b\W|a(?<=a)) under DOTALL; reduced: re.search
+        # on "b" * n takes 0.465 s at 10,000 and 1.688 s at 20,000 (x3.6):
+        # b+ reads the rest of the run at every start before \W fails.
+        self.assertNotSafe(r"(?=b+\W)", 0, "search")
+        self.assertNotSafe(r"(?=b+b\W|a(?<=a))", re.S, "search")
+
+    def test_a_lookbehind_alternative_does_not_hide_an_exponential_loop(self):
+        # Fuzz case 4422 is ([^a]{0,2}|(?<!b)(?<=a).)*? under fullmatch;
+        # reduced: (b{0,2}|(?<=a).)* runs past 3 s on "b" * 2,500 + "a", while
+        # ([^a]{0,2})* alone is flagged exponential.
+        self.assertNotSafe(r"(b{0,2}|(?<=a).)*", 0, "fullmatch")
+        self.assertNotSafe(r"([^a]{0,2}|(?<!b)(?<=a).)*?", 0, "fullmatch")
+
+    def test_a_possessive_prefix_does_not_hide_nested_loops(self):
+        # Reduced from fuzz case 1671: re.fullmatch on "cb" * 1,250 runs past 3 s.
+        self.assertNotSafe(r"(?:c{0,2}+((\B|c)(\sa)*+)+b){2,}?\d", 0, "fullmatch")
+
+    def test_a_rewrite_whose_lookahead_scans_on_is_not_called_safe(self):
+        # Fuzz case 2712: the fix's residual is "safe", yet re.match on
+        # "b" + "a" * n + "b" takes 0.091 s at 10,000 and 0.386 s at 20,000
+        # (x4.2): each round of (?>a(?=a[a-c]+b))+ reads to the end of the run.
+        self.assertNotSafe(r"b(?:(?<!b)\d{0,2}(?:\b(?:a*?|a)[ab]{1,3}c+)*|a(?>a(?=a[a-c]+b))+)",
+                           0, "match")
+
+    def test_an_atomic_lazy_optional_is_not_called_equivalent(self):
+        # Fuzz case 1105: (?:\dc??){0,2} -> (?>\dc??){0,2} commits to the
+        # lazy choice; on "cb\u0663ccc" re.search gives regs ((0, 5), (-1, -1))
+        # for the original and no match for the rewrite.
+        self.assertVerifiedFixAgreesOn(
+            r"a{0,2}(?:bc[bc]{2,}+(?<=a)|(?=(?<!b)|c\B.{2,}^|\w{2,}(?<!b)(?<!b))c)(?:b(?:([a-c]){2,}+ba"
+            r"|(?:\dc??){0,2})??(?!(?>[ab]{2,}+\w??|(?<!b)a{2})+?$(?>\Wc\s)|[^a](?(1)[^a]{2}[a-c]"
+            r"|\s{2}[ab])|[^a]\B[a-c]{2,}?)).", 0, "search", "cb\u0663ccc")
+
+    def test_an_atomic_repeat_body_ending_in_a_counted_digit_run_is_not_called_equivalent(self):
+        # Fuzz case 3530 (DOTALL, fullmatch): the rewrite makes each round of
+        # (?:\s\d{1,3}|...){2,} atomic; on the text below the original gives
+        # regs ((0, 11), (0, 5)) and the rewrite no match.
+        self.assertVerifiedFixAgreesOn(
+            r"((?>b[ab]*c|[a-c])a++(?>a$){2,}+|(?:(?<!b)(?:\W{1,3}c|c\Z|\bb)[a-c]c){1,3}[bc]){1,3}"
+            r"(?>(?:\s\d{1,3}|(?!bcc\Z|$)c*+a?[^a]){2,}c{2,})(?!\1\w{2,}+)",
+            re.S, "fullmatch", "\U0001F600cccc\x85\u0663\u0663ccc")
 
 
 def _fingerprints_in_child(cases, hash_seed: str) -> list[str]:

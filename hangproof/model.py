@@ -53,12 +53,15 @@ class Proof:
 @dataclass(frozen=True)
 class FixStep:
     """One change a rewrite made: the rule, the part of the pattern it changed,
-    what that part became, and why the change keeps meaning (empty for the
-    atomic group, which rests on the differential test alone)."""
+    what that part became, and why the change keeps meaning (or, for the
+    atomic group, that it rests on the differential test alone)."""
     rule: str
     before: str
     after: str
     reason: str = ""
+    # True when the rule's proof shows meaning is kept; False when only the
+    # differential test vouches for it ("tested, not proven").
+    exact: bool = True
 
 
 @dataclass(frozen=True)

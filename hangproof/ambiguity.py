@@ -68,6 +68,8 @@ MAX_LINK_CANDIDATES = 8        # position pairs tried per pair of loops
 MAX_CHAIN_WORDS = 12           # link words whose chains are compared
 MAX_CONFIRMED_CHAINS = 4       # confirmed polynomial chains ranked against each other
 MAX_PUMPS = 8                  # pumps reported; the proof measures the first few only
+MAX_CYCLES_TRIED = 8           # cycles of one component confirmed before giving up on it
+CYCLE_DETOURS = 2              # off-diagonal pairs tried as the turning point of a cycle
 EDA_SHARE = 0.5             # part of the work limit the exponential search may use
 QUICK_WORD_LENGTH = 2       # link words tried run by run before the triple product
 NEAREST_LOOPS = 6           # successor loops each loop is linked with
@@ -286,19 +288,31 @@ class _PumpFinder:
             graph = {state: [step for step in steps if step.state in graph]
                      for state, steps in graph.items()}
         cycles = self._without_dead_ends(view, graph)
-        for members in components(cycles, lambda s: [n for _, n, _ in cycles[s]], self.budget):
+        for members in components(cycles, lambda s: [step.state for step in cycles[s]], self.budget):
             if len(self.pumps) >= MAX_PUMPS:
                 break
             self.budget.check()
-            cycle = self._eda_cycle(cycles, set(members))
-            # a cycle inside a lookahead body is reported by that body's own view
-            if cycle is not None and cycle.position in view.own:
-                found = self.attacks.confirm(view, EXPONENTIAL, None, cycle.position,
-                                             cycle.letters,
-                                             self._loop_text(view, cycle.position))
-                if found is not None:
-                    self._keep(view, found)
+            self._confirm_a_cycle(view, cycles, set(members))
         return graph, complete
+
+    def _confirm_a_cycle(self, view: View, graph: dict, members: set) -> None:
+        """Keep the first of the component's cycles that survives the checks.
+        One component can hold several: through a position no string reaches
+        ((b{0,2}|(?<=a).)* through the dot), or one whose word the assertions
+        block, next to one that hangs; trying only the first missed those."""
+        tried = 0
+        for cycle in self._eda_cycles(graph, members):
+            # a cycle inside a lookahead body is reported by that body's own view
+            if cycle.position not in view.own:
+                continue
+            if tried == MAX_CYCLES_TRIED:
+                return
+            tried += 1
+            found = self.attacks.confirm(view, EXPONENTIAL, None, cycle.position, cycle.letters,
+                                         self._loop_text(view, cycle.position))
+            if found is not None:
+                self._keep(view, found)
+                return
 
     @staticmethod
     def _worth_exploring(view: View, state: tuple, step: tuple) -> bool:
@@ -322,27 +336,26 @@ class _PumpFinder:
         return {state: [step for step in steps if live(step.state)]
                 for state, steps in graph.items() if live(state)}
 
-    def _eda_cycle(self, graph: dict, members: set) -> Cycle | None:
-        """A position and a word that leads from it back to it along two
-        different paths."""
-        diagonal = [s for s in members if s[0] == s[1]]
-        if not diagonal:
-            return None
+    def _eda_cycles(self, graph: dict, members: set):
+        """Positions with a word that leads from each back to it along two
+        different paths: through an edge with two parses, or apart and back
+        together. Generated lazily, since each costs two path searches."""
+        diagonal = sorted(s for s in members if s[0] == s[1])
+        apart = sorted(s for s in members if s[0] != s[1])
 
         def inside(state):
-            return ((mask, nxt) for mask, nxt, _ in graph[state] if nxt in members)
+            return ((step.mask, step.state) for step in graph[state] if step.state in members)
 
         def path(source, goal):
             return shortest_path(source, goal, inside, len(members) + 1, self.budget)
 
         for state in diagonal:
-            for mask, nxt, twin in graph[state]:
-                if twin and nxt in members:
-                    return Cycle(state[0], (mask,) + path(nxt, state))
-        apart = next((s for s in members if s[0] != s[1]), None)
-        if apart is None:
-            return None
-        return Cycle(diagonal[0][0], path(diagonal[0], apart) + path(apart, diagonal[0]))
+            for step in graph[state]:
+                if step.twin and step.state in members:
+                    yield Cycle(state[0], (step.mask,) + path(step.state, state))
+        for state in diagonal:
+            for other in apart[:CYCLE_DETOURS]:
+                yield Cycle(state[0], path(state, other) + path(other, state))
 
     # IDA
 

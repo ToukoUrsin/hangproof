@@ -45,6 +45,10 @@ UNANSWERED_SHARE_ALLOWED = 0.1
 ORIGINAL_TIMEOUTS_ALLOWED = 20
 # Fewer decided strings than this are too little evidence to call a rewrite verified.
 MIN_DECIDED = 2_000
+# A rewrite that only the test vouches for (a step that is tested, not proven)
+# needs this many times the evidence, drawn from a wider sample.
+UNPROVEN_FACTOR = 3
+UNPROVEN_SAMPLES = 8_000
 # Every way the comparison is made, and how a report names a missing one.
 CALL_SHAPES = ("search", "match", "fullmatch", "finditer", "search_from")
 SHAPE_WORDS = {"search": "re.search", "match": "re.match", "fullmatch": "re.fullmatch",
@@ -114,14 +118,14 @@ class _Tally:
         else:
             self.differing.append((text, old, new))
 
-    def shortfall(self) -> str | None:
+    def shortfall(self, minimum: int) -> str | None:
         """Why the agreement is too little evidence, or None when it is enough."""
         if self.unanswered > UNANSWERED_SHARE_ALLOWED * self.total:
             return (f"the original gave no answer within {SAMPLE_TIMEOUT_S:g} s on "
                     f"{self.unanswered} of {self.total} test strings, so only {self.agreed} "
                     "could be compared")
-        if self.agreed < MIN_DECIDED:
-            return f"checked on {self.agreed:,} strings (below the {MIN_DECIDED:,} minimum)"
+        if self.agreed < minimum:
+            return f"checked on {self.agreed:,} strings (below the {minimum:,} minimum)"
         return None
 
     def counterexample(self, same_groups: bool) -> tuple[str, str]:
@@ -160,6 +164,7 @@ class Verifier:
         self._check_time()
         self._groups = re.compile(pattern, flags).groups
         self._old_runs: dict[tuple[str, str], MatchRun] = {}
+        self._wide: list[str] | None = None
 
     def check(self, candidate: str, steps: tuple[FixStep, ...]) -> Fix | None:
         """The candidate's Fix, or None if it fails to compile or an attack is still slow."""
@@ -170,28 +175,43 @@ class Verifier:
         attack_seconds = self._attack_seconds(candidate)
         if attack_seconds is None:
             return None
-        own_count = max(1, self._samples // OWN_SAMPLES_SHARE)
+        exact = all(step.exact for step in steps)
+        minimum = MIN_DECIDED if exact else UNPROVEN_FACTOR * MIN_DECIDED
+        base = self._texts if exact else self._wide_texts()
+        own_count = max(1, len(base) // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
-        texts = list(dict.fromkeys(self._texts + own))
+        texts = list(dict.fromkeys(base + own))
         tally = self._tally(candidate, texts, self._mode, same_groups)
         how = "; ".join(describe_step(step) for step in steps)
         fix = Fix(candidate, how, attack_seconds, tally.agreed, len(tally.differing), steps=steps)
         if tally.differing:
             text, difference = tally.counterexample(same_groups)
             return replace(fix, how=f"{how}; NOT equivalent: {difference}", counterexample=text)
-        shortfall = tally.shortfall()
+        shortfall = tally.shortfall(minimum)
         if shortfall is not None:
             # Too little evidence to vouch for the rewrite: the counts stay
             # the real ones, and the reason makes it unverified.
             return replace(fix, how=f"{how}; not verified: {shortfall}", shortfall=shortfall)
-        shapes = (self._mode,) + tuple(shape for shape in CALL_SHAPES if shape != self._mode
-                                       and self._holds(candidate, texts, shape, same_groups))
+        shapes = (self._mode,) + tuple(
+            shape for shape in CALL_SHAPES
+            if shape != self._mode and self._holds(candidate, texts, shape, same_groups, minimum))
         return replace(fix, how=how + _shapes_note(shapes), verified_for=shapes)
 
-    def _holds(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> bool:
+    def _holds(self, candidate: str, texts: list[str], shape: str, same_groups: bool,
+               minimum: int) -> bool:
         """Whether the rewrite gives the same result as the original when called as shape."""
         tally = self._tally(candidate, texts, shape, same_groups)
-        return not tally.differing and tally.shortfall() is None
+        return not tally.differing and tally.shortfall(minimum) is None
+
+    def _wide_texts(self) -> list[str]:
+        """The original's sample for rewrites that are tested, not proven:
+        UNPROVEN_FACTOR times the usual size, up to UNPROVEN_SAMPLES strings
+        (the seeded sample grows, so the usual texts are its first part)."""
+        if self._wide is None:
+            count = max(self._samples, min(UNPROVEN_FACTOR * self._samples, UNPROVEN_SAMPLES))
+            self._wide = sample(self.pattern, self._flags, count, self._seed, self._pumps)
+            self._check_time()
+        return self._wide
 
     def _tally(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> _Tally:
         """Old and new compared on texts when both are called as shape."""

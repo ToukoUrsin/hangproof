@@ -175,10 +175,14 @@ class View:
     def _consistent(self, state: tuple, picks: list, i: int, edge: Edge) -> bool:
         """Runs standing on one position inside an atomic group read the rest of
         it identically, because the group keeps one parse; they can part only
-        by leaving the group together."""
-        if self.group[state[i]] is None:
+        by leaving the group together. A run that enters a lookahead body is
+        not another parse of the group but the side search the lookahead runs
+        from there ((?>a(?=a[a-c]+b))+ rescans the run at every round), so it
+        may always part."""
+        if self.group[state[i]] is None or edge.target not in self.own:
             return True
         return all(picks[j].target == edge.target or (picks[j].exits and edge.exits)
+                   or picks[j].target not in self.own
                    for j in range(i) if state[j] == state[i])
 
     @staticmethod
@@ -203,15 +207,16 @@ class View:
         return [e for e in self.edges[x] if self.group.get(e.target) == group
                 and e.mask & bit and self.parses(e, subject, index)]
 
-    def step(self, states, subject: str, index: int) -> set[int]:
-        """Exact simulation: positions reachable by reading subject[index]."""
+    def step(self, states, subject: str, index: int, known: int | None = None) -> set[int]:
+        """Exact simulation: positions reachable by reading subject[index]
+        (see NFA.parses for known; what is undecided does not pass)."""
         bit = self.nfa.bit(subject[index])
         self.budget.spend(1 + len(states))
         found = 0
         for x in states:
             found |= self._targets_on(x, bit, live_only=False, plain_only=True)
             for edge in self._gated(x):
-                if edge.mask & bit and self.parses(edge, subject, index):
+                if edge.mask & bit and self.parses(edge, subject, index, known):
                     found |= 1 << edge.target
         return _members(found)
 
@@ -221,11 +226,13 @@ class View:
             self._gated_edges[x] = [edge for edge in self.edges[x] if edge.paths.gates]
         return self._gated_edges[x]
 
-    def parses(self, edge: Edge, subject: str, index: int) -> int:
+    def parses(self, edge: Edge, subject: str, index: int, known: int | None = None) -> int:
         """Parses along edge whose assertions hold at index: never more than the
         view counts (atomic groups keep one), nor than pass their gates."""
-        return min(edge.count, self.nfa.parses(edge.paths, subject, index))
+        return min(edge.count, self.nfa.parses(edge.paths, subject, index, known))
 
-    def accepts(self, states, subject: str, index: int) -> bool:
-        return any(x in self.accepting and self.nfa.parses(self.accepting[x], subject, index)
+    def accepts(self, states, subject: str, index: int, known: int | None = None) -> bool:
+        """Does a run in states surely succeed at index?"""
+        return any(x in self.accepting
+                   and self.nfa.parses(self.accepting[x], subject, index, known)
                    for x in states)
