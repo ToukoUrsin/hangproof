@@ -36,6 +36,9 @@ class Proof:
     curve: tuple[tuple[int, float], ...]       # (input length in chars, seconds)
     proven: bool
     growth: str                                # e.g. "x2.0 per +2 chars" or "~n^3.8"
+    # True when the proving run was killed at the per-run time limit, so its
+    # time is a lower bound and must be reported as "over N s".
+    stopped: bool = False
 
 
 @dataclass(frozen=True)

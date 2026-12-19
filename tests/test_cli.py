@@ -213,13 +213,14 @@ class TextReportTest(unittest.TestCase):
                 self.assertTrue(report.render_text(result).startswith(expected[verdict]))
 
     def test_a_run_stopped_at_the_limit_is_reported_as_a_lower_bound(self):
-        stopped = Proof("re.search", ((131, 0.02), (257, 10.0)), True,
-                        "~n^3.1 (last run killed at the 10 s limit)")
+        stopped = Proof("re.search", ((131, 0.02), (257, 10.0)), True, "~n^3.1", stopped=True)
         text = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=stopped))
         self.assertEqual(text.splitlines()[0], "HANGS: re.search ran for over 10 s (stopped) "
                                                "on a 257-character input (exponential)")
         self.assertNotIn("took", text)
         self.assertIn("      257        >10  <- hang (stopped at the limit)", text)
+        document = report.result_to_json(a_result(Verdict.HANGS_PROVEN, proof=stopped))
+        self.assertTrue(document["proof"]["stopped"])
 
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]

@@ -259,7 +259,7 @@ def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
     growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in below],
                              len(pump.pump), stopped_at)
     return Proof(call=f"re.{mode}", curve=tuple((run.chars, run.seconds) for run in curve),
-                 proven=chosen is not None, growth=growth)
+                 proven=chosen is not None, growth=growth, stopped=stopped_at is not None)
 
 
 def _check_arguments(mode: str, pump: Pump, budget_s: float, cap_chars: int,

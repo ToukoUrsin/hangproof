@@ -160,7 +160,9 @@ function render(r, cachedNote) {
   let headline = "", sub = "";
   if (proven) {
     const last = r.proof.curve[r.proof.curve.length - 1];
-    headline = "A " + last[0].toLocaleString() + "-character string makes " + r.proof.call + " run " + last[1].toFixed(2) + " s.";
+    headline = r.proof.stopped
+      ? "A " + last[0].toLocaleString() + "-character string kept " + r.proof.call + " busy for over " + last[1].toFixed(0) + " s (stopped)."
+      : "A " + last[0].toLocaleString() + "-character string makes " + r.proof.call + " run " + last[1].toFixed(2) + " s.";
     sub = (r.pumps[0].kind === "exponential" ? "Exponential backtracking" : "Polynomial backtracking") + ", " + r.proof.growth + ". Found in " + r.pumps[0].where + ".";
   } else if (r.verdict === "can-hang") {
     headline = "The structure can backtrack " + (r.pumps[0].kind === "exponential" ? "exponentially" : "polynomially") + ", but no run passed the time budget.";
@@ -183,9 +185,12 @@ function render(r, cachedNote) {
   if (r.fix) {
     $("fix").textContent = r.fix.pattern;
     const verified = r.fix.disagreed === 0 && r.fix.agreed > 0;
+    const residual = r.fix.residual === "safe"
+      ? " A fresh analysis of the fix finds no catastrophic backtracking."
+      : r.fix.residual ? " Still left: " + r.fix.residual.split(":")[0] + "." : "";
     $("fixline").textContent = verified
-      ? r.fix.how + ". The attack string now takes " + (r.fix.attack_seconds_after * 1000).toFixed(2) + " ms, and the fix agrees with the original on all " + r.fix.agreed.toLocaleString() + " generated test strings."
-      : "Candidate only: it disagrees with the original on " + r.fix.disagreed + " of " + (r.fix.agreed + r.fix.disagreed) + " test strings, so it is not a drop-in replacement.";
+      ? "The attack string now takes " + (r.fix.attack_seconds_after * 1000).toFixed(2) + " ms, and the fix agrees with the original on all " + r.fix.agreed.toLocaleString() + " generated test strings." + residual
+      : "Candidate only: it gives a different result from the original on " + (r.fix.counterexample !== null && r.fix.counterexample !== undefined ? pyRepr(r.fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";
   }
   const notes = (r.notes || []).filter(Boolean);
   $("notesBlock").hidden = notes.length === 0 || r.verdict === "invalid";

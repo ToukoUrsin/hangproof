@@ -25,11 +25,6 @@ MAX_PATTERN_DISPLAY_CHARS = 200
 # A fix made of more rewrite steps than this is summarised; JSON keeps every step.
 MAX_FIX_STEPS = 4
 
-# prove.describe_growth ends the growth text with "(last run killed at the N s
-# limit)" when the run that proved the hang was stopped at the per-run limit.
-# Its time is then only a lower bound, and Proof carries no other sign of it.
-_STOPPED_MARKER = "killed at the"
-
 # fix's account of a rewrite: steps joined by "; then ", the changes within one
 # step by "; ", each change written "before -> after"; the verifier appends its
 # verdict, which the report already shows on its own row.
@@ -137,7 +132,8 @@ def result_to_json(result: Result) -> dict:
     verdict      "safe" | "can-hang" | "hangs-proven" | "unsupported" | "invalid"
     pumps        [{kind, degree, prefix, pump, suffix, where}], the attack first
     attack       str | null, Python that reproduces the attack against P
-    proof        null | {call, curve: [[chars, seconds], ...], proven, growth}
+    proof        null | {call, curve: [[chars, seconds], ...], proven, growth, stopped}; stopped
+                 means the last run was killed at the time limit, its seconds a lower bound
     fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified,
                          counterexample (str | null), residual ("safe", a growth, or "")}
     unsupported  [str], constructs that stopped the analysis
@@ -210,7 +206,7 @@ def _headline_parts(result: Result) -> tuple[str, str]:
     growth = _growth_kind(result.pumps[0])
     if result.verdict is Verdict.HANGS_PROVEN:
         chars, seconds = result.proof.curve[-1]
-        if _last_run_stopped(result.proof):
+        if result.proof.stopped:
             timing = f"ran for over {seconds:g} s (stopped)"
         else:
             timing = f"took {seconds:.2f} s"
@@ -260,16 +256,13 @@ def _curve_rows(proof: Proof) -> list[str]:
         rows.append(f"{'...':>9}  ({hidden} shorter inputs not shown)")
     for chars, seconds in shown:
         rows.append(f"{chars:>9,}  {seconds:>9.4f}")
-    if _last_run_stopped(proof):
+    if proof.stopped:
         chars, seconds = shown[-1]
         rows[-1] = f"{chars:>9,}  {'>' + format(seconds, 'g'):>9}  <- hang (stopped at the limit)"
     elif proof.proven:
         rows[-1] += "  <- hang"
     return rows
 
-
-def _last_run_stopped(proof: Proof) -> bool:
-    return bool(proof.curve) and _STOPPED_MARKER in proof.growth
 
 
 def _fix_rows(fix: Fix, width: int) -> list[str]:
@@ -322,6 +315,9 @@ def _rule_and_rest(change: str) -> tuple[str, str]:
 
 
 def _before_arrow(change: str) -> str:
+    # "lazy x stops at the first =: -> y" leaves "-> y" after its rule name: no left side.
+    if change.startswith("-> "):
+        return ""
     return change.split(" -> ")[0].strip()
 
 
@@ -404,7 +400,7 @@ def _proof_to_json(proof: Proof | None) -> dict | None:
     if proof is None:
         return None
     return {"call": proof.call, "curve": [[chars, seconds] for chars, seconds in proof.curve],
-            "proven": proof.proven, "growth": proof.growth}
+            "proven": proof.proven, "growth": proof.growth, "stopped": proof.stopped}
 
 
 def _fix_to_json(fix: Fix | None) -> dict | None:

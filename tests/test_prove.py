@@ -97,6 +97,7 @@ class ProveTest(unittest.TestCase):
     def test_proves_exponential_with_a_measured_run_over_budget(self):
         proof = prove(r"^(a+)+$", 0, "fullmatch", exponential(), budget_s=0.1)
         self.assertTrue(proof.proven)
+        self.assertFalse(proof.stopped, "a completed run proves it")
         self.assertEqual(proof.call, "re.fullmatch")
         chars, seconds = proof.curve[-1]
         self.assertGreater(seconds, 0.1)
@@ -133,6 +134,7 @@ class ProveTest(unittest.TestCase):
         proof = prove(r"^(a+)+$", 0, "fullmatch", exponential(prefix="x" * 10), budget_s=0.1, cap_chars=5)
         self.assertEqual(proof.curve, ())
         self.assertFalse(proof.proven)
+        self.assertFalse(proof.stopped)
 
     def test_runaway_is_killed_at_per_try_timeout_and_counts_as_proof(self):
         # One pump of 48 a's is already hours of backtracking.
@@ -144,6 +146,7 @@ class ProveTest(unittest.TestCase):
         self.assertEqual(proof.curve, ((49, 0.3),))
         # Nothing completed to bisect towards, so the proof rests on the kill and says so.
         self.assertIn("stopped at the 0.3 s limit", proof.growth)
+        self.assertTrue(proof.stopped)
 
     def test_a_jump_past_the_budget_is_bisected_to_a_measured_run(self):
         # Degree 6: doubling the input multiplies the time by about 64, so the
@@ -157,6 +160,7 @@ class ProveTest(unittest.TestCase):
         self.assertGreater(seconds, budget)
         self.assertLessEqual(seconds, OVERSHOOT_FACTOR * budget)
         self.assertNotIn("stopped", proof.growth)
+        self.assertFalse(proof.stopped)
         lengths = [length for length, _ in proof.curve]
         self.assertEqual(lengths, sorted(set(lengths)), "one run per length, shortest first")
 
