@@ -39,7 +39,7 @@ MAX_WALK_CHARS = 2_000
 SMALL_ATTACK_PUMPS = 8
 ATTEMPTS_PER_STRING = 20
 # One attempt in this many joins two walks instead of editing one.
-JOIN_EVERY = 6
+JOIN_EVERY = 10
 
 
 @dataclass(frozen=True)

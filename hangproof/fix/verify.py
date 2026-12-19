@@ -39,6 +39,9 @@ SAMPLE_TIMEOUT_S = 0.1
 # A rewrite is only called verified when the original answered on all but
 # this share of the test strings; otherwise the comparison proves too little.
 UNANSWERED_SHARE_ALLOWED = 0.1
+# After this many timeouts of the original in one batch, its longer test
+# strings are left unanswered: each timeout costs SAMPLE_TIMEOUT_S.
+ORIGINAL_TIMEOUTS_ALLOWED = 20
 # Fewer decided strings than this are too little evidence to call a rewrite verified.
 MIN_DECIDED = 2_000
 # Every way the comparison is made, and how a report names a missing one.
@@ -125,6 +128,10 @@ class _Tally:
         text, old, new = min(self.differing, key=lambda case: len(case[0]))
         return text, (f"on the counterexample the original gives {_describe(old, same_groups)}, "
                       f"the rewrite gives {_describe(new, same_groups)}")
+
+
+# A test string the original was not asked about counts as unanswered.
+_UNANSWERED = MatchRun(0.0, None, timed_out=True)
 
 
 class OutOfTime(Exception):
@@ -281,14 +288,26 @@ class Verifier:
     def _old(self, texts: list[str], shape: str) -> list[MatchRun]:
         """The original's runs as shape, made once per text and shared by all candidates.
 
-        Shortest texts first: the original is slowest on long ones, so when
-        the deadline cuts the batch, the most answers are already in.
+        Shortest texts first, because the original is slowest on long ones:
+        after ORIGINAL_TIMEOUTS_ALLOWED timeouts the longer rest is left
+        unanswered rather than costing SAMPLE_TIMEOUT_S each. In the other
+        call shapes, texts the original could not answer in its own mode are
+        not tried again.
         """
         missing = sorted((text for text in texts if (shape, text) not in self._old_runs), key=len)
-        runs = self._child.run(self.pattern, self._flags, shape, missing, SAMPLE_TIMEOUT_S,
-                               deadline=self._deadline)
+        if shape != self._mode:
+            hopeless = [text for text in missing if self._old_runs[self._mode, text].timed_out]
+            self._old_runs.update(((shape, text), _UNANSWERED) for text in hopeless)
+            missing = [text for text in missing if (shape, text) not in self._old_runs]
+        runs: list[MatchRun] = []
+        timeouts = 0
+        while len(runs) < len(missing) and timeouts < ORIGINAL_TIMEOUTS_ALLOWED:
+            batch = self._run(self.pattern, missing[len(runs):], SAMPLE_TIMEOUT_S,
+                              stop_at_timeout=True, method=shape)
+            runs += batch
+            timeouts += batch[-1].timed_out
+        runs += [_UNANSWERED] * (len(missing) - len(runs))
         self._old_runs.update(((shape, text), run) for text, run in zip(missing, runs))
-        self._check_time()
         return [self._old_runs[shape, text] for text in texts]
 
     def _run(self, pattern: str, texts: list[str], timeout_s: float,
