@@ -127,7 +127,7 @@ def charset_of(op, av, flags: int) -> syntax.CharSet:
 
 @lru_cache(maxsize=4096)
 def _charset(op, av, flags: int) -> syntax.CharSet:
-    return syntax._Converter().charset(op, list(av) if op is C.IN else av, flags)
+    return syntax.charset_of(op, list(av) if op is C.IN else av, flags)
 
 
 def sample_alphabet(tree: Tree) -> tuple[str, ...]:

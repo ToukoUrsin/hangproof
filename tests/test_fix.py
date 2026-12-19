@@ -19,7 +19,7 @@ from hangproof.fix.verify import CALL_SHAPES, Residual, Verifier, describe_resid
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
 from hangproof.model import FixStep, Pump
-from hangproof.prove import ChildMatcher, MatchRun
+from hangproof.prove import MatchRun
 from hangproof.sre_tree import accepts, parse_tree
 
 # Enough strings to find the disagreements below every time, few enough to

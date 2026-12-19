@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from re import _constants as C
 
 from ..model import FixStep
-from ..sre_tree import REPEATS, SINGLE_CHARACTER_OPS, children, with_children
+from ..sre_tree import SINGLE_CHARACTER_OPS, children, with_children
 
 
 @dataclass(frozen=True)

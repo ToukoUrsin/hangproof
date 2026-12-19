@@ -12,7 +12,7 @@ import re
 import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
-from .model import Fix, Proof, Pump, Result, Verdict
+from .model import EXPONENTIAL, Fix, Proof, Pump, Result, Verdict
 
 JSON_SCHEMA_VERSION = 1
 
@@ -405,7 +405,7 @@ def _residual_text(residual: str) -> str:
 
 
 def _growth_kind(pump: Pump) -> str:
-    if pump.kind == "exponential":
+    if pump.kind == EXPONENTIAL:
         return "exponential"
     return f"polynomial, degree {pump.degree}"
 

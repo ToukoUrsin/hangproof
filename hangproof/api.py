@@ -12,10 +12,9 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from . import ambiguity, fix, prove, syntax
-from .model import Pump, Proof, Result, Verdict
+# MODES is re-exported: callers of check() pick a mode from api.MODES.
+from .model import EXPONENTIAL, MODES, Proof, Pump, Result, Verdict
 from .notation import notation_hint
-
-MODES = ("search", "match", "fullmatch")
 
 # Bigger patterns make the pair and triple products of the NFA analysis
 # explode in time and memory; no real-world regex we know of comes close.
@@ -192,7 +191,7 @@ def _danger(result: Result) -> tuple[int, float]:
     if not result.pumps:
         return order.index(result.verdict), 0.0
     steepest = result.pumps[0]
-    growth = math.inf if steepest.kind == "exponential" else float(steepest.degree or 0)
+    growth = math.inf if steepest.kind == EXPONENTIAL else float(steepest.degree or 0)
     return order.index(result.verdict), growth
 
 

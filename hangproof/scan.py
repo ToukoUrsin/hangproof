@@ -16,7 +16,7 @@ import stat
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from .api import MODES
+from .model import MODES
 
 
 class ReCall(NamedTuple):
