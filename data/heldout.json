@@ -1,0 +1,722 @@
+[
+  {
+    "id": "mail-parser-addr-fallback",
+    "regex": "\"([^\"]*?)\"\\s*<([^>]+)>|([^<,]*?)\\s*<([^>]+)>|([^\\s,<>]+@[^\\s,<>]+)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/SpamScope/mail-parser/commit/037293158cb291caa96635a54449243d32cd4d96",
+    "ref": "CVE-2026-129295 / GHSA-r7w7-vpq8-c5vv",
+    "language": "python",
+    "note": "_ADDR_FALLBACK_RE in src/mailparser/utils.py, removed by the fix; three adjacent raw literals concatenated. Lazy [^<,]*? overlaps \\s*: quadratic/cubic with finditer."
+  },
+  {
+    "id": "pydantic-ai-title-re",
+    "regex": "<title[^>]*>(.*?)</title>",
+    "label": "vulnerable",
+    "source_url": "https://github.com/pydantic/pydantic-ai/commit/a93ea5226be1e93ae13131ae3f22287190411389",
+    "ref": "CVE-2026-107290 / GHSA-fpf4-vwcp-v4hp",
+    "language": "python",
+    "note": "_TITLE_RE in common_tools/web_fetch.py (flags re.IGNORECASE | re.DOTALL), searched over fetched HTML; quadratic on many <title without close."
+  },
+  {
+    "id": "sqlparse-dollar-quoted",
+    "regex": "((?<![\\w\\\"\\$])\\$(?:[_A-ZÀ-Ü]\\w*)?\\$)[\\s\\S]*?\\1",
+    "label": "vulnerable",
+    "source_url": "https://github.com/andialbrecht/sqlparse/commit/d1d80602741f77ec78e5a04ce4719244cf32352e",
+    "ref": "CVE-2026-59893 / GHSA-prg7-hcfm-mfcr",
+    "language": "python",
+    "note": "Dollar-quoted literal rule in sqlparse/keywords.py removed by the fix (lazy [\\s\\S]*? to backreference)."
+  },
+  {
+    "id": "pymdown-star-em2",
+    "regex": "(?<!\\*)(\\*)(?![\\*\\s])((?:[^\\*]|\\*{2,})+?)(?<![\\*\\s])(\\*)(?!\\*)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "STAR_EM2 (pymdownx betterem.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "pymdown-under-em2",
+    "regex": "(?<!_)(_)(?![_\\s])((?:[^_]|_{2,})+?)(?<![_\\s])(_)(?!_)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "UNDER_EM2 (pymdownx betterem.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "pymdown-smart-under-em2",
+    "regex": "(?<![\\w_])(_)(?![_\\s])((?:[^_]|_{2,})+?)(?<![_\\s])(_)(?!\\w)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "SMART_UNDER_EM2 (pymdownx betterem.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "pymdown-smart-star-em2",
+    "regex": "(?:(?<=_)|(?<![\\w\\*]))(\\*)(?![\\*\\s])((?:[^\\*]|\\*{2,})+?)(?<![\\*\\s])(\\*)(?:(?=_)|(?![\\w\\*]))",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "SMART_STAR_EM2 (pymdownx betterem.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "pymdown-sup2",
+    "regex": "(?<!\\^)(\\^)(?![\\^\\s])((?:[^\\^\\s]|\\^{2,})+?)(?<![\\^\\s])(\\^)(?!\\^)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "SUP2 (pymdownx caret.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "pymdown-sub2",
+    "regex": "(?<!~)(~)(?![~\\s])((?:[^\\s~]|~{2,})+?)(?<![~\\s])(~)(?!~)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/facelessuser/pymdown-extensions/commit/c68498598d7b13011bb4571350b6e3612a4ce44b",
+    "ref": "CVE-2026-67422 / GHSA-gm37-52c6-37mw",
+    "language": "python",
+    "note": "SUB2 (pymdownx tilde.py) before the fix; (?:[^X]|X{2,})+? inner alternation, exponential per advisory."
+  },
+  {
+    "id": "transformers-chat-setting-re",
+    "regex": "^set\\s+[A-Za-z\\s_]+=[A-Za-z\\d\\s.!\\\"#$%&'()*+,-/:<=>?@\\[\\]^_`{|}~]+(?:;\\s*[A-Za-z\\s_]+=[A-Za-z\\d\\s.!\\\"#$%&'()*+,-/:<=>?@\\[\\]^_`{|}~]+)*$",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/126abe3461762e5fc180e7e614391d1b4ab051ca",
+    "ref": "CVE-2025-3262 / GHSA-489j-g2vx-39wf",
+    "language": "python",
+    "note": "SETTING_RE in src/transformers/commands/chat.py before the fix."
+  },
+  {
+    "id": "transformers-configuration-file-re",
+    "regex": "config\\.(.*)\\.json",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/126abe3461762e5fc180e7e614391d1b4ab051ca",
+    "ref": "CVE-2025-3263 / GHSA-q2wp-rjmx-x6x9",
+    "language": "python",
+    "note": "_re_configuration_file in configuration_utils.py (get_configuration_file)."
+  },
+  {
+    "id": "transformers-get-imports-try-except",
+    "regex": "\\s*try\\s*:.*?except.*?:",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/126abe3461762e5fc180e7e614391d1b4ab051ca",
+    "ref": "CVE-2025-3264 / GHSA-jjph-296x-mrcr",
+    "language": "python",
+    "note": "get_imports() in dynamic_module_utils.py, used with flags=re.DOTALL."
+  },
+  {
+    "id": "transformers-get-imports-flash-attn",
+    "regex": "if is_flash_attn[a-zA-Z0-9_]+available\\(\\):\\s*(from flash_attn\\s*.*\\s*)+",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/126abe3461762e5fc180e7e614391d1b4ab051ca",
+    "ref": "CVE-2025-3264 / GHSA-jjph-296x-mrcr",
+    "language": "python",
+    "note": "get_imports() in dynamic_module_utils.py, used with flags=re.MULTILINE; nested (\\s*.*\\s*)+ group."
+  },
+  {
+    "id": "transformers-nougat-markdown-list",
+    "regex": "(?:^)(-|\\*)?(?!-|\\*) ?((?:\\d|[ixv])+ )?.+? (-|\\*) (((?:\\d|[ixv])+)\\.(\\d|[ixv]) )?.*(?:$)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/92c5ca9dd70de3ade2af2eb835c96215cc50e815",
+    "ref": "CVE-2025-1194 / GHSA-fpwr-67px-3qhx",
+    "language": "python",
+    "note": "markdown_compatible list pattern in models/nougat/tokenization_nougat_fast.py, used with re.I | re.M."
+  },
+  {
+    "id": "transformers-marian-language-code",
+    "regex": ">>.+<<",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/d37f7517972f67e3f2194c000ed0f87f064e5099",
+    "ref": "CVE-2025-6638 / GHSA-59p9-h35m-wg4g",
+    "language": "python",
+    "note": "MarianTokenizer.language_code_re (stdlib re version) before the fix; used with .sub over the whole text."
+  },
+  {
+    "id": "transformers-testing-codeblock",
+    "regex": "(```(?:python|py)\\s*\\n\\s*>>> )((?:.*?\\n)*?.*?```)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/8cb522b4190bd556ce51be04942720650b1a3e57",
+    "ref": "CVE-2025-2099 / GHSA-qq3j-4f4f-9583",
+    "language": "python",
+    "note": "preprocess_string() in testing_utils.py, compiled with re.MULTILINE | re.DOTALL; nested (?:.*?\\n)*?."
+  },
+  {
+    "id": "transformers-clvp-dollars",
+    "regex": "\\$([0-9\\.\\,]*[0-9]+)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/huggingface/transformers/commit/54a02160eb030da9be18231c77791f2eb3a52216",
+    "ref": "CVE-2025-6051 / GHSA-rcv9-qm8p-9p6j",
+    "language": "python",
+    "note": "CLVP number_normalizer dollar pattern before the fix ([0-9\\.\\,]*[0-9]+ overlap)."
+  },
+  {
+    "id": "fastapi-guard-sql-select",
+    "regex": "(?i)SELECT\\s+[\\w\\s,\\*]+\\s+FROM\\s+[\\w\\s\\._]+",
+    "label": "vulnerable",
+    "source_url": "https://github.com/rennf93/fastapi-guard/blob/1e6c2873bfc7866adcbe5fc4da72f2d79ea552e7/guard/handlers/suspatterns_handler.py#L38",
+    "ref": "CVE-2025-53539 / GHSA-j47q-rc62-w448",
+    "language": "python",
+    "note": "Default penetration-detection pattern; replaced with bounded quantifiers in fix commit d9d50e8130b7b434cdc1b001b8cfd03a06729f7f."
+  },
+  {
+    "id": "fastapi-guard-css-expression",
+    "regex": "(?:<[^>]*\\s+style\\s*=[\\s\\\"\\']*[^>]*(?:expression|behavior|url)\\s*\\([^)]*\\))",
+    "label": "vulnerable",
+    "source_url": "https://github.com/rennf93/fastapi-guard/blob/1e6c2873bfc7866adcbe5fc4da72f2d79ea552e7/guard/handlers/suspatterns_handler.py#L31-L32",
+    "ref": "CVE-2025-53539 / GHSA-j47q-rc62-w448",
+    "language": "python",
+    "note": "CSS-expression pattern (two adjacent raw literals) that the advisory PoC targets (O(n^5)); fixed in d9d50e8130b7b434cdc1b001b8cfd03a06729f7f."
+  },
+  {
+    "id": "guard-core-template-injection",
+    "regex": "\\{\\{\\s*[^\\}]+(?:system|exec|popen|eval|require|include)\\s*\\}\\}",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-r7hm-rjvg-xx7j",
+    "ref": "CVE-2026-129302 / GHSA-r7hm-rjvg-xx7j",
+    "language": "python",
+    "note": "Built-in template-injection detector, guard_core/handlers/suspatterns_handler.py:519; quadratic on a run of \"{\"."
+  },
+  {
+    "id": "giskard-url-regex",
+    "regex": "(?i)\\b((?:https?:(?:/{1,3}|[a-z0-9%])|[a-z0-9.\\-]+[.](?:com|net|org|edu|gov|mil|aero|asia|biz|cat|coop|info|int|jobs|mobi|museum|name|post|pro|tel|travel|xxx|ac|ad|ae|af|ag|ai|al|am|an|ao|aq|ar|as|at|au|aw|ax|az|ba|bb|bd|be|bf|bg|bh|bi|bj|bm|bn|bo|br|bs|bt|bv|bw|by|bz|ca|cc|cd|cf|cg|ch|ci|ck|cl|cm|cn|co|cr|cs|cu|cv|cx|cy|cz|dd|de|dj|dk|dm|do|dz|ec|ee|eg|eh|er|es|et|eu|fi|fj|fk|fm|fo|fr|ga|gb|gd|ge|gf|gg|gh|gi|gl|gm|gn|gp|gq|gr|gs|gt|gu|gw|gy|hk|hm|hn|hr|ht|hu|id|ie|il|im|in|io|iq|ir|is|it|je|jm|jo|jp|ke|kg|kh|ki|km|kn|kp|kr|kw|ky|kz|la|lb|lc|li|lk|lr|ls|lt|lu|lv|ly|ma|mc|md|me|mg|mh|mk|ml|mm|mn|mo|mp|mq|mr|ms|mt|mu|mv|mw|mx|my|mz|na|nc|ne|nf|ng|ni|nl|no|np|nr|nu|nz|om|pa|pe|pf|pg|ph|pk|pl|pm|pn|pr|ps|pt|pw|py|qa|re|ro|rs|ru|rw|sa|sb|sc|sd|se|sg|sh|si|sj|Ja|sk|sl|sm|sn|so|sr|ss|st|su|sv|sx|sy|sz|tc|td|tf|tg|th|tj|tk|tl|tm|tn|to|tp|tr|tt|tv|tw|tz|ua|ug|uk|us|uy|uz|va|vc|ve|vg|vi|vn|vu|wf|ws|ye|yt|yu|za|zm|zw)/)(?:[^\\s()<>{}\\[\\]]+|\\([^\\s()]*?\\([^\\s()]+\\)[^\\s()]*?\\)|\\([^\\s]+?\\))+(?:\\([^\\s()]*?\\([^\\s()]+\\)[^\\s()]*?\\)|\\([^\\s]+?\\)|[^\\s`!()\\[\\]{};:'\".,<>?«»“”‘’])|(?:(?<!@)[a-z0-9]+(?:[.\\-][a-z0-9]+)*[.](?:com|net|org|edu|gov|mil|aero|asia|biz|cat|coop|info|int|jobs|mobi|museum|name|post|pro|tel|travel|xxx|ac|ad|ae|af|ag|ai|al|am|an|ao|aq|ar|as|at|au|aw|ax|az|ba|bb|bd|be|bf|bg|bh|bi|bj|bm|bn|bo|br|bs|bt|bv|bw|by|bz|ca|cc|cd|cf|cg|ch|ci|ck|cl|cm|cn|co|cr|cs|cu|cv|cx|cy|cz|dd|de|dj|dk|dm|do|dz|ec|ee|eg|eh|er|es|et|eu|fi|fj|fk|fm|fo|fr|ga|gb|gd|ge|gf|gg|gh|gi|gl|gm|gn|gp|gq|gr|gs|gt|gu|gw|gy|hk|hm|hn|hr|ht|hu|id|ie|il|im|in|io|iq|ir|is|it|je|jm|jo|jp|ke|kg|kh|ki|km|kn|kp|kr|kw|ky|kz|la|lb|lc|li|lk|lr|ls|lt|lu|lv|ly|ma|mc|md|me|mg|mh|mk|ml|mm|mn|mo|mp|mq|mr|ms|mt|mu|mv|mw|mx|my|mz|na|nc|ne|nf|ng|ni|nl|no|np|nr|nu|nz|om|pa|pe|pf|pg|ph|pk|pl|pm|pn|pr|ps|pt|pw|py|qa|re|ro|rs|ru|rw|sa|sb|sc|sd|se|sg|sh|si|sj|Ja|sk|sl|sm|sn|so|sr|ss|st|su|sv|sx|sy|sz|tc|td|tf|tg|th|tj|tk|tl|tm|tn|to|tp|tr|tt|tv|tw|tz|ua|ug|uk|us|uy|uz|va|vc|ve|vg|vi|vn|vu|wf|ws|ye|yt|yu|za|zm|zw)\\b/?(?!@)))",
+    "label": "vulnerable",
+    "source_url": "https://github.com/Giskard-AI/giskard/commit/48ce81f5c626171767188d6f0669498fb613b4d3",
+    "ref": "CVE-2024-52524 / GHSA-pjwm-cr36-mwv3",
+    "language": "python",
+    "note": "URL regex in giskard/functions/transformation.py removed by the fix (GHSL-2024-324)."
+  },
+  {
+    "id": "open-webui-skill-strip-re",
+    "regex": "<\\$[^|>]+\\|?([^>]*)>",
+    "label": "vulnerable",
+    "source_url": "https://github.com/open-webui/open-webui/commit/61a26722155ec6ee1b629cf8dfcf975098c18331",
+    "ref": "CVE-2026-59220 / GHSA-ffpj-xv5c-p3gw",
+    "language": "python",
+    "note": "strip_re in backend/open_webui/utils/middleware.py (sibling of SKILL_MENTION_RE), removed by the fix."
+  },
+  {
+    "id": "opentelemetry-traceparent",
+    "regex": "^[ \\t]*([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?[ \\t]*$",
+    "label": "vulnerable",
+    "source_url": "https://github.com/open-telemetry/opentelemetry-python/commit/faa72dae511ae64a7bf8ca63eff9ad4387d0b939",
+    "ref": "CVE-2026-126360 / GHSA-mf5v-w3w3-f6cg",
+    "language": "python",
+    "note": "_TRACEPARENT_HEADER_FORMAT in tracecontext.py: two non-raw literals concatenated; \\t is a literal tab in the source string (same regex). (-.*)? and trailing [ \\t]*$ backtrack quadratically."
+  },
+  {
+    "id": "pillow-xbm-head",
+    "regex": "\\s*#define[ \\t]+.*_width[ \\t]+(?P<width>[0-9]+)[\\r\\n]+#define[ \\t]+.*_height[ \\t]+(?P<height>[0-9]+)[\\r\\n]+(?P<hotspot>#define[ \\t]+[^_]*_x_hot[ \\t]+(?P<xhot>[0-9]+)[\\r\\n]+#define[ \\t]+[^_]*_y_hot[ \\t]+(?P<yhot>[0-9]+)[\\r\\n]+)?[\\000-\\377]*_bits\\[]",
+    "label": "vulnerable",
+    "source_url": "https://github.com/python-pillow/Pillow/blob/78d97d994579aef81aafe123773d525f40f2522a/src/PIL/XbmImagePlugin.py#L32-L40",
+    "ref": "CVE-2026-112901 / GHSA-xgh8-jp6q-p5x8",
+    "language": "python",
+    "note": "xbm_head bytes pattern (raw and non-raw bytes literals concatenated; \\t \\r \\n are the same regex either way); fixed by commit 2852a3e3d568997ddec745fc800991f138878f4b. Compile as bytes or str."
+  },
+  {
+    "id": "scrapy-open-in-browser-head",
+    "regex": "(<head(?:>|\\s.*?>))",
+    "label": "vulnerable",
+    "source_url": "https://github.com/scrapy/scrapy/commit/479619b340f197a8f24c5db45bc068fb8755f2c5",
+    "ref": "CVE-2024-1892 / GHSA-cc65-xxvf-f7r9",
+    "language": "python",
+    "note": "open_in_browser() <head> regex in scrapy/utils/response.py (bytes pattern), fixed in this commit."
+  },
+  {
+    "id": "html-minifier-next-last-html-tag",
+    "regex": "[\\s\\S]*<(\\/?[a-zA-Z][\\w:-]*)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-9wmg-23wv-h297",
+    "ref": "CVE-2026-140010 / GHSA-9wmg-23wv-h297",
+    "language": "javascript",
+    "note": "RE_LAST_HTML_TAG (src/htmlminifier.js:691), JS literal /[\\s\\S]*<(\\/?[a-zA-Z][\\w:-]*)/; greedy prefix rescans, O(n^2)."
+  },
+  {
+    "id": "loofah-svg-local-href",
+    "regex": "^\\s*[^#\\s].*",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-mf2j-8f84-cc9q",
+    "ref": "CVE-2026-126205 / GHSA-mf2j-8f84-cc9q",
+    "language": "ruby",
+    "note": "Ruby literal /^\\s*[^#\\s].*/m (Ruby ^ is per-line; Ruby /m = Python DOTALL). Quadratic on whitespace-only href."
+  },
+  {
+    "id": "starman-chunk-size",
+    "regex": "^(([0-9a-fA-F]+).*\\015\\012)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-2826-qw6w-9h42",
+    "ref": "CVE-2026-115822 / GHSA-2826-qw6w-9h42",
+    "language": "perl",
+    "note": "Starman chunked decoding s/^(([0-9a-fA-F]+).*\\015\\012)// (match part only; \\015\\012 are octal CR LF, valid in Python re). Quadratic on hex digits + bare LF."
+  },
+  {
+    "id": "http-body-chunk-size",
+    "regex": "^([\\da-fA-F]+).*\\x0D\\x0A",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-q6fp-395r-83jv",
+    "ref": "CVE-2026-116285 / GHSA-q6fp-395r-83jv",
+    "language": "perl",
+    "note": "HTTP::Body chunked add(): /^([\\da-fA-F]+).*\\x0D\\x0A/; digits and .* backtrack against each other."
+  },
+  {
+    "id": "quasar-platform-webkit-safari",
+    "regex": "(webkit)[\\/]([\\w.]+).*(version)[\\/]([\\w.]+).*(safari)[\\/]([\\w.]+)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-68jq-fhch-4xq4",
+    "ref": "CVE-2026-106104 / GHSA-68jq-fhch-4xq4",
+    "language": "javascript",
+    "note": "Platform.js getMatch() User-Agent regex; cubic per advisory."
+  },
+  {
+    "id": "probe-image-size-svg-tag",
+    "regex": "<[-_.:a-zA-Z0-9][^>]*>",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-gjj5-9665-rwrc",
+    "ref": "CVE-2026-104861 / GHSA-gjj5-9665-rwrc",
+    "language": "javascript",
+    "note": "SVG header scan /<[-_.:a-zA-Z0-9][^>]*>/; quadratic on many \"<\" without \">\"."
+  },
+  {
+    "id": "axios-should-bypass-proxy-dots",
+    "regex": "\\.+$",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-mghh-pgcx-3jjj",
+    "ref": "CVE-2026-101906 / GHSA-mghh-pgcx-3jjj",
+    "language": "javascript",
+    "note": "shouldBypassProxy(): hostname.replace(/\\.+$/, \"\"); quadratic on many dots followed by a non-dot."
+  },
+  {
+    "id": "nodemailer-addressparser-fallback",
+    "regex": "\\s*\\b[^@\\s]+@[^\\s]+\\b\\s*",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-v53p-9fqp-m79j",
+    "ref": "GHSA-v53p-9fqp-m79j",
+    "language": "javascript",
+    "note": "addressparser free-text fallback /\\s*\\b[^@\\s]+@[^\\s]+\\b\\s*/; quadratic."
+  },
+  {
+    "id": "tiptap-block-attribute",
+    "regex": "([a-zA-Z][\\w-]*)\\s*=\\s*(__QUOTED_\\d+__)",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-j95f-988m-3j2f",
+    "ref": "GHSA-j95f-988m-3j2f",
+    "language": "javascript",
+    "note": "attributeUtils.ts Pandoc-style block attributes, JS flag g; quadratic."
+  },
+  {
+    "id": "tiptap-inline-shortcode-attribute",
+    "regex": "(\\w+)=(?:\"([^\"]*)\"|'([^']*)')",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-j95f-988m-3j2f",
+    "ref": "GHSA-j95f-988m-3j2f",
+    "language": "javascript",
+    "note": "createInlineMarkdownSpec.ts shortcode attributes, JS flag g; quadratic on a long \\w run without \"=\"."
+  },
+  {
+    "id": "commonmark-fenced-code-start",
+    "regex": "^[ \\t]*(?:`{3,}(?!.*`)|~{3,})",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-j8pm-gj4c-rq4x",
+    "ref": "GHSA-j8pm-gj4c-rq4x",
+    "language": "php",
+    "note": "league/commonmark FencedCodeStartParser PCRE /^[ \\t]*(?:`{3,}(?!.*`)|~{3,})/; quadratic."
+  },
+  {
+    "id": "phalcon-default-route",
+    "regex": "^/([\\w0-9\\_\\-]+)/([\\w0-9\\.\\_]+)(/.*)*$",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-x7rj-f32v-7jjg",
+    "ref": "CVE-2026-57584 / GHSA-x7rj-f32v-7jjg",
+    "language": "php",
+    "note": "Default MVC router PCRE #^/([\\w0-9\\_\\-]+)/([\\w0-9\\.\\_]+)(/.*)*$#u (delimiters and u flag removed); (/.*)* exponential."
+  },
+  {
+    "id": "ua-parser-js-miui-client-hints",
+    "regex": " ([\\w ]+) miui\\/v?\\d",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-9h5v-pfqq-x599",
+    "ref": "CVE-2026-48125 / GHSA-9h5v-pfqq-x599",
+    "language": "javascript",
+    "note": "ua-parser.js device regex / ([\\w ]+) miui\\/v?\\d/i (case-insensitive; leading space is part of the pattern)."
+  },
+  {
+    "id": "minimatch-repeated-star",
+    "regex": "^(?!\\.)[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?[^/]*?X[^/]*?[^/]*?[^/]*?$",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-3ppc-4f35-3m26",
+    "ref": "CVE-2026-26996 / GHSA-3ppc-4f35-3m26",
+    "language": "javascript",
+    "note": "Regex minimatch generates for the glob ***************X*** (from the advisory PoC); exponential in the number of [^/]*? groups."
+  },
+  {
+    "id": "rack-media-type-split",
+    "regex": "\\s*[;,]\\s*",
+    "label": "vulnerable",
+    "source_url": "https://github.com/advisories/GHSA-22f2-v57c-j9cx",
+    "ref": "CVE-2024-25126 / GHSA-22f2-v57c-j9cx",
+    "language": "ruby",
+    "note": "Rack::MediaType::SPLIT_PATTERN %r{\\s*[;,]\\s*}; quadratic on a long blank prefix."
+  },
+  {
+    "id": "werkzeug-unslash",
+    "regex": "\\\\(.)",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L228",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L228",
+    "language": "python",
+    "note": "flags re.A"
+  },
+  {
+    "id": "werkzeug-parameter-mark",
+    "regex": "(?:\\*(\\d+))?(\\*)?$",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L501",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L501",
+    "language": "python",
+    "note": "flags re.ASCII"
+  },
+  {
+    "id": "werkzeug-parameter-token-value",
+    "regex": "[\\w!#$%&'*+\\-.^`|~]+",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L502",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L502",
+    "language": "python",
+    "note": "flags re.ASCII"
+  },
+  {
+    "id": "werkzeug-cookie-unslash",
+    "regex": "\\\\([0-3][0-7]{2}|.)",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L1284",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L1284",
+    "language": "python",
+    "note": "bytes pattern"
+  },
+  {
+    "id": "werkzeug-cookie-no-quote",
+    "regex": "[\\w!#$%&'()*+\\-./:<=>?@\\[\\]^`{|}~]*",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L1385",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L1385",
+    "language": "python",
+    "note": "flags re.A"
+  },
+  {
+    "id": "werkzeug-cookie-slash",
+    "regex": "[\\x00-\\x19\\\",;\\\\\\x7f-\\xff]",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/werkzeug/blob/0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f/src/werkzeug/http.py#L1386",
+    "ref": "pallets/werkzeug@0f43c6ebd426 src/werkzeug/http.py:L1386",
+    "language": "python",
+    "note": "bytes pattern, flags re.A"
+  },
+  {
+    "id": "jinja-newline",
+    "regex": "(\\r\\n|\\r|\\n)",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/jinja/blob/5ef70112a1ff19c05324ff889dd30405b1002044/src/jinja2/lexer.py#L28",
+    "ref": "pallets/jinja@5ef70112a1ff src/jinja2/lexer.py:L28",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "jinja-integer",
+    "regex": "\n    (\n        0b(_?[0-1])+ # binary\n    |\n        0o(_?[0-7])+ # octal\n    |\n        0x(_?[\\da-f])+ # hex\n    |\n        [1-9](_?\\d)* # decimal\n    |\n        0(_?0)* # decimal zero\n    )\n    ",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/jinja/blob/5ef70112a1ff19c05324ff889dd30405b1002044/src/jinja2/lexer.py#L32-L45",
+    "ref": "pallets/jinja@5ef70112a1ff src/jinja2/lexer.py:L32-L45",
+    "language": "python",
+    "note": "flags re.IGNORECASE | re.VERBOSE (whitespace and # comments are part of the verbose pattern)"
+  },
+  {
+    "id": "click-ansi",
+    "regex": "\\033\\[[0-?]*[ -/]*[@-~]",
+    "label": "safe",
+    "source_url": "https://github.com/pallets/click/blob/656c391b60c93f2cb052967f7e9c66a8d678900d/src/click/_compat.py#L19",
+    "ref": "pallets/click@656c391b60c9 src/click/_compat.py:L19",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "httpx-ipv4-style-hostname",
+    "regex": "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$",
+    "label": "safe",
+    "source_url": "https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_urlparse.py#L154",
+    "ref": "encode/httpx@e347fb5e93b9 httpx/_urlparse.py:L154",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "httpx-ipv6-style-hostname",
+    "regex": "^\\[.*\\]$",
+    "label": "safe",
+    "source_url": "https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_urlparse.py#L155",
+    "ref": "encode/httpx@e347fb5e93b9 httpx/_urlparse.py:L155",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "httpx-component-scheme",
+    "regex": "([a-zA-Z][a-zA-Z0-9+.-]*)?",
+    "label": "safe",
+    "source_url": "https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_urlparse.py#L141",
+    "ref": "encode/httpx@e347fb5e93b9 httpx/_urlparse.py:L141",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "httpx-component-host",
+    "regex": "(\\[.*\\]|[^:]*)",
+    "label": "safe",
+    "source_url": "https://github.com/encode/httpx/blob/e347fb5e93b91f7cf63a575f595f33db8d90fe20/httpx/_urlparse.py#L147",
+    "ref": "encode/httpx@e347fb5e93b9 httpx/_urlparse.py:L147",
+    "language": "python",
+    "note": "non-raw literal \"(\\\\[.*\\\\]|[^:]*)\" decoded"
+  },
+  {
+    "id": "urllib3-host-percent",
+    "regex": "%[a-fA-F0-9]{2}|%",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L18",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L18",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "urllib3-scheme",
+    "regex": "^(?:[a-zA-Z][a-zA-Z0-9+-]*:|/)",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L19",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L19",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "urllib3-target",
+    "regex": "^(/[^?#]*)(?:\\?([^#]*))?(?:#.*)?$",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L60",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L60",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "urllib3-ipv4",
+    "regex": "^(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\\.(?:0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L63",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L63",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "urllib3-reg-name-pat",
+    "regex": "(?:[^\\[\\]%:/?#]|%[a-fA-F0-9]{2})*",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L59",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L59",
+    "language": "python",
+    "note": "_REG_NAME_PAT, embedded into _HOST_PORT_PAT"
+  },
+  {
+    "id": "urllib3-ipv4-pat",
+    "regex": "(?:[0-9]{1,3}\\.){3}[0-9]{1,3}",
+    "label": "safe",
+    "source_url": "https://github.com/urllib3/urllib3/blob/2cb4be9effbdb919d95b20b7142d71826f5d103b/src/urllib3/util/url.py#L30",
+    "ref": "urllib3/urllib3@2cb4be9effbd src/urllib3/util/url.py:L30",
+    "language": "python",
+    "note": "_IPV4_PAT, embedded into larger patterns"
+  },
+  {
+    "id": "packaging-validate-name",
+    "regex": "[a-z0-9]|[a-z0-9][a-z0-9._-]*[a-z0-9]",
+    "label": "safe",
+    "source_url": "https://github.com/pypa/packaging/blob/6d717f61c220a9369ecfeb03a18e9d05d88ef8d0/src/packaging/utils.py#L74",
+    "ref": "pypa/packaging@6d717f61c220 src/packaging/utils.py:L74",
+    "language": "python",
+    "note": "flags re.IGNORECASE | re.ASCII"
+  },
+  {
+    "id": "packaging-normalized-name",
+    "regex": "[a-z0-9]+(?:-[a-z0-9]+)*",
+    "label": "safe",
+    "source_url": "https://github.com/pypa/packaging/blob/6d717f61c220a9369ecfeb03a18e9d05d88ef8d0/src/packaging/utils.py#L76",
+    "ref": "pypa/packaging@6d717f61c220 src/packaging/utils.py:L76",
+    "language": "python",
+    "note": "flags re.ASCII"
+  },
+  {
+    "id": "packaging-wheel-name",
+    "regex": "^[\\w._]+\\Z",
+    "label": "safe",
+    "source_url": "https://github.com/pypa/packaging/blob/6d717f61c220a9369ecfeb03a18e9d05d88ef8d0/src/packaging/utils.py#L81",
+    "ref": "pypa/packaging@6d717f61c220 src/packaging/utils.py:L81",
+    "language": "python",
+    "note": "flags re.UNICODE"
+  },
+  {
+    "id": "packaging-cpython-abi",
+    "regex": "cp\\d+(.*)",
+    "label": "safe",
+    "source_url": "https://github.com/pypa/packaging/blob/6d717f61c220a9369ecfeb03a18e9d05d88ef8d0/src/packaging/tags.py#L344",
+    "ref": "pypa/packaging@6d717f61c220 src/packaging/tags.py:L344",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "django-camel-case",
+    "regex": "(((?<=[a-z])[A-Z])|([A-Z](?![A-Z]|$)))",
+    "label": "safe",
+    "source_url": "https://github.com/django/django/blob/75c356457b9c742933124e6dc2eb7422135c5c30/django/utils/text.py#L34",
+    "ref": "django/django@75c356457b9c django/utils/text.py:L34",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "django-etag-match",
+    "regex": "\n    \\A(      # start of string and capture group\n    (?:W/)?  # optional weak indicator\n    \"        # opening quote\n    [^\"]*    # any sequence of non-quote characters\n    \"        # end quote\n    )\\Z      # end of string and capture group\n",
+    "label": "safe",
+    "source_url": "https://github.com/django/django/blob/75c356457b9c742933124e6dc2eb7422135c5c30/django/utils/http.py#L17-L25",
+    "ref": "django/django@75c356457b9c django/utils/http.py:L17-L25",
+    "language": "python",
+    "note": "flags re.X (verbose)"
+  },
+  {
+    "id": "cpython-tokenize-cookie",
+    "regex": "^[ \\t\\f]*#.*?coding[:=][ \\t]*([-\\w.]+)",
+    "label": "safe",
+    "source_url": "https://github.com/python/cpython/blob/15127ca74f5ccb458382a539979896c88fc92340/Lib/tokenize.py#L41",
+    "ref": "python/cpython@15127ca74f5c Lib/tokenize.py:L41",
+    "language": "python",
+    "note": "bytes pattern, flags re.ASCII"
+  },
+  {
+    "id": "cpython-tokenize-blank",
+    "regex": "^[ \\t\\f]*(?:[#\\r\\n]|$)",
+    "label": "safe",
+    "source_url": "https://github.com/python/cpython/blob/15127ca74f5ccb458382a539979896c88fc92340/Lib/tokenize.py#L42",
+    "ref": "python/cpython@15127ca74f5c Lib/tokenize.py:L42",
+    "language": "python",
+    "note": "bytes pattern, flags re.ASCII"
+  },
+  {
+    "id": "cpython-cookies-unquote",
+    "regex": "\\\\(?:([0-3][0-7][0-7])|(.))",
+    "label": "safe",
+    "source_url": "https://github.com/python/cpython/blob/15127ca74f5ccb458382a539979896c88fc92340/Lib/http/cookies.py#L197",
+    "ref": "python/cpython@15127ca74f5c Lib/http/cookies.py:L197",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "cpython-configparser-getter",
+    "regex": "^get(?P<name>.+)$",
+    "label": "safe",
+    "source_url": "https://github.com/python/cpython/blob/15127ca74f5ccb458382a539979896c88fc92340/Lib/configparser.py#L1510",
+    "ref": "python/cpython@15127ca74f5c Lib/configparser.py:L1510",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "cpython-urllib-hostprog",
+    "regex": "//([^/#?]*)(.*)",
+    "label": "safe",
+    "source_url": "https://github.com/python/cpython/blob/15127ca74f5ccb458382a539979896c88fc92340/Lib/urllib/parse.py#L1291",
+    "ref": "python/cpython@15127ca74f5c Lib/urllib/parse.py:L1291",
+    "language": "python",
+    "note": "flags re.DOTALL"
+  },
+  {
+    "id": "pandas-number-with-decimal",
+    "regex": "^\\s*[+-]?[0-9]+\\.[0-9]*$",
+    "label": "safe",
+    "source_url": "https://github.com/pandas-dev/pandas/blob/1a55f968ebbc9edf54235d744c60711c067081b8/pandas/io/formats/format.py#L2009",
+    "ref": "pandas-dev/pandas@1a55f968ebbc pandas/io/formats/format.py:L2009",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "botocore-label",
+    "regex": "[a-z0-9][a-z0-9\\-]*[a-z0-9]",
+    "label": "safe",
+    "source_url": "https://github.com/boto/botocore/blob/083330a70cf05d08b37c62fa960572d569c72787/botocore/utils.py#L109",
+    "ref": "boto/botocore@083330a70cf0 botocore/utils.py:L109",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "botocore-checksum-header",
+    "regex": "^X-Amz-Checksum-([a-z0-9]*)$",
+    "label": "safe",
+    "source_url": "https://github.com/boto/botocore/blob/083330a70cf05d08b37c62fa960572d569c72787/botocore/utils.py#L194",
+    "ref": "boto/botocore@083330a70cf0 botocore/utils.py:L194",
+    "language": "python",
+    "note": "flags re.IGNORECASE"
+  },
+  {
+    "id": "botocore-dns-name",
+    "regex": "^((?!-)[A-Z\\d-]{1,63}(?<!-)\\.)*((?!-)[A-Z\\d-]{1,63}(?<!-))$",
+    "label": "safe",
+    "source_url": "https://github.com/boto/botocore/blob/083330a70cf05d08b37c62fa960572d569c72787/botocore/utils.py#L1398",
+    "ref": "boto/botocore@083330a70cf0 botocore/utils.py:L1398",
+    "language": "python",
+    "note": "flags re.IGNORECASE"
+  },
+  {
+    "id": "botocore-valid-host-label",
+    "regex": "^(?![0-9]+$)(?!-)[a-zA-Z0-9-]{,63}(?<!-)$",
+    "label": "safe",
+    "source_url": "https://github.com/boto/botocore/blob/083330a70cf05d08b37c62fa960572d569c72787/botocore/utils.py#L1414",
+    "ref": "boto/botocore@083330a70cf0 botocore/utils.py:L1414",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "botocore-host-label",
+    "regex": "^[a-zA-Z0-9\\-]{1,63}$",
+    "label": "safe",
+    "source_url": "https://github.com/boto/botocore/blob/083330a70cf05d08b37c62fa960572d569c72787/botocore/utils.py#L2726",
+    "ref": "boto/botocore@083330a70cf0 botocore/utils.py:L2726",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "aiohttp-json-content-type",
+    "regex": "^(?:application/|[\\w.-]+/[\\w.+-]+?\\+)json$",
+    "label": "safe",
+    "source_url": "https://github.com/aio-libs/aiohttp/blob/e6c8eedfb48ce1262d4ed24582ef582ec4618735/aiohttp/helpers.py#L151",
+    "ref": "aio-libs/aiohttp@e6c8eedfb48c aiohttp/helpers.py:L151",
+    "language": "python",
+    "note": "flags re.IGNORECASE"
+  },
+  {
+    "id": "tornado-http-version",
+    "regex": "HTTP/[0-9]\\.[0-9]",
+    "label": "safe",
+    "source_url": "https://github.com/tornadoweb/tornado/blob/e8e2eaef523451239194fc81f9353d37395d0e41/tornado/httputil.py#L111",
+    "ref": "tornadoweb/tornado@e8e2eaef5234 tornado/httputil.py:L111",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "yarl-zone-id-requote",
+    "regex": "%(?![0-9A-Fa-f]{2})|[^0-9A-Za-z._~%-]",
+    "label": "safe",
+    "source_url": "https://github.com/aio-libs/yarl/blob/b31610f21e985576a5a8197352096493477b6767/yarl/_url.py#L189",
+    "ref": "aio-libs/yarl@b31610f21e98 yarl/_url.py:L189",
+    "language": "python",
+    "note": ""
+  },
+  {
+    "id": "yarl-rfc-scheme",
+    "regex": "[A-Za-z][A-Za-z0-9+\\-.]*",
+    "label": "safe",
+    "source_url": "https://github.com/aio-libs/yarl/blob/b31610f21e985576a5a8197352096493477b6767/yarl/_url.py#L493",
+    "ref": "aio-libs/yarl@b31610f21e98 yarl/_url.py:L493",
+    "language": "python",
+    "note": ""
+  }
+]
