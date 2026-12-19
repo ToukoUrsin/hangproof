@@ -1,0 +1,420 @@
+r"""Turn a pattern into the tree that CPython's matcher actually runs.
+
+Core design decision: hangproof has no regex parser of its own. It calls
+CPython's (re._parser, the module re.compile uses), because that parser
+rewrites patterns before the matcher sees them, and the rewrites decide
+whether a pattern can backtrack:
+
+* it factors common prefixes out of alternatives, so (a|a)* reaches the
+  matcher as (a(?:|))* and its two parses hide in two empty alternatives;
+* it merges single-character alternatives into one class, so (\d|\w)+
+  becomes [\d\w]+, which has one parse per string and cannot blow up.
+
+A tool with its own parser analyses a pattern Python never runs, and gets
+both of these wrong. The price is a private module, which exists from
+Python 3.11 on (it was sre_parse before); hence the 3.11 floor.
+
+The tree below keeps only what backtracking depends on, with the flags
+that change a node's meaning (IGNORECASE, ASCII, DOTALL, MULTILINE)
+resolved into the node, so later stages never look at flags again.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from re import _casefix, _parser
+from re import _constants as sre
+
+# Zero-width assertions, named by the condition they test at one index of
+# the subject string. The automaton treats them as gates on its edges.
+START = "\\A"               # index 0 only (\A, and ^ without MULTILINE)
+LINE_START = "^ (multiline)"
+END = "$"                  # end, or just before a newline that ends the string
+LINE_END = "$ (multiline)"
+STRICT_END = "\\Z"
+BOUNDARY = "\\b"
+NON_BOUNDARY = "\\B"
+UNKNOWN = "unknown"         # lookarounds and backreferences: assumed to pass
+
+_ASCII_SPACE = " \t\n\r\f\v"
+_CATEGORIES = {
+    sre.CATEGORY_DIGIT: ("digit", False), sre.CATEGORY_NOT_DIGIT: ("digit", True),
+    sre.CATEGORY_WORD: ("word", False), sre.CATEGORY_NOT_WORD: ("word", True),
+    sre.CATEGORY_SPACE: ("space", False), sre.CATEGORY_NOT_SPACE: ("space", True),
+}
+_CATEGORY_TEXT = {("digit", False): r"\d", ("digit", True): r"\D", ("word", False): r"\w",
+                  ("word", True): r"\W", ("space", False): r"\s", ("space", True): r"\S"}
+
+
+class InvalidPattern(ValueError):
+    """The input is not a pattern that Python's re can compile."""
+
+
+def is_word_char(ch: str, ascii_only: bool) -> bool:
+    r"""What \w and \b mean by a word character, in sre's two modes."""
+    if ascii_only:
+        return ch.isascii() and (ch.isalnum() or ch == "_")
+    return ch.isalnum() or ch == "_"
+
+
+def in_category(name: str, ch: str, ascii_only: bool) -> bool:
+    r"""sre's \d, \s and \w: str.isdecimal/isspace/isalnum are the same Unicode
+    tables sre uses (Py_UNICODE_ISDECIMAL and friends)."""
+    if name == "digit":
+        return "0" <= ch <= "9" if ascii_only else ch.isdecimal()
+    if name == "space":
+        return ch in _ASCII_SPACE if ascii_only else ch.isspace()
+    return is_word_char(ch, ascii_only)
+
+
+def case_variants(ch: str, ascii_only: bool) -> set[str]:
+    """Characters that IGNORECASE treats as equal to ch.
+
+    sre compares simple lowercase forms and then consults re._casefix for
+    the folds lowercasing misses (s and the long s, k and the Kelvin sign).
+    Under ASCII only ASCII letters fold.
+    """
+    if ascii_only:
+        return {ch, ch.lower(), ch.upper()} if ch.isascii() else {ch}
+    variants = {ch}
+    variants.update(v for v in (ch.lower(), ch.upper()) if len(v) == 1)
+    for v in list(variants):
+        variants.update(chr(c) for c in _casefix._EXTRA_CASES.get(ord(v), ()))
+    return variants
+
+
+@dataclass(frozen=True)
+class CharSet:
+    """A predicate on one character, with the flags that change it baked in.
+
+    items are ("char", code point), ("range", low, high) or
+    ("category", "digit" | "word" | "space", negated).
+    """
+    items: tuple[tuple, ...]
+    negated: bool
+    ignorecase: bool
+    ascii_only: bool
+    text: str
+
+    def matches(self, ch: str) -> bool:
+        candidates = case_variants(ch, self.ascii_only) if self.ignorecase else (ch,)
+        return any(self._item_matches(c) for c in candidates) != self.negated
+
+    def _item_matches(self, ch: str) -> bool:
+        cp = ord(ch)
+        for item in self.items:
+            if item[0] == "char" and cp == item[1]:
+                return True
+            if item[0] == "range" and item[1] <= cp <= item[2]:
+                return True
+            if item[0] == "category" and in_category(item[1], ch, self.ascii_only) != item[2]:
+                return True
+        return False
+
+    def sample_points(self) -> set[int]:
+        """Code points at which this predicate can change its answer: every
+        literal and range end, its neighbours and its case variants."""
+        ends = set()
+        for item in self.items:
+            if item[0] == "char":
+                ends.add(item[1])
+            elif item[0] == "range":
+                ends.update((item[1], item[2]))
+        points = set()
+        for cp in ends:
+            points.update((cp - 1, cp, cp + 1))
+            points.update(ord(v) for v in case_variants(chr(cp), self.ascii_only))
+        return {p for p in points if 0 <= p <= 0x10FFFF}
+
+    def ranges(self) -> list[tuple[int, int]]:
+        return [(item[1], item[2]) for item in self.items if item[0] == "range"]
+
+    def categories(self) -> set[str]:
+        return {item[1] for item in self.items if item[0] == "category"}
+
+
+@dataclass(frozen=True)
+class Char:
+    charset: CharSet
+
+
+@dataclass(frozen=True)
+class Seq:
+    parts: tuple
+
+
+@dataclass(frozen=True)
+class Alt:
+    options: tuple
+
+
+@dataclass(frozen=True)
+class Group:
+    body: object
+    index: int | None          # None for (?:...)
+
+
+@dataclass(frozen=True)
+class Repeat:
+    body: object
+    lo: int
+    hi: int | None             # None = unbounded
+    kind: str                  # "greedy", "lazy" or "possessive"
+
+
+@dataclass(frozen=True)
+class Atomic:
+    body: object
+
+
+@dataclass(frozen=True)
+class Look:
+    body: object
+    ahead: bool
+    negative: bool
+
+
+@dataclass(frozen=True)
+class Assertion:
+    gate: str                  # one of the zero-width names above
+    text: str
+
+
+@dataclass(frozen=True)
+class Backref:
+    group: int
+
+
+@dataclass(frozen=True)
+class Conditional:
+    group: int
+    yes: object
+    no: object | None
+
+
+@dataclass(frozen=True)
+class Parsed:
+    root: object
+    flags: int                 # global flags, inline ones included, as re sees them
+    unsupported: tuple[str, ...]
+    notes: tuple[str, ...]
+
+    @property
+    def ascii_only(self) -> bool:
+        return bool(self.flags & sre.SRE_FLAG_ASCII)
+
+
+def parse(pattern: str, flags: int = 0) -> Parsed:
+    """Parse with CPython's own parser; raise InvalidPattern if re would refuse it."""
+    _require_compilable(pattern, flags)
+    tree = _parser.parse(pattern, flags)
+    converter = _Converter()
+    root = converter.sequence(tree, tree.state.flags)
+    return Parsed(root, tree.state.flags, tuple(converter.unsupported), tuple(converter.notes))
+
+
+def _require_compilable(pattern: str, flags: int) -> None:
+    """re.compile also runs checks the parser skips (look-behind width, for
+    one), so a pattern counts as valid only if re.compile accepts it."""
+    if not isinstance(pattern, str):
+        raise InvalidPattern(f"expected a str pattern, got {type(pattern).__name__}")
+    if not isinstance(flags, int):
+        raise InvalidPattern(f"flags must be an int, got {type(flags).__name__}")
+    try:
+        re.compile(pattern, flags & ~re.DEBUG)   # DEBUG would print to stdout
+    except re.error as err:
+        where = f" at position {err.pos}" if err.pos is not None else ""
+        raise InvalidPattern(f"{err.msg}{where}") from None
+    except RecursionError:
+        raise InvalidPattern("groups are nested too deeply for Python's re") from None
+    except (ValueError, OverflowError, TypeError) as err:
+        raise InvalidPattern(str(err)) from None
+
+
+class _Converter:
+    """Walks re._parser's (opcode, argument) lists and builds the node tree."""
+
+    def __init__(self) -> None:
+        self.unsupported: list[str] = []
+        self.notes: list[str] = []
+
+    def _note(self, message: str) -> None:
+        if message not in self.notes:
+            self.notes.append(message)
+
+    def _unsupported(self, message: str) -> None:
+        if message not in self.unsupported:
+            self.unsupported.append(message)
+
+    def sequence(self, subpattern, flags: int):
+        parts = tuple(self.item(op, av, flags) for op, av in subpattern)
+        return parts[0] if len(parts) == 1 else Seq(parts)
+
+    def item(self, op, av, flags: int):
+        if op in (sre.LITERAL, sre.NOT_LITERAL, sre.ANY, sre.IN):
+            return Char(self.charset(op, av, flags))
+        if op is sre.BRANCH:
+            return Alt(tuple(self.sequence(option, flags) for option in av[1]))
+        if op is sre.SUBPATTERN:
+            index, add_flags, del_flags, body = av
+            return Group(self.sequence(body, (flags | add_flags) & ~del_flags), index)
+        if op is sre.ATOMIC_GROUP:
+            return Atomic(self.sequence(av, flags))
+        if op in (sre.MAX_REPEAT, sre.MIN_REPEAT, sre.POSSESSIVE_REPEAT):
+            return self.repeat(op, av, flags)
+        if op is sre.AT:
+            return self.anchor(av, flags)
+        if op in (sre.ASSERT, sre.ASSERT_NOT):
+            return self.lookaround(op, av, flags)
+        if op is sre.GROUPREF:
+            self._unsupported(f"backreference \\{av}: what it matches depends on the input")
+            return Backref(av)
+        if op is sre.GROUPREF_EXISTS:
+            group, yes, no = av
+            self._unsupported(f"conditional (?({group})...): which branch runs depends on the input")
+            return Conditional(group, self.sequence(yes, flags), self.sequence(no, flags) if no else None)
+        self._unsupported(f"construct {op} is not analysed")
+        return Assertion(UNKNOWN, str(op))
+
+    def charset(self, op, av, flags: int) -> CharSet:
+        ignorecase = bool(flags & sre.SRE_FLAG_IGNORECASE)
+        ascii_only = bool(flags & sre.SRE_FLAG_ASCII)
+        if op is sre.LITERAL:
+            return CharSet((("char", av),), False, ignorecase, ascii_only, _char_text(av))
+        if op is sre.NOT_LITERAL:
+            return CharSet((("char", av),), True, ignorecase, ascii_only, f"[^{_char_text(av)}]")
+        if op is sre.ANY:
+            if flags & sre.SRE_FLAG_DOTALL:
+                return CharSet((), True, False, ascii_only, "(?s:.)")
+            return CharSet((("char", 10),), True, False, ascii_only, ".")
+        return self.char_class(av, ignorecase, ascii_only)
+
+    def char_class(self, av, ignorecase: bool, ascii_only: bool) -> CharSet:
+        items, texts, negated = [], [], False
+        for op, arg in av:
+            if op is sre.NEGATE:
+                negated = True
+            elif op is sre.LITERAL:
+                items.append(("char", arg))
+                texts.append(_char_text(arg))
+            elif op is sre.RANGE:
+                items.append(("range", arg[0], arg[1]))
+                texts.append(f"{_char_text(arg[0])}-{_char_text(arg[1])}")
+            elif op is sre.CATEGORY:
+                name, cat_negated = _CATEGORIES[arg]
+                items.append(("category", name, cat_negated))
+                texts.append(_CATEGORY_TEXT[name, cat_negated])
+            else:
+                self._unsupported(f"character class item {op} is not analysed")
+        if len(items) == 1 and items[0][0] == "category" and not negated:
+            text = texts[0]
+        else:
+            text = "[" + ("^" if negated else "") + "".join(texts) + "]"
+        return CharSet(tuple(items), negated, ignorecase, ascii_only, text)
+
+    def repeat(self, op, av, flags: int) -> Repeat:
+        lo, hi, body = av
+        kind = {sre.MAX_REPEAT: "greedy", sre.MIN_REPEAT: "lazy"}.get(op, "possessive")
+        return Repeat(self.sequence(body, flags), lo, None if hi == sre.MAXREPEAT else hi, kind)
+
+    def anchor(self, at, flags: int) -> Assertion:
+        multiline = bool(flags & sre.SRE_FLAG_MULTILINE)
+        if at is sre.AT_BEGINNING:
+            return Assertion(LINE_START if multiline else START, "^")
+        if at is sre.AT_BEGINNING_STRING:
+            return Assertion(START, "\\A")
+        if at is sre.AT_END:
+            return Assertion(LINE_END if multiline else END, "$")
+        if at is sre.AT_END_STRING:
+            return Assertion(STRICT_END, "\\Z")
+        self._note("\\b and \\B are assumed to pass while looking for pumps; "
+                   "attack strings are then checked against their exact meaning")
+        if at is sre.AT_BOUNDARY:
+            return Assertion(BOUNDARY, "\\b")
+        return Assertion(NON_BOUNDARY, "\\B")
+
+    def lookaround(self, op, av, flags: int) -> Look:
+        direction, body = av
+        if direction == 1:
+            self._note("lookaheads run as separate atomic sub-matches: their bodies are analysed "
+                       "on their own, and in the main pattern they are assumed to pass")
+        else:
+            self._note("lookbehind bodies have a fixed width in Python, so they cost constant "
+                       "time per try; they are assumed to pass")
+        return Look(self.sequence(body, flags), direction == 1, op is sre.ASSERT_NOT)
+
+
+def gate_holds(gate: str, subject: str, index: int, ascii_only: bool) -> bool:
+    """Whether a zero-width assertion passes at index of subject (index is
+    between subject[index - 1] and subject[index])."""
+    at_end = index >= len(subject)
+    if gate == START:
+        return index == 0
+    if gate == LINE_START:
+        return index == 0 or subject[index - 1] == "\n"
+    if gate == END:
+        return at_end or (index == len(subject) - 1 and subject[index] == "\n")
+    if gate == LINE_END:
+        return at_end or subject[index] == "\n"
+    if gate == STRICT_END:
+        return at_end
+    if gate in (BOUNDARY, NON_BOUNDARY):
+        before = index > 0 and is_word_char(subject[index - 1], ascii_only)
+        after = not at_end and is_word_char(subject[index], ascii_only)
+        return (before != after) == (gate == BOUNDARY)
+    return True
+
+
+def _char_text(cp: int) -> str:
+    ch = chr(cp)
+    if ch == " ":
+        return ch
+    if ch.isprintable():
+        return re.escape(ch)
+    return repr(ch)[1:-1]
+
+
+def render(node) -> str:
+    """The node written back as a pattern: what Python's parser made of the
+    input, which is what pump locations are reported in."""
+    if isinstance(node, Char):
+        return node.charset.text
+    if isinstance(node, Seq):
+        # an alternation inside a sequence is a group of its own in sre's tree
+        return "".join("(?:" + render(part) + ")" if isinstance(part, Alt) else render(part)
+                       for part in node.parts)
+    if isinstance(node, Alt):
+        return "|".join(render(option) for option in node.options)
+    if isinstance(node, Group):
+        return ("(?:" if node.index is None else "(") + render(node.body) + ")"
+    if isinstance(node, Repeat):
+        return _render_repeat(node)
+    if isinstance(node, Atomic):
+        return "(?>" + render(node.body) + ")"
+    if isinstance(node, Look):
+        opener = ("(?" if node.ahead else "(?<") + ("!" if node.negative else "=")
+        return opener + render(node.body) + ")"
+    if isinstance(node, Assertion):
+        return node.text
+    if isinstance(node, Backref):
+        return f"\\{node.group}"
+    no = "|" + render(node.no) if node.no is not None else ""
+    return f"(?({node.group}){render(node.yes)}{no})"
+
+
+def _render_repeat(node: Repeat) -> str:
+    body = render(node.body)
+    if isinstance(node.body, (Seq, Alt, Repeat)):
+        body = "(?:" + body + ")"
+    if (node.lo, node.hi) == (0, None):
+        quantifier = "*"
+    elif (node.lo, node.hi) == (1, None):
+        quantifier = "+"
+    elif (node.lo, node.hi) == (0, 1):
+        quantifier = "?"
+    elif node.lo == node.hi:
+        quantifier = f"{{{node.lo}}}"
+    else:
+        quantifier = f"{{{node.lo},{'' if node.hi is None else node.hi}}}"
+    suffix = {"greedy": "", "lazy": "?", "possessive": "+"}[node.kind]
+    return body + quantifier + suffix

@@ -1,0 +1,195 @@
+"""Unit tests for the bench's own logic: the pieces whose mistakes would silently skew numbers.
+
+Only standard-library parts are imported here, so the suite runs from a clean checkout without
+the baselines (regexploit, recheck) installed.
+"""
+import re
+import unittest
+
+from bench import datasets, measure, stats
+from bench.baselines import recheck_tool, safe_regex
+from bench.verdict import ABSTAIN, CLEAR, FLAGGED
+
+
+class AttackTest(unittest.TestCase):
+    def test_single_pump(self):
+        self.assertEqual(measure.Attack.single("x", "ab", "!").text(3), "xababab!")
+
+    def test_recheck_style_pumps_add_their_bias(self):
+        attack = measure.Attack((("p", "a", 1), ("q", "b", -1)), "!")
+        self.assertEqual(attack.text(2), "paaaqb!")
+
+    def test_negative_counts_are_empty_not_an_error(self):
+        self.assertEqual(measure.Attack((("", "a", -5),), "!").text(1), "!")
+
+
+class PumpCountsTest(unittest.TestCase):
+    def test_doubles_then_ends_on_the_largest_count_under_the_cap(self):
+        counts = list(measure.pump_counts(measure.Attack.single("ab", "c", "!"), cap=50))
+        self.assertEqual(counts, [1, 2, 4, 8, 16, 32, 47])
+        self.assertEqual(len(measure.Attack.single("ab", "c", "!").text(47)), 50)
+
+    def test_attack_longer_than_the_cap_is_not_run(self):
+        self.assertEqual(list(measure.pump_counts(measure.Attack.single("x" * 60, "c", ""), cap=50)), [])
+
+    def test_attack_without_a_pump_runs_once(self):
+        self.assertEqual(list(measure.pump_counts(measure.Attack((), "fixed"), cap=50)), [1])
+
+
+class GrowTest(unittest.TestCase):
+    """Real child processes, small budgets: the harness must tell a hang from a linear run."""
+
+    def test_exponential_regex_hangs_on_a_short_attack(self):
+        witness = measure.grow(r"^(a+)+$", 0, "match", measure.Attack.single("", "a", "!"),
+                               hang_seconds=0.05, cap=200, kill_seconds=5)
+        self.assertTrue(witness.hangs)
+        self.assertLess(witness.length, 200)
+
+    def test_linear_regex_does_not_hang_up_to_the_cap(self):
+        witness = measure.grow(r"^a+$", 0, "match", measure.Attack.single("", "a", "!"),
+                               hang_seconds=0.5, cap=5_000)
+        self.assertFalse(witness.hangs)
+        self.assertEqual(witness.length, 5_000)
+
+    def test_a_pattern_the_child_cannot_compile_is_an_error_not_a_timing(self):
+        with self.assertRaises(measure.MeasureError):
+            measure.time_call("(", 0, "search", "x")
+
+
+class ConfusionTest(unittest.TestCase):
+    def test_counts_and_rates(self):
+        statuses = [FLAGGED, FLAGGED, CLEAR, CLEAR, ABSTAIN, ABSTAIN]
+        truths = [True, False, True, False, True, False]
+        c = stats.confusion(statuses, truths)
+        self.assertEqual((c.tp, c.fp, c.fn, c.tn), (1, 1, 1, 1))
+        self.assertEqual((c.abstain_positive, c.abstain_negative), (1, 1))
+        self.assertAlmostEqual(c.recall, 1 / 3)   # an abstention on a positive is a miss
+        self.assertAlmostEqual(c.precision, 1 / 2)
+
+    def test_rates_are_none_when_undefined(self):
+        c = stats.confusion([CLEAR], [False])
+        self.assertIsNone(c.recall)
+        self.assertIsNone(c.precision)
+
+    def test_lengths_must_match(self):
+        with self.assertRaises(ValueError):
+            stats.confusion([FLAGGED], [True, False])
+
+
+class BootstrapTest(unittest.TestCase):
+    def test_identical_tools_differ_by_exactly_zero(self):
+        result = stats.paired_bootstrap([True, False, True], [True, False, True], resamples=200)
+        self.assertEqual((result["difference"], result["low"], result["high"]), (0.0, 0.0, 0.0))
+
+    def test_tool_that_finds_everything_beats_one_that_finds_nothing(self):
+        result = stats.paired_bootstrap([True] * 5, [False] * 5, resamples=200)
+        self.assertEqual((result["difference"], result["low"], result["high"]), (1.0, 1.0, 1.0))
+
+    def test_interval_brackets_the_estimate_and_repeats_with_the_seed(self):
+        ours = [True, True, False, True, False, True, True, False]
+        theirs = [False, True, False, False, False, True, False, False]
+        first = stats.paired_bootstrap(ours, theirs, resamples=2_000)
+        self.assertLessEqual(first["low"], first["difference"])
+        self.assertLessEqual(first["difference"], first["high"])
+        self.assertEqual(first, stats.paired_bootstrap(ours, theirs, resamples=2_000))
+
+    def test_unpaired_samples_are_refused(self):
+        with self.assertRaises(ValueError):
+            stats.paired_bootstrap([True], [True, False])
+
+
+class PercentileTest(unittest.TestCase):
+    def test_nearest_rank(self):
+        values = list(range(1, 101))
+        self.assertEqual(stats.percentile(values, 0.95), 95)
+        self.assertEqual(stats.percentile([7], 0.95), 7)
+        self.assertIsNone(stats.percentile([], 0.5))
+
+
+class SafeRegexRuleTest(unittest.TestCase):
+    """The published heuristic: star height above 1, or more than 25 repetitions."""
+
+    def verdict(self, pattern):
+        return safe_regex.analyse(pattern, 0).status
+
+    def test_nested_quantifier_is_flagged(self):
+        self.assertEqual(self.verdict(r"(a+)+"), FLAGGED)
+
+    def test_optional_counts_as_repetition(self):
+        self.assertEqual(self.verdict(r"(a?)*"), FLAGGED)
+
+    def test_quantifiers_side_by_side_are_not_nested(self):
+        self.assertEqual(self.verdict(r"a+b*c?"), CLEAR)
+
+    def test_more_than_25_repetitions_is_flagged(self):
+        self.assertEqual(self.verdict("a?" * 25), CLEAR)
+        self.assertEqual(self.verdict("a?" * 26), FLAGGED)
+
+    def test_repetition_inside_lookahead_is_counted(self):
+        self.assertEqual(self.verdict(r"(?:(?=a+)b)*"), FLAGGED)
+
+    def test_invalid_pattern_abstains(self):
+        self.assertEqual(self.verdict("("), ABSTAIN)
+
+
+class RecheckFormTest(unittest.TestCase):
+    def row(self, pattern, flags="", mode="search", lang="python"):
+        return {"pattern": pattern, "flags": flags, "mode": mode, "lang": lang}
+
+    def test_python_only_spellings_are_rewritten(self):
+        self.assertEqual(recheck_tool.rewrite_python_only(r"\A(?P<x>a)(?P=x)\Z"), r"^(?<x>a)\k<x>$")
+
+    def test_escaped_text_is_left_alone(self):
+        self.assertEqual(recheck_tool.rewrite_python_only(r"\(?P<\\A"), r"\(?P<\\A")
+
+    def test_call_mode_becomes_sticky_and_anchored(self):
+        self.assertEqual(recheck_tool.js_form(self.row("a+", "i", "match")), ("a+", "iy"))
+        self.assertEqual(recheck_tool.js_form(self.row("a+", "", "fullmatch")), ("^(?:a+)$", "y"))
+
+    def test_js_rows_use_their_original_source(self):
+        row = {**self.row("(?P<n>a)", lang="js"), "pattern_original": "(?<n>a)"}
+        self.assertEqual(recheck_tool.js_form(row), ("(?<n>a)", ""))
+
+    def test_verbose_whitespace_and_comments_are_stripped_for_js(self):
+        self.assertEqual(recheck_tool.js_form(self.row("a +  # one or more\n b", "xi")), ("a+b", "i"))
+
+    def test_strip_verbose_keeps_classes_and_escapes(self):
+        self.assertEqual(recheck_tool.strip_verbose("[ #] \\  [] x] [^]#]"), "[ #]\\ [] x][^]#]")
+
+    def test_stripped_verbose_pattern_means_the_same_to_python(self):
+        verbose = r"""
+            (?P<int> \d+ )      # integer part
+            (?: \. \d* )?       # optional fraction
+            [ ]? [#]            # literal space and hash
+        """
+        plain = recheck_tool.strip_verbose(verbose)
+        for text in ("12.5 #", "7#", "x"):
+            self.assertEqual(bool(re.fullmatch(verbose, text, re.VERBOSE)), bool(re.fullmatch(plain, text)))
+
+    def test_attack_selfcheck_rebuilds_recheck_string(self):
+        raw = {"attack": {"pumps": [{"prefix": "x", "pump": "ab", "bias": 1}], "suffix": "!",
+                          "base": 2, "string": "xababab!"}}
+        self.assertTrue(recheck_tool.attack_matches_string(raw))
+
+
+class HeldOutFlagsTest(unittest.TestCase):
+    def test_python_flag_spellings(self):
+        self.assertEqual(datasets.flags_from_note("flags re.IGNORECASE | re.DOTALL")[0], "is")
+        self.assertEqual(datasets.flags_from_note("used with re.I | re.M.")[0], "im")
+        self.assertEqual(datasets.flags_from_note("flags re.UNICODE")[0], "")
+
+    def test_other_engines_flags_in_prose(self):
+        note = "Ruby literal /^x.*/m (Ruby ^ is per-line; Ruby /m = Python DOTALL)."
+        self.assertEqual(datasets.flags_from_note(note)[0], "ms")
+
+    def test_bytes_patterns_are_reported_not_guessed(self):
+        letters, unexpressed = datasets.flags_from_note("bytes pattern, flags re.A")
+        self.assertEqual(letters, "a")
+        self.assertEqual(unexpressed, ["bytes pattern"])
+
+    def test_flag_bits(self):
+        self.assertEqual(datasets.flag_bits("ix"), re.IGNORECASE | re.VERBOSE)
+
+
+if __name__ == "__main__":
+    unittest.main()

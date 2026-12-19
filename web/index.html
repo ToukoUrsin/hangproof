@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hangproof: can this regex hang Python?</title>
+<meta name="description" content="Paste a regular expression. hangproof proves whether it can hang Python's re module, with a measured attack string, and proves the fix.">
+<style>
+  :root {
+    --ink: #16181d; --muted: #5d6470; --line: #e4e6ea; --paper: #fbfbf9; --card: #ffffff;
+    --hang: #b42318; --hang-bg: #fef3f2; --safe: #067647; --safe-bg: #ecfdf3; --warn: #93370d; --warn-bg: #fffaeb;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .brand { font-weight: 700; font-size: 20px; letter-spacing: -0.01em; }
+  header a { color: var(--muted); font-size: 14px; }
+  h1 { font-size: clamp(26px, 5vw, 38px); line-height: 1.15; letter-spacing: -0.02em; margin: 36px 0 12px; }
+  .story { color: var(--muted); margin: 0 0 28px; max-width: 62ch; }
+  .story a { color: inherit; }
+  label.field { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+  textarea { width: 100%; min-height: 92px; resize: vertical; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+             background: var(--card); font: 15px/1.45 var(--mono); color: var(--ink); }
+  textarea:focus, button:focus-visible, .chip:focus-visible { outline: 2px solid #2e5bff; outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+  .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--card); }
+  .modes button { border: 0; background: none; padding: 7px 13px; font: 14px var(--mono); color: var(--muted); cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .go { margin-left: auto; border: 0; border-radius: 999px; background: var(--ink); color: #fff; padding: 9px 20px; font-weight: 600; font-size: 15px; cursor: pointer; }
+  .go[disabled] { opacity: 0.55; cursor: progress; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 5px 12px; font-size: 13px; color: var(--ink); cursor: pointer; }
+  .result { margin-top: 30px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .result[hidden] { display: none; }
+  .pill { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; }
+  .pill.hangs { color: var(--hang); background: var(--hang-bg); }
+  .pill.safe { color: var(--safe); background: var(--safe-bg); }
+  .pill.other { color: var(--warn); background: var(--warn-bg); }
+  .headline { font-size: clamp(20px, 3.6vw, 26px); line-height: 1.25; font-weight: 650; margin: 12px 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 24px 0 8px; }
+  pre { margin: 0; padding: 12px 14px; background: #f5f6f8; border-radius: 10px; overflow-x: auto; font: 13.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
+  .chart { width: 100%; height: auto; display: block; }
+  .chart text { font: 11px var(--mono); fill: var(--muted); }
+  .fixline { margin: 8px 0 0; font-size: 14px; }
+  ul.notes { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+  .error { color: var(--hang); margin-top: 14px; }
+  .cached { color: var(--muted); font-size: 13px; margin-top: 14px; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+  footer a { color: inherit; }
+  @media (max-width: 480px) { main { padding-top: 18px; } .go { width: 100%; margin-left: 0; } .result { padding: 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <span class="brand">hangproof</span>
+    <a href="https://github.com/ToukoUrsin/hangproof">Source and tests</a>
+  </header>
+
+  <h1>Can this regex hang your service?</h1>
+  <p class="story">At 13:42 UTC on 2 July 2019 a Cloudflare engineer deployed one firewall rule. Its regular expression exhausted every CPU core serving HTTP traffic worldwide, and Cloudflare was down for 27 minutes
+    (<a href="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/">post-mortem</a>).
+    hangproof finds that kind of regex, proves the hang by timing Python's own <code>re</code>, and proves its fix.</p>
+
+  <form id="form">
+    <label class="field" for="pattern">Regular expression (Python syntax)</label>
+    <textarea id="pattern" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+    <div class="row">
+      <div class="modes" role="group" aria-label="How your code calls the regex">
+        <button type="button" data-mode="search" aria-pressed="true">re.search</button>
+        <button type="button" data-mode="match" aria-pressed="false">re.match</button>
+        <button type="button" data-mode="fullmatch" aria-pressed="false">re.fullmatch</button>
+      </div>
+      <button class="go" id="go" type="submit">Check</button>
+    </div>
+    <div class="chips" id="chips"></div>
+    <p class="error" id="error" role="alert" hidden></p>
+  </form>
+
+  <section class="result" id="result" aria-live="polite" hidden>
+    <span class="pill" id="pill"></span>
+    <p class="headline" id="headline"></p>
+    <p class="sub" id="sub"></p>
+    <div id="attackBlock"><h2>Reproduce it</h2><pre id="attack"></pre></div>
+    <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" viewBox="0 0 640 180" role="img"></svg></div>
+    <div id="fixBlock"><h2>Fix</h2><pre id="fix"></pre><p class="fixline" id="fixline"></p></div>
+    <div id="notesBlock"><h2>Notes</h2><ul class="notes" id="notes"></ul></div>
+    <p class="cached" id="cached" hidden></p>
+  </section>
+
+  <footer>
+    Every verdict is measured live in CPython's <code>re</code> on this server; one check runs at a time, so a proof can take a few seconds.
+    The command-line tool runs the same checks on your machine, with no rate limit: <a href="https://github.com/ToukoUrsin/hangproof">github.com/ToukoUrsin/hangproof</a>. Made by Touko Ursin.
+  </footer>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let mode = "search";
+let examples = [];
+
+// Python's repr() for str, so the reproduce line can be pasted into a REPL as is.
+function pyRepr(s) {
+  let out = "'";
+  for (const ch of s) {
+    const code = ch.codePointAt(0);
+    if (ch === "\\") out += "\\\\";
+    else if (ch === "'") out += "\\'";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\r") out += "\\r";
+    else if (code < 32 || code === 127) out += "\\x" + code.toString(16).padStart(2, "0");
+    else out += ch;
+  }
+  return out + "'";
+}
+
+function setMode(next) {
+  mode = next;
+  for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-pressed", String(b.dataset.mode === next));
+}
+
+function reproduceLine(r) {
+  const pump = r.pumps[0];
+  const last = r.proof.curve[r.proof.curve.length - 1];
+  const n = Math.max(1, Math.round((last[0] - pump.prefix.length - pump.suffix.length) / pump.pump.length));
+  const parts = [];
+  if (pump.prefix) parts.push(pyRepr(pump.prefix));
+  parts.push(pyRepr(pump.pump) + " * " + n);
+  if (pump.suffix) parts.push(pyRepr(pump.suffix));
+  return "import re\n" + r.proof.call + "(" + pyRepr(r.pattern) + ", " + parts.join(" + ") + ")";
+}
+
+function drawCurve(curve) {
+  const svg = $("chart");
+  const W = 640, H = 180, L = 52, B = 26, T = 10, R = 12;
+  const maxX = Math.max(...curve.map((p) => p[0])), maxY = Math.max(...curve.map((p) => p[1]), 0.001);
+  const x = (v) => L + (v / maxX) * (W - L - R), y = (v) => H - B - (v / maxY) * (H - B - T);
+  const pts = curve.map((p) => x(p[0]).toFixed(1) + "," + y(p[1]).toFixed(1)).join(" ");
+  const dots = curve.map((p) => '<circle cx="' + x(p[0]).toFixed(1) + '" cy="' + y(p[1]).toFixed(1) + '" r="3" fill="#b42318"/>').join("");
+  svg.innerHTML =
+    '<line x1="' + L + '" y1="' + (H - B) + '" x2="' + (W - R) + '" y2="' + (H - B) + '" stroke="#e4e6ea"/>' +
+    '<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (H - B) + '" stroke="#e4e6ea"/>' +
+    '<polyline points="' + pts + '" fill="none" stroke="#b42318" stroke-width="2"/>' + dots +
+    '<text x="' + L + '" y="' + (H - 6) + '">0</text>' +
+    '<text x="' + (W - R) + '" y="' + (H - 6) + '" text-anchor="end">' + maxX.toLocaleString() + ' chars</text>' +
+    '<text x="' + (L - 6) + '" y="' + (T + 10) + '" text-anchor="end">' + maxY.toFixed(2) + ' s</text>' +
+    '<text x="' + (L - 6) + '" y="' + (H - B) + '" text-anchor="end">0 s</text>';
+  svg.setAttribute("aria-label", "Match time grows from " + curve[0][1].toFixed(3) + " s to " + maxY.toFixed(2) + " s as the input grows to " + maxX + " characters");
+}
+
+function render(r, cachedNote) {
+  const proven = r.verdict === "hangs-proven";
+  const pill = $("pill");
+  pill.className = "pill " + (proven || r.verdict === "can-hang" ? "hangs" : r.verdict === "safe" ? "safe" : "other");
+  pill.textContent = { "hangs-proven": "Hangs: proven", "can-hang": "Can hang", "safe": "Safe", "unsupported": "Not analysed", "invalid": "Not a regex" }[r.verdict] || r.verdict;
+  let headline = "", sub = "";
+  if (proven) {
+    const last = r.proof.curve[r.proof.curve.length - 1];
+    headline = "A " + last[0].toLocaleString() + "-character string makes " + r.proof.call + " run " + last[1].toFixed(2) + " s.";
+    sub = (r.pumps[0].kind === "exponential" ? "Exponential backtracking" : "Polynomial backtracking") + ", " + r.proof.growth + ". Found in " + r.pumps[0].where + ".";
+  } else if (r.verdict === "can-hang") {
+    headline = "The structure can backtrack " + (r.pumps[0].kind === "exponential" ? "exponentially" : "polynomially") + ", but no run passed the time budget.";
+    sub = "Not proven: hangproof only says 'hangs' after measuring it.";
+  } else if (r.verdict === "safe") {
+    headline = "No catastrophic backtracking under " + r.mode + ".";
+    sub = "Every repeated part has one way to match each input.";
+  } else if (r.verdict === "unsupported") {
+    headline = "Not analysed: " + r.unsupported.join(", ") + ".";
+    sub = "hangproof will not call a regex safe when it cannot analyse part of it.";
+  } else {
+    headline = "Python's re rejects this pattern.";
+    sub = (r.notes || []).join(" ");
+  }
+  $("headline").textContent = headline;
+  $("sub").textContent = sub;
+  $("attackBlock").hidden = $("curveBlock").hidden = !proven;
+  if (proven) { $("attack").textContent = reproduceLine(r); drawCurve(r.proof.curve); }
+  $("fixBlock").hidden = !r.fix;
+  if (r.fix) {
+    $("fix").textContent = r.fix.pattern;
+    const verified = r.fix.disagreed === 0 && r.fix.agreed > 0;
+    $("fixline").textContent = verified
+      ? r.fix.how + ". The attack string now takes " + (r.fix.attack_seconds_after * 1000).toFixed(2) + " ms, and the fix agrees with the original on all " + r.fix.agreed.toLocaleString() + " generated test strings."
+      : "Candidate only: it disagrees with the original on " + r.fix.disagreed + " of " + (r.fix.agreed + r.fix.disagreed) + " test strings, so it is not a drop-in replacement.";
+  }
+  const notes = (r.notes || []).filter(Boolean);
+  $("notesBlock").hidden = notes.length === 0 || r.verdict === "invalid";
+  $("notes").innerHTML = "";
+  for (const n of notes) { const li = document.createElement("li"); li.textContent = n; $("notes").appendChild(li); }
+  $("cached").hidden = !cachedNote;
+  $("cached").textContent = cachedNote || "";
+  $("result").hidden = false;
+}
+
+async function runCheck(event) {
+  if (event) event.preventDefault();
+  const pattern = $("pattern").value.replace(/\n$/, "");
+  $("error").hidden = true;
+  $("go").disabled = true;
+  $("go").textContent = "Measuring...";
+  try {
+    const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pattern, mode }) });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "The check failed.");
+    render(body, "");
+  } catch (err) {
+    $("error").textContent = err.message === "Failed to fetch" ? "The server did not answer. It may be waking up; try again in a few seconds." : err.message;
+    $("error").hidden = false;
+  } finally {
+    $("go").disabled = false;
+    $("go").textContent = "Check";
+  }
+}
+
+function showExample(ex) {
+  $("pattern").value = ex.result.pattern;
+  setMode(ex.result.mode);
+  render(ex.result, ex.label + ": measured " + ex.measured_at + ". Press Check to measure it again on this server, now.");
+}
+
+async function init() {
+  for (const b of document.querySelectorAll(".modes button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+  $("form").addEventListener("submit", runCheck);
+  try {
+    examples = await (await fetch("/api/examples")).json();
+  } catch { examples = []; }
+  for (const ex of examples) {
+    const chip = document.createElement("button");
+    chip.type = "button"; chip.className = "chip"; chip.textContent = ex.label;
+    chip.addEventListener("click", () => showExample(ex));
+    $("chips").appendChild(chip);
+  }
+  if (examples.length) showExample(examples[0]);
+}
+init();
+</script>
+</body>
+</html>

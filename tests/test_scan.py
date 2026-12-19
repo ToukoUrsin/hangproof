@@ -1,0 +1,222 @@
+"""Tests for the source scanner, on tiny fixture files and hostile temporary trees."""
+import json
+import os
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from hangproof import report
+from hangproof.api import MODES
+from hangproof.model import Pump, Result, Verdict
+from hangproof.scan import Site, Skipped, scan
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "scan"
+FIND_ME = 'import re\nre.search("find-me", "x")\n'
+
+
+def sites_in(found, file):
+    return [site for site in found.sites if site.file == file]
+
+
+class FixtureTreeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.found = scan(str(FIXTURES))
+
+    def test_direct_calls_in_every_literal_form(self):
+        summary = [(site.line, site.pattern, site.flags, site.modes, site.call)
+                   for site in sites_in(self.found, "calls.py")]
+        self.assertEqual(summary, [
+            (6, r"\d+$", 0, ("search",), "re.search"),
+            (7, "ab", 0, ("match",), "rx.match"),
+            (8, "(x|y)+", 0, ("fullmatch",), "fullmatch"),
+            (9, "a+", re.M | re.S, ("search",), "re.sub"),
+            (10, "b+", re.I, ("search",), "re.findall"),
+            (11, r"\s*,\s*", re.X, ("search",), "re.split"),
+            (12, "c+", 0, ("fullmatch",), "re.compile"),
+            (13, "m+", 0, ("search",), "make"),
+            (14, r"^(a+)+$", 0, ("match",), "re.match"),
+            (15, "d+", 0, ("search",), "re.search"),
+        ])
+
+    def test_columns_are_one_based(self):
+        self.assertEqual({site.col for site in sites_in(self.found, "calls.py")}, {1})
+
+    def test_compiled_patterns_are_traced_to_the_methods_called_on_them(self):
+        by_pattern = {site.pattern: site for site in sites_in(self.found, "traced.py")}
+        self.assertEqual(by_pattern[r"\w+"].modes, ("search",))
+        self.assertEqual(by_pattern[r"\w+"].flags, re.I)
+        self.assertEqual(by_pattern[r"\w+"].note,
+                         "used as .findall (line 11); uses from other modules are not traced")
+        self.assertEqual(by_pattern[r"\s+"].modes, ("match", "fullmatch"))
+        self.assertEqual(by_pattern[r"\s+"].note, "used as .match (line 15), .fullmatch (line 16)")
+        self.assertEqual(by_pattern["k+"].modes, ("match",))
+        self.assertEqual(by_pattern["v+"].modes, ("fullmatch",))
+
+    def test_a_pattern_whose_use_is_not_traced_is_checked_in_every_mode(self):
+        by_pattern = {site.pattern: site for site in sites_in(self.found, "traced.py")}
+        self.assertEqual(by_pattern["leak"].modes, MODES)
+        self.assertIn("passed on or stored", by_pattern["leak"].note)
+        self.assertEqual(by_pattern["unused"].modes, MODES)
+        self.assertIn("no method is called", by_pattern["unused"].note)
+
+    def test_calls_that_cannot_be_analysed_are_skipped_never_dropped(self):
+        self.assertEqual(sites_in(self.found, "skipped.py"), [])
+        reasons = {item.line: item.reason for item in self.found.skipped
+                   if item.file == "skipped.py"}
+        self.assertEqual(sorted(reasons), [5, 6, 7, 8, 9, 10, 11])
+        self.assertIn("not a literal (PATTERN)", reasons[5])
+        self.assertIn("not a literal", reasons[6])
+        self.assertIn("bytes pattern", reasons[7])
+        self.assertIn("flags are not a literal (FLAGS)", reasons[8])
+        self.assertIn("pattern not given literally", reasons[9])
+        self.assertIn("pattern not given literally", reasons[10])
+        self.assertIn("flags unknown", reasons[11])
+
+    def test_another_engine_named_re_is_not_mistaken_for_re(self):
+        self.assertEqual(sites_in(self.found, "not_re.py"), [])
+
+    def test_a_coding_cookie_is_honoured(self):
+        self.assertEqual([site.pattern for site in sites_in(self.found, "latin1.py")], ["café+"])
+
+    def test_binary_and_broken_files_are_reported_and_the_scan_goes_on(self):
+        whole_file = {item.file: item.reason for item in self.found.skipped if item.line == 0}
+        self.assertIn("null bytes", whole_file["binary.py"])
+        self.assertIn("not valid Python", whole_file["broken_syntax.py"])
+        self.assertEqual(self.found.files_scanned, 6)
+
+    def test_hidden_virtualenv_and_installed_code_is_not_scanned(self):
+        files = ({site.file for site in self.found.sites}
+                 | {item.file for item in self.found.skipped})
+        self.assertEqual(files, {"calls.py", "traced.py", "skipped.py", "latin1.py", "binary.py",
+                                 "broken_syntax.py", os.path.join("pkg", "nested.py")})
+
+    def test_order_is_stable_files_then_lines(self):
+        files = [site.file for site in self.found.sites]
+        self.assertEqual(files[-1], os.path.join("pkg", "nested.py"))
+        self.assertEqual(scan(str(FIXTURES)), self.found)
+
+
+class SingleFileTest(unittest.TestCase):
+    def test_a_file_path_is_scanned_under_the_name_given(self):
+        path = str(FIXTURES / "calls.py")
+        found = scan(path)
+        self.assertEqual({site.file for site in found.sites}, {path})
+        self.assertEqual(found.files_scanned, 1)
+
+    def test_a_missing_path_is_an_error_not_an_empty_scan(self):
+        with self.assertRaises(FileNotFoundError):
+            scan(str(FIXTURES / "no-such-file.py"))
+
+
+class HostileTreeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name, "root")
+        self.root.mkdir()
+
+    def tearDown(self):
+        for path in Path(self.tmp.name).rglob("*"):
+            if not path.is_symlink():
+                path.chmod(0o700)
+        self.tmp.cleanup()
+
+    def write(self, relative: str, text: str = FIND_ME) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_a_symlink_out_of_the_root_is_not_followed(self):
+        outside = Path(self.tmp.name, "outside.py")
+        outside.write_text(FIND_ME)
+        (self.root / "link.py").symlink_to(outside)
+        found = scan(str(self.root))
+        self.assertEqual(found.sites, ())
+        self.assertIn("symlink to outside", found.skipped[0].reason)
+
+    def test_a_symlinked_directory_is_not_walked(self):
+        outside = Path(self.tmp.name, "outside")
+        outside.mkdir()
+        (outside / "deep.py").write_text(FIND_ME)
+        (self.root / "linked").symlink_to(outside, target_is_directory=True)
+        self.assertEqual(scan(str(self.root)).sites, ())
+
+    def test_a_symlink_inside_the_root_is_followed(self):
+        self.write("real.py")
+        (self.root / "alias.py").symlink_to(self.root / "real.py")
+        self.assertEqual(sorted(site.file for site in scan(str(self.root)).sites),
+                         ["alias.py", "real.py"])
+
+    def test_node_modules_is_not_scanned_and_a_directory_named_py_is_walked(self):
+        self.write("node_modules/dependency.py")
+        self.write("odd.py/inner.py")
+        self.assertEqual([site.file for site in scan(str(self.root)).sites],
+                         [os.path.join("odd.py", "inner.py")])
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "root can read anything")
+    def test_unreadable_files_and_directories_are_reported(self):
+        self.write("locked.py").chmod(0)
+        self.write("closed/inside.py")
+        (self.root / "closed").chmod(0)
+        reasons = {item.file: item.reason for item in scan(str(self.root)).skipped}
+        self.assertIn("cannot read", reasons["locked.py"])
+        self.assertIn("cannot read directory", reasons["closed"])
+
+    def test_absurdly_nested_source_is_skipped_not_a_crash(self):
+        self.write("parens.py", "x = " + "(" * 5000 + "1" + ")" * 5000 + "\n")
+        self.write("unary.py", "x = " + "-" * 200_000 + "1\n")
+        found = scan(str(self.root))
+        self.assertEqual(found.files_scanned + len(found.skipped), 2)
+
+    def test_a_pathologically_deep_expression_is_skipped_not_a_crash(self):
+        deep_pattern = " + ".join(["p"] * 20_000)
+        self.write("deep.py", f"import re\nre.search({deep_pattern}, 'x')\n")
+        found = scan(str(self.root))
+        self.assertEqual(found.sites, ())
+        self.assertTrue(found.skipped)
+
+    def test_a_lone_surrogate_in_a_literal_survives_to_the_report(self):
+        self.write("surrogate.py", 'import re\nre.search("\\ud800+", "x")\n')
+        site = scan(str(self.root)).sites[0]
+        self.assertEqual(site.pattern, "\ud800+")
+        result = Result(site.pattern, 0, "search", Verdict.SAFE)
+        text = report.render_scan_text([(site, result)], [], 1)
+        self.assertNotIn("\ud800", text)
+        json.dumps(report.scan_to_json(str(self.root), [(site, result)], []), ensure_ascii=True)
+
+
+class ScanReportRenderingTest(unittest.TestCase):
+    SAFE_SITE = Site("a.py", 3, 5, "abc", 0, ("search",), "re.search")
+    RISKY_SITE = Site("b.py", 7, 1, "^(a+)+$", 0, MODES, "re.compile", "no method is called on it")
+    PUMP = Pump("exponential", None, "", "a", "!", "group 1")
+
+    def checked(self):
+        return [(self.SAFE_SITE, Result("abc", 0, "search", Verdict.SAFE)),
+                (self.RISKY_SITE,
+                 Result("^(a+)+$", 0, "fullmatch", Verdict.CAN_HANG, (self.PUMP,)))]
+
+    def test_one_line_per_safe_site_and_evidence_under_risky_ones(self):
+        lines = report.render_scan_text(self.checked(), [Skipped("c.py", 0, "not valid Python")], 4)
+        lines = lines.splitlines()
+        self.assertEqual(lines[0], "a.py:3:5  SAFE  re.search  r'abc'")
+        self.assertEqual(lines[1], "b.py:7:1  CAN HANG  re.compile  r'^(a+)+$'")
+        self.assertTrue(
+            lines[2].startswith("    CAN HANG: exponential backtracking under re.fullmatch"))
+        self.assertIn("    site     no method is called on it", lines)
+        self.assertIn("c.py  SKIPPED  not valid Python", lines)
+        self.assertEqual(lines[-1], "2 regex sites in 4 Python files: 1 safe, 1 can hang; "
+                                    "1 skipped (not analysed, see above)")
+
+    def test_json_has_stable_keys(self):
+        document = report.scan_to_json("root", self.checked(), [Skipped("c.py", 0, "why")])
+        self.assertEqual(set(document), {"schema", "root", "sites", "skipped"})
+        self.assertEqual(set(document["sites"][1]),
+                         {"file", "line", "col", "call", "modes", "note", "result"})
+        self.assertEqual(document["sites"][1]["modes"], list(MODES))
+        self.assertEqual(document["skipped"], [{"file": "c.py", "line": 0, "reason": "why"}])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,143 @@
+"""The live demo: a one-page site that runs hangproof on a pattern the visitor types.
+
+Standard library only (http.server), like the tool itself. The server measures
+regexes in CPython's real re module, so a visitor can make it burn CPU on
+purpose; every limit below exists to keep one visitor from taking the demo down
+for the next one.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections import defaultdict
+from dataclasses import asdict
+from enum import Enum
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from hangproof.api import check
+
+HERE = Path(__file__).resolve().parent
+PAGE = (HERE / "index.html").read_bytes()
+EXAMPLES = json.loads((HERE / "examples.json").read_text(encoding="utf-8"))
+
+MAX_PATTERN_CHARS = 2_000      # the famous outage regexes are all under 200 chars
+BUDGET_S = 1.0                 # a measured run this slow counts as a proven hang
+MAX_BODY_BYTES = 16_384
+REQUESTS_PER_MINUTE = 12       # per client address; one proof can use ~10 s of CPU
+
+# One analysis at a time: the machine has one shared CPU, and timing runs that
+# compete for it would report inflated, unreproducible numbers.
+_analysis_lock = threading.Semaphore(1)
+_recent_requests: dict[str, list[float]] = defaultdict(list)
+_rate_lock = threading.Lock()
+
+
+def _to_json(value):
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError(f"cannot serialise {type(value).__name__}")
+
+
+def _allowed(client: str) -> bool:
+    now = time.monotonic()
+    with _rate_lock:
+        window = [t for t in _recent_requests[client] if now - t < 60]
+        if len(window) >= REQUESTS_PER_MINUTE:
+            _recent_requests[client] = window
+            return False
+        window.append(now)
+        _recent_requests[client] = window
+        return True
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "hangproof-demo"
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path == "/":
+            self._send(HTTPStatus.OK, PAGE, "text/html; charset=utf-8")
+        elif path == "/healthz":
+            self._send(HTTPStatus.OK, b"ok", "text/plain")
+        elif path == "/api/examples":
+            self._send_json(HTTPStatus.OK, EXAMPLES)
+        else:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/check":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
+        request, error = self._read_request()
+        if error:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": error})
+            return
+        client = self.headers.get("Fly-Client-IP") or self.client_address[0]
+        if not _allowed(client):
+            self._send_json(HTTPStatus.TOO_MANY_REQUESTS,
+                            {"error": "Too many checks from your address. Try again in a minute."})
+            return
+        if not _analysis_lock.acquire(timeout=30):
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE,
+                            {"error": "Another visitor's check is running. Try again in a few seconds."})
+            return
+        try:
+            started = time.perf_counter()
+            result = check(request["pattern"], mode=request["mode"], budget_s=BUDGET_S)
+            body = asdict(result)
+            body["elapsed_s"] = round(time.perf_counter() - started, 3)
+            self._send_json(HTTPStatus.OK, body)
+        finally:
+            _analysis_lock.release()
+
+    def _read_request(self) -> tuple[dict, str | None]:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return {}, "Content-Length must be a number."
+        if length <= 0 or length > MAX_BODY_BYTES:
+            return {}, f"Send a JSON body of 1 to {MAX_BODY_BYTES} bytes."
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return {}, "The body must be UTF-8 JSON."
+        pattern = data.get("pattern") if isinstance(data, dict) else None
+        mode = data.get("mode", "search") if isinstance(data, dict) else None
+        if not isinstance(pattern, str):
+            return {}, "Give a pattern as a string."
+        if len(pattern) > MAX_PATTERN_CHARS:
+            return {}, f"Patterns are limited to {MAX_PATTERN_CHARS} characters on this demo; the command-line tool accepts up to 100,000."
+        if mode not in ("search", "match", "fullmatch"):
+            return {}, "mode must be search, match or fullmatch."
+        return {"pattern": pattern, "mode": mode}, None
+
+    def _send_json(self, status: HTTPStatus, payload) -> None:
+        self._send(status, json.dumps(payload, default=_to_json).encode("utf-8"), "application/json")
+
+    def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store" if content_type == "application/json" else "public, max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt: str, *args) -> None:
+        # Fly collects stdout; keep one short line per request and never log patterns,
+        # which are visitor input.
+        print(f"{self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}", flush=True)
+
+
+def main() -> None:
+    port = int(os.environ.get("PORT", "8080"))
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -45,6 +45,13 @@ class Fix:
     attack_seconds_after: float
     agreed: int
     disagreed: int
+    # The shortest generated string on which the rewrite and the original differ,
+    # when they do; None for a verified fix.
+    counterexample: str | None = None
+    # What a fresh analysis of the rewrite still finds: "safe", or the remaining
+    # worst case (e.g. "polynomial, degree 2"). A fix that only defuses the one
+    # attack we measured must not read as "linear".
+    residual: str = ""
 
     @property
     def verified(self) -> bool:

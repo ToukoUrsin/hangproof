@@ -1,0 +1,423 @@
+"""Behaviour of the static engine: syntax.parse, nfa.build and ambiguity.analyse.
+
+Each test is named after the behaviour it proves. Expected verdicts were
+checked against CPython's re itself; where a test times re, the input is kept
+small enough that the safe side runs in milliseconds.
+"""
+import re
+import time
+import unittest
+
+from hangproof.ambiguity import BUDGET_EXCEEDED, Analysis, analyse
+from hangproof.nfa import REPEAT_EXPANSION_LIMIT
+from hangproof.syntax import InvalidPattern, parse, render
+
+CLOUDFLARE_2019 = (r"(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|"
+                   + chr(96) + r"|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))")
+
+
+class EngineCase(unittest.TestCase):
+    """Assertions phrased as verdicts, so a failure says what was expected."""
+
+    def assertExponential(self, pattern, flags=0, mode="search"):
+        result = analyse(pattern, flags, mode)
+        self.assertTrue(result.pumps, f"{pattern!r} ({mode}): no pump found; notes: {result.notes}")
+        self.assertEqual(result.pumps[0].kind, "exponential", f"{pattern!r}: {result.pumps[0]}")
+        return result
+
+    def assertPolynomial(self, pattern, degree, flags=0, mode="search"):
+        result = analyse(pattern, flags, mode)
+        self.assertTrue(result.pumps, f"{pattern!r} ({mode}): no pump found; notes: {result.notes}")
+        top = result.pumps[0]
+        self.assertEqual((top.kind, top.degree), ("polynomial", degree), f"{pattern!r}: {top}")
+        return result
+
+    def assertSafe(self, pattern, flags=0, mode="search"):
+        result = analyse(pattern, flags, mode)
+        self.assertEqual(result.pumps, (), f"{pattern!r} ({mode}) should be safe")
+        self.assertEqual(result.unsupported, (), f"{pattern!r} ({mode}) should be fully analysed")
+        self.assertTrue(result.safe)
+        return result
+
+    def assertAttackFails(self, pattern, pump, flags=0, mode="search", repeats=6):
+        """The suffix must make the real matcher fail, or it would not backtrack."""
+        attack = pump.attack(repeats)
+        self.assertIsNone(getattr(re.compile(pattern, flags), mode)(attack),
+                          f"{pattern!r} matched its own attack {attack!r}")
+
+
+class ExponentialTest(EngineCase):
+    def test_nested_plus_with_end_anchor_is_exponential(self):
+        result = self.assertExponential(r"^(a+)+$")
+        self.assertEqual(result.pumps[0].pump, "a")
+        self.assertIsNone(result.pumps[0].degree)
+
+    def test_duplicate_alternatives_are_exponential_after_prefix_factoring(self):
+        # re._parser turns (a|a) into a(?:|): the ambiguity is in empty paths.
+        self.assertIn("(?:|)", render(parse(r"(a|a)*$").root))
+        self.assertExponential(r"(a|a)*$", mode="match")
+
+    def test_words_with_optional_space_are_exponential(self):
+        self.assertExponential(r"^(\w+\s?)*$")
+
+    def test_overlapping_alternatives_of_different_length_are_exponential(self):
+        self.assertExponential(r"^(a|aa)*$")
+
+    def test_star_of_star_is_exponential(self):
+        self.assertExponential(r"^(a*)*$")
+
+    def test_exponential_attack_suffix_makes_re_fail(self):
+        pattern = r"^(\w+\s?)*$"
+        self.assertAttackFails(pattern, analyse(pattern).pumps[0])
+
+    def test_exponential_pump_hangs_the_real_matcher(self):
+        pump = analyse(r"^(a+)+$").pumps[0]
+        regex = re.compile(r"^(a+)+$")
+        timings = []
+        for n in (14, 18):
+            start = time.perf_counter()
+            regex.search(pump.attack(n))
+            timings.append(time.perf_counter() - start)
+        self.assertGreater(timings[1], 4 * timings[0])
+
+    def test_cloudflare_waf_regex_of_2019_is_flagged(self):
+        result = analyse(CLOUDFLARE_2019)
+        self.assertTrue(result.pumps)
+        self.assertAttackFails(CLOUDFLARE_2019, result.pumps[0])
+
+
+class PolynomialTest(EngineCase):
+    def test_trailing_whitespace_is_quadratic_under_search(self):
+        result = self.assertPolynomial(r"\s+$", 2)
+        self.assertEqual(result.pumps[0].pump, " ")
+        self.assertIn("search scan", result.pumps[0].where)
+
+    def test_three_dot_stars_are_cubic_under_match(self):
+        self.assertPolynomial(r".*a.*b.*c", 3, mode="match")
+
+    def test_search_adds_one_degree_to_dot_stars(self):
+        self.assertPolynomial(r".*a.*b.*c", 4)
+
+    def test_three_adjacent_stars_are_cubic(self):
+        self.assertPolynomial(r"^a*a*a*$", 3, mode="match")
+
+    def test_two_adjacent_digit_runs_are_quadratic(self):
+        self.assertPolynomial(r"^\d+\d+$", 2, mode="match")
+
+    def test_unanchored_plus_before_missing_literal_is_quadratic_under_search(self):
+        self.assertPolynomial(r"a+b", 2)
+
+    def test_steepest_chain_wins_over_a_shallower_one(self):
+        # \d*\d* links two loops with "0", a*a*a* three with "a": keep the cubic one
+        result = self.assertPolynomial(r"^(?:\d*\d*x|a*a*a*y)$", 3, mode="match")
+        self.assertEqual(result.pumps[0].pump, "a")
+
+    def test_polynomial_attack_suffix_makes_re_fail(self):
+        pump = analyse(r"\s+$").pumps[0]
+        self.assertAttackFails(r"\s+$", pump)
+
+
+class SafeTest(EngineCase):
+    def test_single_char_alternatives_are_merged_into_one_class(self):
+        self.assertIn(r"[\d\w]", render(parse(r"^(\d|\w)+$").root))
+        self.assertSafe(r"^(\d|\w)+$")
+
+    def test_merged_class_really_runs_fast(self):
+        start = time.perf_counter()
+        re.search(r"^(\d|\w)+$", "1" * 5000 + "!")
+        self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_plus_then_literal_is_safe_under_match(self):
+        self.assertSafe(r"a+b", mode="match")
+
+    def test_literal_is_safe(self):
+        self.assertSafe("abc")
+
+    def test_iso_date_is_safe(self):
+        self.assertSafe(r"^\d{4}-\d{2}-\d{2}$")
+
+    def test_anchored_plus_is_safe_under_search(self):
+        self.assertSafe(r"^a+$")
+
+    def test_disjoint_alternatives_in_a_loop_are_safe(self):
+        self.assertSafe(r"^(ab|cd)*$")
+
+    def test_trailing_whitespace_is_linear_under_match(self):
+        self.assertSafe(r"\s+$", mode="match")
+
+    def test_empty_pattern_is_safe(self):
+        self.assertSafe("")
+
+    def test_safe_result_has_no_pumps_and_says_so(self):
+        result = self.assertSafe("^x+y")
+        self.assertIsInstance(result, Analysis)
+
+
+class ModeTest(EngineCase):
+    def test_match_ends_early_when_nothing_follows_the_loop(self):
+        # (a+)+ alone succeeds as soon as it has read one a: no backtracking
+        self.assertSafe(r"(a+)+", mode="match")
+
+    def test_search_ends_early_too(self):
+        self.assertSafe(r"(a+)+")
+
+    def test_fullmatch_makes_the_same_loop_exponential(self):
+        self.assertExponential(r"(a+)+", mode="fullmatch")
+
+    def test_duplicate_alternatives_without_anchor_are_safe_under_match(self):
+        self.assertSafe(r"(a|a)*", mode="match")
+
+    def test_unknown_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            analyse("a", mode="findall")
+
+
+class PossessiveAndAtomicTest(EngineCase):
+    def test_possessive_outer_loop_is_safe(self):
+        self.assertSafe(r"(a+)++$", mode="match")
+
+    def test_possessive_inner_loop_is_safe(self):
+        self.assertSafe(r"^(a++)+$")
+
+    def test_atomic_inner_group_is_safe(self):
+        self.assertSafe(r"(?>a+)+$", mode="match")
+
+    def test_possessive_star_of_words_is_safe(self):
+        self.assertSafe(r"^(\w+\s?)*+$")
+
+    def test_possessive_loop_is_still_quadratic_under_unanchored_search(self):
+        # every start position costs one linear pass that cannot be skipped
+        self.assertPolynomial(r"(a+)++$", 2)
+
+    def test_ambiguity_inside_an_atomic_group_still_counts_when_its_body_fails(self):
+        self.assertExponential(r"^(?>(a+)+$)")
+
+    def test_atomic_group_that_succeeds_at_once_is_safe(self):
+        self.assertSafe(r"^(?>(a+)+)b")
+
+    def test_lazy_quantifiers_are_ambiguous_like_greedy_ones(self):
+        self.assertExponential(r"^(a+?)+?$")
+
+
+class LookaroundTest(EngineCase):
+    def test_exponential_body_of_a_lookahead_is_found(self):
+        result = self.assertExponential(r"(?=(a+)+$)")
+        self.assertIn("inside (?=", result.pumps[0].where)
+
+    def test_negative_lookahead_body_is_analysed_too(self):
+        self.assertExponential(r"^(?!(a+)+$)")
+
+    def test_simple_lookahead_is_safe(self):
+        self.assertSafe(r"^(?=\d)\w+$")
+
+    def test_lookbehind_is_assumed_to_pass_and_noted(self):
+        result = self.assertSafe(r"^a+(?<=a)$")
+        self.assertTrue(any("lookbehind" in note for note in result.notes))
+
+    def test_lookahead_does_not_consume_for_the_main_pattern(self):
+        self.assertSafe(r"^(?=a+)a$")
+
+
+class UnsupportedTest(EngineCase):
+    def test_backreference_is_reported_unsupported(self):
+        result = analyse(r"(a)\1")
+        self.assertTrue(any("backreference" in item for item in result.unsupported))
+        self.assertFalse(result.safe)
+
+    def test_conditional_is_reported_unsupported(self):
+        result = analyse(r"(a)?(?(1)b|c)")
+        self.assertTrue(any("conditional" in item for item in result.unsupported))
+        self.assertFalse(result.safe)
+
+    def test_pumps_elsewhere_are_still_found_next_to_a_backreference(self):
+        result = analyse(r"^(x)\1(a+)+$")
+        self.assertTrue(result.unsupported)
+        self.assertEqual(result.pumps[0].kind, "exponential")
+
+
+class InvalidPatternTest(EngineCase):
+    def test_unbalanced_parenthesis_is_invalid_with_position(self):
+        with self.assertRaisesRegex(InvalidPattern, "position 0"):
+            analyse("(")
+
+    def test_reversed_repeat_bounds_are_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("a{2,1}")
+
+    def test_reversed_class_range_is_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("[z-a]")
+
+    def test_nothing_to_repeat_is_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("*a")
+
+    def test_variable_width_lookbehind_is_invalid_because_compile_rejects_it(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("(?<=a+)b")
+
+    def test_bytes_pattern_is_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse(b"ab")
+
+    def test_non_integer_flags_are_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("a", flags="i")
+
+    def test_locale_flag_with_str_pattern_is_invalid(self):
+        with self.assertRaises(InvalidPattern):
+            analyse("a", flags=re.LOCALE)
+
+    def test_invalid_pattern_is_a_value_error(self):
+        self.assertTrue(issubclass(InvalidPattern, ValueError))
+
+
+class FlagsTest(EngineCase):
+    def test_case_alternatives_are_disjoint_without_ignorecase(self):
+        self.assertSafe(r"^(a|AA)*$")
+
+    def test_ignorecase_makes_case_alternatives_overlap(self):
+        self.assertExponential(r"^(a|AA)*$", flags=re.IGNORECASE)
+
+    def test_inline_ignorecase_flag_is_honoured(self):
+        self.assertExponential(r"(?i)^(a|AA)*$")
+
+    def test_ignorecase_folds_the_kelvin_sign_into_k(self):
+        self.assertExponential("(?i)^(k|\u212a\u212a)*$")
+
+    def test_ascii_ignorecase_does_not_fold_the_kelvin_sign(self):
+        self.assertSafe("(?ia)^(k|\u212a\u212a)*$")
+
+    def test_dot_excludes_newline_without_dotall(self):
+        self.assertSafe(r"^(.|\n)*x$")
+
+    def test_dotall_makes_dot_overlap_newline(self):
+        result = self.assertExponential(r"(?s)^(.|\n)*x$")
+        self.assertIn("\n", result.pumps[0].pump)
+
+    def test_multiline_caret_is_not_a_search_anchor_but_blocks_the_pump(self):
+        self.assertSafe(r"(?m)^a+$")
+
+    def test_multiline_dollar_still_lets_the_loop_backtrack(self):
+        self.assertExponential(r"^(a+)+$", flags=re.MULTILINE)
+
+    def test_verbose_flag_ignores_layout(self):
+        self.assertExponential("^ ( a+ )+ $", flags=re.VERBOSE)
+
+
+class AssertionTest(EngineCase):
+    def test_word_boundary_at_the_end_lets_search_succeed_at_once(self):
+        self.assertSafe(r"\w+\b")
+
+    def test_word_boundary_between_iterations_removes_the_ambiguity(self):
+        # \w+\b cannot stop inside a word, so iterations cannot split "aaaa"
+        result = self.assertSafe(r"^(\w+\b\s?)*$")
+        self.assertTrue(any("\\b" in note for note in result.notes))
+
+    def test_word_boundary_outside_the_loop_keeps_the_pump(self):
+        self.assertExponential(r"^\b(\w+\s?)*$")
+
+    def test_strict_end_anchor_behaves_like_dollar(self):
+        self.assertExponential(r"^(a+)+\Z")
+
+    def test_dollar_attack_does_not_end_in_a_newline(self):
+        # $ also matches before a final newline, so "\n" would let it succeed
+        pump = analyse(r"^(a+)+$").pumps[0]
+        self.assertNotEqual(pump.suffix, "\n")
+        self.assertAttackFails(r"^(a+)+$", pump)
+
+
+class BoundedRepeatTest(EngineCase):
+    def test_huge_upper_bound_is_analysed_as_unbounded_with_a_note(self):
+        result = self.assertExponential(r"^(a{1,1000})+$")
+        self.assertTrue(any("unbounded" in note for note in result.notes))
+
+    def test_small_bounded_repeat_of_overlapping_alternatives_is_safe(self):
+        self.assertSafe(r"^(a|ab){3}$")
+
+    def test_bounded_optional_copies_add_no_false_ambiguity(self):
+        self.assertSafe(r"^\d{1,3}(\.\d{1,3}){3}$")
+
+    def test_large_exact_repeat_is_capped_with_a_note(self):
+        result = analyse(r"^x{500}$")
+        self.assertTrue(any(str(REPEAT_EXPANSION_LIMIT) in note for note in result.notes))
+
+    def test_nested_bounded_repeats_do_not_blow_up(self):
+        start = time.perf_counter()
+        analyse(r"^((((a{16}){16}){16}){16})$")
+        self.assertLess(time.perf_counter() - start, 2.0)
+
+
+class BudgetTest(EngineCase):
+    def test_ten_thousand_char_literal_finishes_in_time(self):
+        start = time.perf_counter()
+        result = analyse("a" * 10_000)
+        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertTrue(result.safe)
+
+    def test_ten_thousand_char_chain_of_stars_finishes_or_says_budget(self):
+        start = time.perf_counter()
+        result = analyse("(?:x|y)*" * 1250 + "$")
+        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertTrue(result.pumps or BUDGET_EXCEEDED in result.unsupported)
+
+    def test_zero_budget_is_never_called_safe(self):
+        result = analyse(r"^(a|b)+$", budget_s=0.0)
+        self.assertIn(BUDGET_EXCEEDED, result.unsupported)
+        self.assertFalse(result.safe)
+
+    def test_deeply_nested_groups_do_not_crash(self):
+        pattern = "(" * 90 + "a" + ")" * 90
+        start = time.perf_counter()
+        result = analyse(pattern)
+        self.assertLess(time.perf_counter() - start, 2.0)
+        self.assertTrue(result.safe or BUDGET_EXCEEDED in result.unsupported)
+
+    def test_wide_alternation_finishes_in_time(self):
+        pattern = "^(" + "|".join(f"w{i}x+" for i in range(800)) + ")+$"
+        start = time.perf_counter()
+        analyse(pattern)
+        self.assertLess(time.perf_counter() - start, 2.0)
+
+
+class UnicodeTest(EngineCase):
+    def test_non_ascii_literals_appear_in_the_pump(self):
+        result = self.assertExponential(r"^(é+)+$")
+        self.assertEqual(result.pumps[0].pump, "é")
+
+    def test_unicode_digit_class_overlaps_arabic_indic_digits(self):
+        result = self.assertExponential(r"^(\d|[٠-٩][٠-٩])*$")
+        self.assertTrue(any("٠" <= ch <= "٩" for ch in result.pumps[0].pump))
+        self.assertAttackFails(r"^(\d|[٠-٩][٠-٩])*$", result.pumps[0])
+
+    def test_ascii_flag_keeps_digit_away_from_arabic_indic_digits(self):
+        self.assertSafe(r"^(\d|[٠-٩][٠-٩])*$", flags=re.ASCII)
+
+    def test_unicode_word_class_overlaps_accented_letters(self):
+        self.assertExponential(r"^(\w|[à-ÿ][à-ÿ])*$")
+
+    def test_astral_plane_characters_are_handled(self):
+        self.assertExponential("^(\U0001f600+)+$")
+
+
+class ResultShapeTest(EngineCase):
+    def test_pumps_are_sorted_steepest_first(self):
+        result = analyse(r"^(a+)+$|\s+$")
+        kinds = [p.kind for p in result.pumps]
+        self.assertEqual(kinds, sorted(kinds, key=lambda k: k != "exponential"))
+
+    def test_where_names_the_loop_as_python_parsed_it(self):
+        result = analyse(r"^(a+)+$")
+        self.assertEqual(result.pumps[0].where, "(a+)+")
+
+    def test_analysis_is_frozen(self):
+        result = analyse("a")
+        with self.assertRaises(AttributeError):
+            result.pumps = ()
+
+    def test_analysis_is_deterministic(self):
+        self.assertEqual(analyse(r"^(\w+\s?)*$"), analyse(r"^(\w+\s?)*$"))
+
+
+if __name__ == "__main__":
+    unittest.main()

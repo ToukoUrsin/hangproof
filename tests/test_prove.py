@@ -1,0 +1,205 @@
+"""Tests for hangproof.prove: child-process timing, the growth schedule, the
+proof itself on real hanging patterns, and the growth fit on synthetic curves.
+
+Budgets are 0.05-0.2 s so the whole file stays fast; the patterns still need
+real backtracking to get there, so every proof here is a measured one.
+"""
+import math
+import re
+import time
+import unittest
+
+from hangproof.model import Pump
+from hangproof.prove import (ChildMatcher, describe_growth, exponential_ratio, polynomial_degree,
+                             prove, pump_counts)
+
+# 2**47 backtracking steps: hours of work for re, so it can only end by a kill.
+RUNAWAY_PATTERN = r"^(a+)+$"
+RUNAWAY_TEXT = "a" * 48 + "!"
+
+
+def exponential(prefix="", pump="a", suffix="!"):
+    return Pump("exponential", None, prefix, pump, suffix, "test")
+
+
+def polynomial(degree, prefix="", pump="a", suffix="!"):
+    return Pump("polynomial", degree, prefix, pump, suffix, "test")
+
+
+def fitted_number(growth):
+    """The number in "x2.0 per +1 chars" or "~n^3.0"."""
+    return float(re.search(r"(?:x|\^)([\d.]+)", growth).group(1))
+
+
+class ChildMatcherTest(unittest.TestCase):
+    def test_reports_span_and_group_spans_like_match_regs(self):
+        with ChildMatcher() as child:
+            runs = child.run(r"(a)(b)?", 0, "search", ["xab", "xa", "zzz"], 5.0)
+        self.assertEqual(runs[0].regs, ((1, 3), (1, 2), (2, 3)))
+        self.assertEqual(runs[1].regs, ((1, 2), (1, 2), (-1, -1)))
+        self.assertIsNone(runs[2].regs)
+        self.assertFalse(any(run.timed_out for run in runs))
+
+    def test_runs_each_mode_as_the_matching_re_call(self):
+        with ChildMatcher() as child:
+            outcomes = [child.time("b", 0, mode, "ab", 5.0).regs for mode in ("search", "match", "fullmatch")]
+        self.assertEqual(outcomes, [((1, 2),), None, None])
+
+    def test_kills_a_runaway_match_at_the_timeout(self):
+        with ChildMatcher() as child:
+            started = time.monotonic()
+            run = child.time(RUNAWAY_PATTERN, 0, "fullmatch", RUNAWAY_TEXT, 0.3)
+            elapsed = time.monotonic() - started
+            after = child.time("a", 0, "search", "a", 5.0)
+        self.assertTrue(run.timed_out)
+        self.assertEqual(run.seconds, 0.3)
+        self.assertLess(elapsed, 3.0)
+        self.assertEqual(after.regs, ((0, 1),), "a fresh child serves the next call")
+
+    def test_texts_after_a_killed_one_still_get_answers(self):
+        texts = ["a", RUNAWAY_TEXT, "aa"]
+        with ChildMatcher() as child:
+            runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", texts, 0.3)
+        self.assertEqual([run.timed_out for run in runs], [False, True, False])
+        self.assertEqual(runs[2].regs, ((0, 2), (0, 2)))
+
+    def test_text_with_any_characters_round_trips(self):
+        text = "\x00\n\u2028\U0001f600\ud800\"\\"
+        with ChildMatcher() as child:
+            run = child.time(r"(?s).+", 0, "fullmatch", text, 5.0)
+        self.assertEqual(run.regs, ((0, len(text)),))
+
+    def test_rejects_an_unknown_method(self):
+        with ChildMatcher() as child, self.assertRaises(ValueError):
+            child.run("a", 0, "findall", ["a"], 1.0)
+
+
+class PumpCountsTest(unittest.TestCase):
+    def test_exponential_steps_by_one_then_by_an_eighth(self):
+        self.assertEqual(list(pump_counts("exponential", 30)), list(range(1, 31)))
+        counts = list(pump_counts("exponential", 100))
+        self.assertEqual(counts[:64], list(range(1, 65)))
+        self.assertEqual(counts[64:], [72, 81, 91, 100])
+
+    def test_polynomial_doubles_and_ends_at_the_cap(self):
+        self.assertEqual(list(pump_counts("polynomial", 100)), [1, 2, 4, 8, 16, 32, 64, 100])
+
+    def test_nothing_fits(self):
+        self.assertEqual(list(pump_counts("polynomial", 0)), [])
+        self.assertEqual(list(pump_counts("exponential", -5)), [])
+
+    def test_cap_of_one(self):
+        self.assertEqual(list(pump_counts("exponential", 1)), [1])
+
+
+class ProveTest(unittest.TestCase):
+    def test_proves_exponential_with_a_measured_run_over_budget(self):
+        proof = prove(r"^(a+)+$", 0, "fullmatch", exponential(), budget_s=0.1)
+        self.assertTrue(proof.proven)
+        self.assertEqual(proof.call, "re.fullmatch")
+        chars, seconds = proof.curve[-1]
+        self.assertGreater(seconds, 0.1)
+        self.assertLess(chars, 40)
+        # Each extra 'a' doubles the ways to split the run between the two loops.
+        self.assertTrue(proof.growth.endswith("per +1 chars"), proof.growth)
+        self.assertTrue(1.5 <= fitted_number(proof.growth) <= 2.6, proof.growth)
+
+    def test_proves_quadratic_trailing_space_under_search(self):
+        proof = prove(r"\s+$", 0, "search", polynomial(2, pump=" ", suffix="x"), budget_s=0.1)
+        self.assertTrue(proof.proven)
+        self.assertGreater(proof.curve[-1][1], 0.1)
+        self.assertTrue(1.6 <= fitted_number(proof.growth) <= 2.5, proof.growth)
+
+    def test_proves_cubic_under_match(self):
+        proof = prove(r"a*a*a*b", 0, "match", polynomial(3), budget_s=0.1)
+        self.assertTrue(proof.proven)
+        self.assertTrue(2.4 <= fitted_number(proof.growth) <= 3.6, proof.growth)
+
+    def test_safe_pattern_is_measured_up_to_the_cap_and_not_proven(self):
+        proof = prove(r"^a+$", 0, "fullmatch", polynomial(1), budget_s=0.1, cap_chars=5000)
+        self.assertFalse(proof.proven)
+        lengths = [chars for chars, _ in proof.curve]
+        self.assertEqual(lengths[-1], 5000)
+        self.assertTrue(all(chars <= 5000 for chars in lengths))
+        self.assertTrue(all(seconds <= 0.1 for _, seconds in proof.curve))
+
+    def test_cap_respected_with_a_multi_character_pump(self):
+        proof = prove(r"^(?:ab)+$", 0, "fullmatch", polynomial(1, prefix="<", pump="ab", suffix=">"),
+                      budget_s=0.1, cap_chars=1002)
+        self.assertEqual(proof.curve[-1][0], 1002)
+
+    def test_cap_too_small_for_even_one_pump_runs_nothing(self):
+        proof = prove(r"^(a+)+$", 0, "fullmatch", exponential(prefix="x" * 10), budget_s=0.1, cap_chars=5)
+        self.assertEqual(proof.curve, ())
+        self.assertFalse(proof.proven)
+
+    def test_runaway_is_killed_at_per_try_timeout_and_counts_as_proof(self):
+        # One pump of 48 a's is already hours of backtracking.
+        started = time.monotonic()
+        proof = prove(RUNAWAY_PATTERN, 0, "fullmatch", exponential(pump="a" * 48), budget_s=0.05,
+                      per_try_timeout_s=0.3)
+        self.assertLess(time.monotonic() - started, 5.0)
+        self.assertTrue(proof.proven)
+        self.assertEqual(proof.curve, ((49, 0.3),))
+        self.assertIn("killed at the 0.3 s limit", proof.growth)
+
+    def test_rejects_arguments_that_could_not_prove_anything(self):
+        pump = exponential()
+        bad_calls = [
+            dict(mode="findall"),
+            dict(budget_s=0.0),
+            dict(budget_s=math.nan),
+            dict(budget_s=1.0, per_try_timeout_s=1.0),
+            dict(cap_chars=0),
+            dict(pump=exponential(pump="")),
+            dict(pump=Pump("linear", None, "", "a", "!", "test")),
+        ]
+        for overrides in bad_calls:
+            arguments = {"pattern": "a+", "flags": 0, "mode": "search", "pump": pump, **overrides}
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                prove(**arguments)
+
+    def test_invalid_pattern_raises_re_error(self):
+        with self.assertRaises(re.error):
+            prove("(", 0, "search", exponential(), budget_s=0.1)
+
+
+class GrowthFitTest(unittest.TestCase):
+    def test_exponential_ratio_per_pump(self):
+        curve = [(n, 1e-4 * 2 ** n) for n in range(1, 20)]
+        self.assertEqual(describe_growth("exponential", curve, 1), "x2.0 per +1 chars")
+
+    def test_exponential_ratio_counts_whole_pumps(self):
+        # Two characters per pump, time doubling per pump.
+        curve = [(chars, 1e-4 * 2 ** (chars / 2)) for chars in range(2, 40, 2)]
+        self.assertAlmostEqual(exponential_ratio(curve, 2), 2.0)
+        self.assertEqual(describe_growth("exponential", curve, 2), "x2.0 per +2 chars")
+
+    def test_polynomial_degree(self):
+        curve = [(2 ** k, 1e-9 * (2 ** k) ** 3) for k in range(4, 14)]
+        self.assertAlmostEqual(polynomial_degree(curve), 3.0)
+        self.assertEqual(describe_growth("polynomial", curve, 1), "~n^3.0")
+
+    def test_runs_under_the_noise_floor_are_ignored(self):
+        noise = [(8, 5e-4), (16, 2e-4), (32, 9e-4)]
+        signal = [(2 ** k, 1e-8 * (2 ** k) ** 2) for k in range(9, 14)]
+        self.assertEqual(describe_growth("polynomial", noise + signal, 1), "~n^2.0")
+
+    def test_fit_uses_the_slowest_points(self):
+        # A lower-order term dominates early; the tail shows the true degree.
+        curve = [(n, 1e-6 * n + 1e-12 * n ** 3) for n in (2 ** k for k in range(4, 18))]
+        self.assertTrue(2.8 <= fitted_number(describe_growth("polynomial", curve, 1)) <= 3.0)
+
+    def test_too_fast_to_fit(self):
+        curve = [(n, 1e-5) for n in range(1, 10)]
+        self.assertTrue(describe_growth("exponential", curve, 1).startswith("too fast to fit"))
+        self.assertTrue(describe_growth("polynomial", [], 1).startswith("too fast to fit"))
+
+    def test_killed_run_is_named(self):
+        curve = [(n, 1e-3 * 2 ** n) for n in range(1, 6)]
+        self.assertEqual(describe_growth("exponential", curve, 1, killed_at=10.0),
+                         "x2.0 per +1 chars (last run killed at the 10 s limit)")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,278 @@
+"""Tests for hangproof.fix and the string generator it relies on (hangproof.generate).
+
+The fixer is held to three promises: a rewrite it calls verified is fast on
+the attack and agrees with the original on every generated string; a rewrite
+that changes meaning is never called verified, and names a string where the
+two really differ; and when no rewrite works it says so.
+"""
+import ast
+import re
+import unittest
+
+from hangproof.fix import (FAST_S, atomic_rewrites, collapse_rewrite, possessive_rewrite,
+                           search_start_rewrite, suggest, write_pattern)
+from hangproof.generate import StringGenerator, parse_tree, sample
+from hangproof.model import Pump
+
+# Enough strings to find the disagreements below every time, few enough to
+# keep the file fast; suggest() itself defaults to 5000.
+TEST_SAMPLES = 1500
+
+
+def pump(prefix, repeated, suffix, kind="exponential"):
+    return Pump(kind, None, prefix, repeated, suffix, "test")
+
+
+def rewritten(strategy, pattern, *args, flags=0):
+    """The pattern text a strategy produces, or None when it does not apply."""
+    tree = parse_tree(pattern, flags)
+    rewrite = strategy(tree, *args)
+    return None if rewrite is None else write_pattern(rewrite.items, tree)
+
+
+# Patterns without lookarounds or \b, whose tree walks must all match.
+WALKABLE = [
+    (r"abc", 0), (r"a.c", 0), (r"[a-f0-9]{2,4}", 0), (r"[^a-z]+", 0), (r"\d+\.\d*", 0),
+    (r"\w+@\w+\.(?:com|org)", 0), (r"(a|bc)*d", 0), (r"(?i)hello", 0), (r"HeLLo", re.I),
+    (r"(?s)a.b", 0), (r"x{3}y{0,2}", 0), (r"(?P<q>['\"]).*?(?P=q)", 0), (r"(a)?(?(1)b|c)", 0),
+    (r"^\s*#.*$", 0), (r"(?:ab|cd)+?e", 0), (r"[\s\S]", 0), (r"\W\D\S", 0), (r"é+\u2028", 0),
+    ("(?x) a b c  # spaced out", 0), (r"(\d)\1", 0), (r"(?a)\w+", 0), (r"(?i)[^a-z]", 0),
+    (r"(?m)^a$\n^b$", 0), (r"(?>ab|a)c", 0),
+]
+
+# Each pattern's rewrite must re-parse to the same behaviour and be a fixed point.
+ROUND_TRIP = [
+    (r"a.b\*c", 0), (r"[^a-z\d]", 0), (r"[\]\-^]x", 0), ("\x00\n\t", 0),
+    (r"é\u2028\U0001f600", 0), (r"(a)(?P<n>b)(?P=n)\1", 0), (r"(?i)abc", 0), (r"(?i:a)b", 0),
+    (r"(?-i:a)b", re.I), (r"(?s).", 0), (r"(?m)^a$", 0), (r"\Aabc\Z", 0), (r"\bfoo\B", 0),
+    (r"(?=a)a", 0), (r"(?<=a)b", 0), (r"(?!x)y", 0), (r"(?<!x)y", 0), (r"a{2}", 0),
+    (r"a{2,}", 0), (r"a{2,5}?", 0), (r"a*+", 0), (r"(?>ab|a)c", 0), (r"(a)?(?(1)b|c)", 0),
+    (r"(?:ab)*", 0), (r"(?:a|bc)+?", 0), (r"a|b|cd", 0), ("(?x) a b # comment\n c", 0),
+    (r"[\s\S]", 0), (r"\d\D\w\W\s\S", 0), (r"x{0}y", 0), (r"(?:)", 0), (r"#\ \{1\}", 0),
+    (r"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10\1(?:0)", 0), (r"(?a)\w", 0), (r"(?:(?=a))*a", 0),
+]
+
+
+class GeneratorTest(unittest.TestCase):
+    def test_tree_walks_match_the_pattern(self):
+        for pattern, flags in WALKABLE:
+            generator = StringGenerator(parse_tree(pattern, flags), seed=1)
+            walks = [walk for walk in (generator.matching() for _ in range(60)) if walk is not None]
+            with self.subTest(pattern=pattern):
+                self.assertTrue(walks)
+                for walk in walks:
+                    self.assertIsNotNone(re.fullmatch(pattern, walk, flags), repr(walk))
+
+    def test_same_seed_same_strings_and_another_seed_other_strings(self):
+        pumps = (pump("", "a", "!"),)
+        first = sample(r"^(\w+\s?)*$", 0, 300, seed=7, pumps=pumps)
+        self.assertEqual(first, sample(r"^(\w+\s?)*$", 0, 300, seed=7, pumps=pumps))
+        self.assertNotEqual(first, sample(r"^(\w+\s?)*$", 0, 300, seed=8, pumps=pumps))
+
+    def test_sample_is_distinct_bounded_and_mixes_matches_with_near_misses(self):
+        strings = sample(r"^(\w+\s?)*$", 0, 300, seed=7, pumps=(pump("", "a", "!"),))
+        self.assertEqual(len(strings), 300)
+        self.assertEqual(len(set(strings)), 300)
+        self.assertIn("", strings)
+        self.assertIn("aaa!", strings, "the attack at small sizes")
+        outcomes = {re.fullmatch(r"^(\w+\s?)*$", text) is None for text in strings}
+        self.assertEqual(outcomes, {True, False})
+
+    def test_pattern_with_one_string_still_gets_near_misses(self):
+        strings = sample("abc", 0, 50, seed=0)
+        self.assertIn("abc", strings)
+        self.assertGreater(len(strings), 10)
+
+    def test_impossible_class_gives_no_walk_but_still_near_misses(self):
+        generator = StringGenerator(parse_tree(r"[^\s\S]", 0), seed=0)
+        self.assertIsNone(generator.matching())
+        self.assertGreater(len(sample(r"[^\s\S]", 0, 20)), 1)
+
+    def test_huge_repeat_is_abandoned_not_built(self):
+        generator = StringGenerator(parse_tree(r"a{100000}", 0), seed=0)
+        self.assertIsNone(generator.matching())
+
+    def test_zero_count(self):
+        self.assertEqual(sample("a+", 0, 0), [])
+
+
+class WritePatternTest(unittest.TestCase):
+    def test_written_pattern_behaves_like_the_original_and_is_a_fixed_point(self):
+        for pattern, flags in ROUND_TRIP:
+            with self.subTest(pattern=pattern):
+                tree = parse_tree(pattern, flags)
+                text = write_pattern(tree.items, tree)
+                again = parse_tree(text, flags)
+                self.assertEqual(write_pattern(again.items, again), text)
+                for probe in sample(pattern, flags, 200, seed=3):
+                    old = re.search(pattern, probe, flags)
+                    new = re.search(text, probe, flags)
+                    self.assertEqual(old and old.regs, new and new.regs, repr(probe))
+
+    def test_control_and_non_ascii_characters_are_escaped(self):
+        tree = parse_tree("é\x00 #", re.X)
+        self.assertEqual(write_pattern(tree.items, tree), r"\xe9\x00")
+        tree = parse_tree("é\x00 #", 0)
+        self.assertEqual(write_pattern(tree.items, tree), r"\xe9\x00\ \#")
+
+
+class PossessiveRewriteTest(unittest.TestCase):
+    def test_disjoint_follower_makes_the_repeat_possessive(self):
+        cases = [
+            (r"\d+x", r"\d++x"), (r'[^"]*"', r'[^"]*+"'), (r"(?i)a+B", r"(?i)a++B"),
+            (r"(?:a+b)+c", r"(?:a++b)+c"), (r"[a-z]+\d", r"[a-z]++\d"), (r"a+$", r"a++$"),
+            (r"a*\Z", r"a*+\Z"),
+        ]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(possessive_rewrite, pattern), expected)
+
+    def test_overlap_or_unknown_follower_leaves_it_alone(self):
+        # \s matches the newline $ can sit before; a lookahead, case folding,
+        # laziness and an exact count all rule the rewrite out.
+        for pattern in (r"\s+$", r"a+a", r"a+(?=b)", r"(?i)a+A", r"a+?x", r"a{2}b", r"(a)+\1"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(possessive_rewrite, pattern))
+
+
+class CollapseRewriteTest(unittest.TestCase):
+    def test_redundancy_is_collapsed(self):
+        cases = [
+            (r"(?:a+)+", r"a+"), (r"(a+)+", r"(a+)"), (r"(?P<w>a+)+", r"(?P<w>a+)"),
+            (r"(a|a)", r"(a)"), (r"(?:ab|ab)c", r"abc"), (r"\d+\d*", r"\d+"),
+            (r"x{2}x{3}", r"x{5}"), (r"a*a+", r"a+"), (r"(?:a*)*", r"a*"),
+            (r".*(?:.*=)", r".*="), (r"(?:ab|cd|ab)", r"(?:ab|cd)"),
+        ]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(collapse_rewrite, pattern), expected)
+
+    def test_rewrites_that_could_change_groups_are_not_made(self):
+        # (a*)+ may end on an empty round; (a+)* may leave the group unset;
+        # a backreference reads the group's intermediate texts.
+        for pattern in (r"(a*)+", r"(a+)*", r"(a+)+\1", r"(?:a{2,})+", r"a+b+"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(collapse_rewrite, pattern))
+
+
+class SearchStartRewriteTest(unittest.TestCase):
+    def test_leading_run_is_guarded_under_search(self):
+        cases = [(r"\s+$", r"(?<!\s)\s+$"), (r"a+?b", r"(?<!a)a+?b"), (r"[a-z]*x", r"(?<![a-z])[a-z]*x")]
+        for pattern, expected in cases:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(rewritten(search_start_rewrite, pattern, "search"), expected)
+
+    def test_only_unbounded_leading_runs_under_search(self):
+        self.assertIsNone(rewritten(search_start_rewrite, r"^\s+$", "search"))
+        self.assertIsNone(rewritten(search_start_rewrite, r"\s+$", "match"))
+        self.assertIsNone(rewritten(search_start_rewrite, r"a{2}b", "search"))
+
+
+class AtomicRewritesTest(unittest.TestCase):
+    def test_one_candidate_per_repeat_with_choices(self):
+        tree = parse_tree(r"^(\w+\s?)*$", 0)
+        self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
+                         [r"^(?>(\w+\s?))*$"])
+        tree = parse_tree(r"(?:(a+)b)+", 0)
+        self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
+                         [r"(?>(a+)b)+"])
+
+    def test_single_character_repeats_have_no_choices(self):
+        self.assertEqual(atomic_rewrites(parse_tree(r"^a*[ab]+$", 0)), [])
+
+
+# (pattern, flags, mode, attack pump, the verified rewrite expected)
+VERIFIED = [
+    (r"^(a+)+$", 0, "fullmatch", ("", "a", "!"), r"^(a+)$"),
+    (r"^(?:a+)+$", 0, "fullmatch", ("", "a", "!"), r"^a+$"),
+    (r"^(?P<word>a+)+$", 0, "fullmatch", ("", "a", "!"), r"^(?P<word>a+)$"),
+    (r"(?i)^(A+)+$", 0, "fullmatch", ("", "a", "!"), r"(?i)^(A+)$"),
+    (r"^(A+)+$", re.I, "fullmatch", ("", "a", "!"), r"^(A+)$"),
+    (r"^(a+)+ $", re.X, "fullmatch", ("", "a", "!"), r"^(a+)$"),
+    (r"^(a|a)*$", 0, "fullmatch", ("", "a", "!"), r"^(a)*$"),
+    (r"^(?:ab|ab)+$", 0, "fullmatch", ("", "ab", "!"), r"^(?:ab)+$"),
+    (r"^\d+\d+$", 0, "match", ("", "1", "x"), r"^\d{2,}$"),
+    (r"^a*a*a*$", 0, "match", ("", "a", "!"), r"^a*$"),
+    (r"^(?:\d+)+x$", 0, "match", ("", "1", "!"), r"^\d+x$"),
+    (r"^([a-z]+)+@x$", 0, "match", ("", "a", "!"), r"^([a-z]+)@x$"),
+    (r"^(é+)+$", 0, "fullmatch", ("", "é", "!"), r"^(\xe9+)$"),
+    (r"(?m)^(\d+)+$", 0, "search", ("", "1", "x"), r"(?m)^(\d+)$"),
+    (r"\s+$", 0, "search", ("", " ", "x"), r"(?<!\s)\s+$"),
+    (r"\w+@", 0, "search", ("", "a", "!"), r"(?<!\w)\w+@"),
+    (r".*.*=.*", 0, "search", ("", "x", ""), r"(?<!.).*=.*+"),
+    (r"^(\w+\s?)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\w+\s?))*$"),
+    (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*\w+))*$"),
+    (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(?>(a(?:|a)))+$"),
+    (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(?>(\d+))*$"),
+    (r"^(x+x+)+y$", 0, "match", ("", "x", "!"), r"^(?>(x+x+))+y$"),
+]
+
+# Hangs with no meaning-preserving rewrite among our strategies: the later part
+# of each pattern needs the backtracking an atomic group would remove.
+DISAGREEING = [
+    (r"^(.*a){3}$", 0, "match", ("", "a", "!")),
+    (r"^(\w+\s?)*\s$", 0, "fullmatch", ("", "a", "!")),
+    (r"^(a+)+\1$", 0, "fullmatch", ("", "a", "!")),
+]
+
+
+class SuggestTest(unittest.TestCase):
+    def test_known_hangs_get_a_verified_fast_rewrite(self):
+        for pattern, flags, mode, (prefix, repeated, suffix), expected in VERIFIED:
+            with self.subTest(pattern=pattern, mode=mode):
+                fix = suggest(pattern, flags, mode, [pump(prefix, repeated, suffix)],
+                              samples=TEST_SAMPLES)
+                self.assertIsNotNone(fix)
+                self.assertEqual(fix.pattern, expected, fix.how)
+                self.assertTrue(fix.verified, fix.how)
+                # Patterns like ^(a|a)*$ allow few distinct short strings.
+                self.assertGreater(fix.agreed, 100)
+                self.assertLess(fix.attack_seconds_after, FAST_S)
+
+    def test_meaning_changing_rewrite_is_never_called_verified(self):
+        for pattern, flags, mode, (prefix, repeated, suffix) in DISAGREEING:
+            with self.subTest(pattern=pattern):
+                fix = suggest(pattern, flags, mode, [pump(prefix, repeated, suffix)],
+                              samples=TEST_SAMPLES)
+                self.assertIsNotNone(fix)
+                self.assertFalse(fix.verified)
+                self.assertGreater(fix.disagreed, 0)
+                self.assertIn("NOT equivalent", fix.how)
+                self.assert_counterexample_is_real(pattern, flags, mode, fix)
+
+    def assert_counterexample_is_real(self, pattern, flags, mode, fix):
+        """The string named in fix.how really gets different answers from re."""
+        quoted = re.search(r"NOT equivalent: on (.+?) the original gives", fix.how).group(1)
+        text = ast.literal_eval(quoted)
+        old = getattr(re.compile(pattern, flags), mode)(text)
+        new = getattr(re.compile(fix.pattern, flags), mode)(text)
+        self.assertNotEqual(old and old.regs, new and new.regs)
+
+    def test_no_candidate_at_all_says_so_with_none(self):
+        # .* must give back commas for the later .* to match: nothing to collapse,
+        # no repeat with choices to make atomic, no possessive allowed.
+        fix = suggest(r"^.*,.*,.*;$", 0, "match", [pump("", ",", "", "polynomial")],
+                      samples=TEST_SAMPLES)
+        self.assertIsNone(fix)
+
+    def test_same_seed_same_answer(self):
+        arguments = (r"^(\w+\s?)*\s$", 0, "fullmatch", [pump("", "a", "!")])
+        first, second = (suggest(*arguments, samples=500, seed=4) for _ in range(2))
+        # Everything but the timing, which is measured afresh each time.
+        self.assertEqual((first.pattern, first.how, first.agreed, first.disagreed),
+                         (second.pattern, second.how, second.agreed, second.disagreed))
+
+    def test_no_pumps_means_nothing_to_defuse(self):
+        self.assertIsNone(suggest(r"^(a+)+$", 0, "fullmatch", []))
+
+    def test_rejects_bad_arguments(self):
+        with self.assertRaises(ValueError):
+            suggest(r"^(a+)+$", 0, "findall", [pump("", "a", "!")])
+        with self.assertRaises(ValueError):
+            suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "", "!")])
+        with self.assertRaises(re.error):
+            suggest(r"(", 0, "fullmatch", [pump("", "a", "!")])
+
+
+if __name__ == "__main__":
+    unittest.main()

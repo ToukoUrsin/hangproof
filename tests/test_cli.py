@@ -1,0 +1,483 @@
+"""Tests for the user-facing surface: api.check, the reports and the command line.
+
+The pipeline tests replace the analysis stages with mocks, so they pin down
+how check() combines stages, not what the stages compute. The command-line
+tests run ``python3 -m hangproof`` in a child process, exactly as a user does.
+"""
+import ast
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest import mock
+
+from hangproof import api, report, syntax
+from hangproof.__main__ import CLOUDFLARE_2019, python_version_problem
+from hangproof.model import Fix, Proof, Pump, Result, Verdict
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCAN_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "scan"
+
+EXPONENTIAL = Pump("exponential", None, "", "aa", "!", "group 1 '(a+)+'")
+CUBIC = Pump("polynomial", 3, "", "a", "!", "a*a*a*")
+QUADRATIC = Pump("polynomial", 2, "", "a", "!", "a*a*")
+QUADRATIC_SHORTER_PUMP = Pump("polynomial", 2, "", "b", "!", "b*b*")
+QUADRATIC_LONGER_PUMP = Pump("polynomial", 2, "", "bb", "!", "(bb)*(bb)*")
+
+PROVEN = Proof("re.search", ((21, 0.01), (31, 1.5)), True, "x2.0 per +2 chars")
+UNPROVEN = Proof("re.search", ((20, 0.01), (100_000, 0.2)), False, "~n^1.1")
+
+
+def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None) -> dict:
+    """Replace every analysis stage; returns the mocks by stage name."""
+    mocks = {
+        "parse": mock.patch("hangproof.syntax.parse"),
+        "build": mock.patch("hangproof.nfa.build"),
+        "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=list(pumps)),
+        "prove": mock.patch("hangproof.prove.prove", side_effect=list(proofs)),
+        "suggest": mock.patch("hangproof.fix.suggest", return_value=fix),
+    }
+    return {name: stack.enter_context(patcher) for name, patcher in mocks.items()}
+
+
+class CheckPipelineTest(unittest.TestCase):
+    def check(self, pattern="x", pumps=(), proofs=(), suggestion=None, **options):
+        with ExitStack() as stack:
+            self.stages = stub_pipeline(stack, pumps, proofs, suggestion)
+            return api.check(pattern, **options)
+
+    def test_invalid_pattern_is_answered_by_re_compile_before_any_analysis(self):
+        result = self.check("(")
+        self.assertIs(result.verdict, Verdict.INVALID)
+        self.assertIn("missing )", result.notes[0])
+        self.stages["parse"].assert_not_called()
+
+    def test_errors_only_the_compiler_raises_still_make_the_pattern_invalid(self):
+        self.assertIs(self.check("(?<=a+)b").verdict, Verdict.INVALID)
+        self.assertIs(self.check("a", flags=re.ASCII | re.UNICODE).verdict, Verdict.INVALID)
+        self.assertIs(self.check("a", flags=re.LOCALE).verdict, Verdict.INVALID)
+
+    def test_no_pump_is_safe_and_nothing_is_timed(self):
+        result = self.check("", pumps=[])
+        self.assertIs(result.verdict, Verdict.SAFE)
+        self.stages["prove"].assert_not_called()
+        self.stages["suggest"].assert_not_called()
+
+    def test_without_proof_a_pump_is_only_can_hang(self):
+        result = self.check(pumps=[EXPONENTIAL], prove=False)
+        self.assertIs(result.verdict, Verdict.CAN_HANG)
+        self.assertIsNone(result.proof)
+        self.assertIn("static finding only", " ".join(result.notes))
+        self.stages["prove"].assert_not_called()
+
+    def test_the_steepest_pump_is_proved_first(self):
+        result = self.check(pumps=[QUADRATIC, EXPONENTIAL, CUBIC], proofs=[PROVEN])
+        proved_pump = self.stages["prove"].call_args.args[3]
+        self.assertEqual(proved_pump, EXPONENTIAL)
+        self.assertEqual(result.pumps, (EXPONENTIAL, CUBIC, QUADRATIC))
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN)
+
+    def test_a_failed_proof_falls_back_to_the_next_pump(self):
+        result = self.check(pumps=[EXPONENTIAL, CUBIC], proofs=[UNPROVEN, PROVEN])
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN)
+        self.assertEqual(result.pumps, (CUBIC, EXPONENTIAL))
+        self.assertIs(result.proof, PROVEN)
+
+    def test_when_nothing_is_proven_the_steepest_curve_is_kept_and_no_hang_claimed(self):
+        pumps = [EXPONENTIAL, CUBIC, QUADRATIC, QUADRATIC_SHORTER_PUMP, QUADRATIC_LONGER_PUMP]
+        result = self.check(pumps=pumps, proofs=[UNPROVEN] * 5)
+        self.assertIs(result.verdict, Verdict.CAN_HANG)
+        self.assertEqual(result.pumps[0], EXPONENTIAL)
+        self.assertIs(result.proof, UNPROVEN)
+        self.assertIn("not proven", " ".join(result.notes))
+        self.assertEqual(self.stages["prove"].call_count, api.MAX_PUMPS_TO_PROVE)
+
+    def test_the_budget_reaches_the_prover(self):
+        self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], budget_s=0.25)
+        self.assertEqual(self.stages["prove"].call_args.kwargs["budget_s"], 0.25)
+
+    def test_unsupported_constructs_are_named_and_never_called_safe(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack)["parse"].side_effect = syntax.Unsupported("backreference")
+            result = api.check(r"(a)\1")
+        self.assertIs(result.verdict, Verdict.UNSUPPORTED)
+        self.assertIn("backreference", result.unsupported[0])
+
+    def test_nesting_beyond_the_recursion_limit_is_unsupported_not_a_crash(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack)["analyse"].side_effect = RecursionError
+            result = api.check("((a))")
+        self.assertIs(result.verdict, Verdict.UNSUPPORTED)
+
+    def test_fix_gets_the_ranked_pumps_and_can_be_switched_off(self):
+        rewrite = Fix("(?>a+)+$", "atomic group", 0.0001, 500, 0)
+        result = self.check(pumps=[QUADRATIC, EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite)
+        self.assertIs(result.fix, rewrite)
+        self.assertEqual(self.stages["suggest"].call_args.args[2], (EXPONENTIAL, QUADRATIC))
+        result = self.check(pumps=[EXPONENTIAL], proofs=[PROVEN], suggestion=rewrite, fix=False)
+        self.assertIsNone(result.fix)
+        self.stages["suggest"].assert_not_called()
+
+    def test_a_missing_fix_is_said_out_loud(self):
+        result = self.check(pumps=[EXPONENTIAL], prove=False, fix=True)
+        self.assertIn("no rewrite found", " ".join(result.notes))
+
+    def test_size_limit_is_inclusive(self):
+        self.assertIs(self.check("a" * api.MAX_PATTERN_CHARS).verdict, Verdict.SAFE)
+        with self.assertRaises(api.PatternTooLong):
+            self.check("a" * (api.MAX_PATTERN_CHARS + 1))
+
+    def test_bad_arguments_are_refused(self):
+        for options in ({"mode": "scan"}, {"budget_s": 0}, {"budget_s": -1},
+                        {"budget_s": float("nan")}, {"budget_s": float("inf")},
+                        {"budget_s": api.MAX_BUDGET_S + 1}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.check(**options)
+        with self.assertRaises(TypeError):
+            self.check(b"bytes")
+
+
+class RankPumpsTest(unittest.TestCase):
+    def test_exponential_then_higher_degree_then_shorter_pump(self):
+        ranked = api.rank_pumps([QUADRATIC_LONGER_PUMP, QUADRATIC_SHORTER_PUMP, CUBIC, EXPONENTIAL])
+        self.assertEqual(ranked,
+                         (EXPONENTIAL, CUBIC, QUADRATIC_SHORTER_PUMP, QUADRATIC_LONGER_PUMP))
+
+
+class CheckWorstTest(unittest.TestCase):
+    def test_the_most_dangerous_mode_wins_and_only_it_is_proved(self):
+        # (a|a)* is the textbook case: instant under search, exponential under fullmatch.
+        def pumps_for(automaton, mode):
+            return [EXPONENTIAL] if mode == "fullmatch" else []
+        with ExitStack() as stack:
+            stages = stub_pipeline(stack, proofs=[PROVEN])
+            stages["analyse"].side_effect = pumps_for
+            result = api.check_worst("(a|a)*", 0, api.MODES)
+        self.assertEqual(result.mode, "fullmatch")
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN)
+        self.assertEqual(stages["prove"].call_args.args[2], "fullmatch")
+
+    def test_safe_in_every_mode_is_safe(self):
+        with ExitStack() as stack:
+            stub_pipeline(stack)
+            self.assertIs(api.check_worst("abc", 0, api.MODES).verdict, Verdict.SAFE)
+
+
+def a_result(verdict=Verdict.CAN_HANG, pumps=(EXPONENTIAL,), proof=None, **fields) -> Result:
+    return Result(pattern=fields.pop("pattern", "^(a+)+$"), flags=fields.pop("flags", 0),
+                  mode="search", verdict=verdict, pumps=pumps, proof=proof, **fields)
+
+
+class RecordingRe:
+    """Stands in for the re module when a printed attack line is executed."""
+    IGNORECASE = re.IGNORECASE
+    calls = []
+
+    @classmethod
+    def search(cls, pattern, string, flags=0):
+        cls.calls.append((pattern, string, flags))
+
+
+class TextReportTest(unittest.TestCase):
+    def test_the_verdict_is_the_first_word_of_the_first_line(self):
+        cases = {
+            Verdict.SAFE: a_result(Verdict.SAFE, pumps=()),
+            Verdict.CAN_HANG: a_result(),
+            Verdict.HANGS_PROVEN: a_result(Verdict.HANGS_PROVEN, proof=PROVEN),
+            Verdict.UNSUPPORTED: a_result(Verdict.UNSUPPORTED, pumps=(),
+                                          unsupported=("backreference",)),
+            Verdict.INVALID: a_result(Verdict.INVALID, pumps=(), notes=("missing )",)),
+        }
+        expected = {Verdict.SAFE: "SAFE:", Verdict.CAN_HANG: "CAN HANG:",
+                    Verdict.HANGS_PROVEN: "HANGS:", Verdict.UNSUPPORTED: "UNSUPPORTED:",
+                    Verdict.INVALID: "INVALID:"}
+        for verdict, result in cases.items():
+            with self.subTest(verdict=verdict):
+                self.assertTrue(report.render_text(result).startswith(expected[verdict]))
+
+    def test_the_proven_headline_quotes_the_measurement(self):
+        first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]
+        self.assertEqual(
+            first, "HANGS: re.search took 1.50 s on a 31-character input (exponential)")
+
+    def test_the_attack_line_is_python_that_rebuilds_the_slowest_measured_input(self):
+        pump = Pump("polynomial", 5, '""', '"', "\n", "group 1")
+        proof = Proof("re.search", ((131, 0.0185), (515, 3.7975)), True, "~n^3.8")
+        result = a_result(Verdict.HANGS_PROVEN, pumps=(pump,), proof=proof, flags=re.IGNORECASE)
+        code = report.attack_code(result)
+        self.assertEqual(code, "re.search(P, '\"\"' + '\"' * 512 + '\\n', re.IGNORECASE)")
+        RecordingRe.calls.clear()
+        eval(code, {"re": RecordingRe, "P": result.pattern})
+        pattern, string, flags = RecordingRe.calls[0]
+        self.assertEqual((len(string), string, flags), (515, pump.attack(512), re.IGNORECASE))
+
+    def test_without_a_measurement_the_repeat_count_stays_symbolic(self):
+        self.assertEqual(report.attack_code(a_result()), "re.search(P, 'aa' * n + '!')")
+
+    def test_the_pattern_line_is_python_too(self):
+        text = report.render_text(a_result(pattern=r"\d+$"))
+        self.assertIn("P = r'\\d+$'", text)
+
+    def test_control_characters_in_a_pattern_never_reach_the_terminal(self):
+        text = report.render_text(a_result(Verdict.SAFE, pumps=(), pattern="\x1b[2J\x00\r"))
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\x00", text)
+        self.assertNotIn("\r", text)
+
+    def test_a_long_curve_is_cut_to_a_tiny_table_with_the_hang_marked(self):
+        curve = tuple((n, n / 1000) for n in range(10, 130, 10))
+        proof = Proof("re.search", curve, True, "n^2")
+        text = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=proof))
+        self.assertIn("(4 shorter inputs not shown)", text)
+        self.assertIn("      120     0.1200  <- hang", text)
+
+    def test_a_huge_pattern_is_cut_for_display(self):
+        text = report.render_text(a_result(Verdict.SAFE, pumps=(), pattern="a" * 5000))
+        self.assertIn("5,000 characters, cut for display", text)
+        self.assertLess(max(len(line) for line in text.splitlines()), 300)
+
+    def test_a_fix_is_shown_with_its_evidence_or_marked_unverified(self):
+        atomic = Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0)
+        verified = report.render_text(a_result(fix=atomic))
+        self.assertIn("same result as the original on all 800 test strings", verified)
+        unverified = report.render_text(a_result(fix=Fix("^a+$", "collapse", 0.0002, 797, 3)))
+        self.assertIn("UNVERIFIED: differs from the original on 3 of 800 test strings", unverified)
+
+    def test_flags_are_spelled_as_python(self):
+        self.assertEqual(report.flag_expression(re.IGNORECASE | re.MULTILINE),
+                         "re.IGNORECASE | re.MULTILINE")
+        self.assertEqual(report.flag_expression(0), "0")
+
+
+class PythonLiteralTest(unittest.TestCase):
+    HOSTILE = ["", "\\", "a\\", "a\\\\", "'", '"', "'\"", "'''\"\"\"", "\x00", "\n", "\t",
+               "\u2028", "é", "\ud800", "\\'", "x'''", "ends'", 'ends"', "🙂", "\x1b[31m"]
+
+    def test_every_literal_evaluates_back_to_the_exact_text(self):
+        for text in self.HOSTILE:
+            with self.subTest(text=text):
+                self.assertEqual(ast.literal_eval(report.python_literal(text)), text)
+
+    def test_regex_backslashes_stay_readable(self):
+        self.assertEqual(report.python_literal(r"\d+\s*"), r"r'\d+\s*'")
+        self.assertEqual(report.python_literal(CLOUDFLARE_2019)[:4], "r'''")
+
+
+class ColourTest(unittest.TestCase):
+    class Terminal:
+        def isatty(self):
+            return True
+
+    def test_colour_only_on_a_terminal_and_never_with_no_color(self):
+        self.assertTrue(report.use_colour(self.Terminal(), {}))
+        self.assertFalse(report.use_colour(self.Terminal(), {"NO_COLOR": "1"}))
+        # no-color.org: an empty NO_COLOR counts as unset.
+        self.assertTrue(report.use_colour(self.Terminal(), {"NO_COLOR": ""}))
+        self.assertFalse(report.use_colour(io.StringIO(), {}))
+
+    def test_colour_wraps_only_the_verdict_word(self):
+        text = report.render_text(a_result(), colour=True)
+        self.assertTrue(text.startswith("\x1b[33mCAN HANG\x1b[0m: "))
+        self.assertEqual(text.count("\x1b["), 2)
+
+
+class JsonReportTest(unittest.TestCase):
+    KEYS = {"schema", "pattern", "flags", "flag_names", "mode", "verdict", "pumps", "attack",
+            "proof", "fix", "unsupported", "notes"}
+
+    def test_keys_are_stable_for_every_verdict(self):
+        for verdict in Verdict:
+            with self.subTest(verdict=verdict):
+                self.assertEqual(set(report.result_to_json(a_result(verdict, pumps=()))), self.KEYS)
+
+    def test_a_full_result_round_trips_through_json(self):
+        result = a_result(Verdict.HANGS_PROVEN, proof=PROVEN, flags=re.I,
+                          fix=Fix("^(?>a+)+$", "atomic group", 0.0002, 800, 0), notes=("n",))
+        document = json.loads(json.dumps(report.result_to_json(result)))
+        self.assertEqual(document["verdict"], "hangs-proven")
+        self.assertEqual(document["flag_names"], ["IGNORECASE"])
+        self.assertEqual(document["proof"]["curve"], [[21, 0.01], [31, 1.5]])
+        self.assertTrue(document["fix"]["verified"])
+        self.assertEqual(document["pumps"][0]["pump"], "aa")
+        self.assertEqual(document["attack"], "re.search(P, 'aa' * 15 + '!', re.IGNORECASE)")
+
+
+def run_cli(*args, stdin: bytes = b"", timeout: float = 120) -> subprocess.CompletedProcess:
+    """Run ``python3 -m hangproof ARGS`` the way a user would, without colour."""
+    env = dict(os.environ, NO_COLOR="1", PYTHONPATH=str(REPO_ROOT))
+    return subprocess.run([sys.executable, "-m", "hangproof", *args], input=stdin,
+                          capture_output=True, cwd=REPO_ROOT, env=env, timeout=timeout)
+
+
+class CommandLineTestCase(unittest.TestCase):
+    def assertOneLineError(self, completed, exit_code, mentions=""):
+        stderr = completed.stderr.decode("utf-8", "replace")
+        self.assertEqual(completed.returncode, exit_code, stderr)
+        self.assertNotIn("Traceback", stderr)
+        self.assertEqual(len(stderr.splitlines()), 1, stderr)
+        self.assertTrue(stderr.startswith("hangproof: "), stderr)
+        self.assertIn(mentions, stderr)
+
+    def first_line(self, completed) -> str:
+        return completed.stdout.decode().splitlines()[0]
+
+
+class CommandLineUsageTest(CommandLineTestCase):
+    """Every way of calling hangproof wrongly is exit 2 and one line on stderr."""
+
+    def test_wrong_calls(self):
+        cases = {
+            "no command": ((), "required"),
+            "unknown command": (("frobnicate",), "invalid choice"),
+            "missing pattern": (("check",), "PATTERN"),
+            "unknown option": (("check", "a", "--frob"), "--frob"),
+            "unknown flag letter": (("check", "a", "--flags", "IQ"), "'Q'"),
+            "unknown mode": (("check", "a", "--mode", "searchall"), "searchall"),
+            "budget not a number": (("check", "a", "--budget", "abc"), "abc"),
+            "budget zero": (("check", "a", "--budget", "0"), "above 0"),
+            "budget negative": (("check", "a", "--budget", "-1"), ""),
+            "budget nan": (("check", "a", "--budget", "nan"), "above 0"),
+            "budget infinite": (("check", "a", "--budget", "inf"), "above 0"),
+            "budget huge": (("check", "a", "--budget", "1e9"), "at most"),
+            "missing scan path": (("scan",), "PATH"),
+            "scan path does not exist": (("scan", "/no/such/dir"), "no such file"),
+            "unknown demo": (("demo", "nosuch"), "invalid choice"),
+        }
+        for name, (args, mentions) in cases.items():
+            with self.subTest(name):
+                self.assertOneLineError(run_cli(*args), 2, mentions)
+
+    def test_an_invalid_regex_is_a_one_line_error_in_text_and_a_verdict_in_json(self):
+        self.assertOneLineError(run_cli("check", "("), 2, "missing )")
+        completed = run_cli("check", "(", "--json")
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)["verdict"], "invalid")
+
+    def test_stdin_that_is_not_utf8_is_refused(self):
+        self.assertOneLineError(run_cli("check", "-", stdin=b"(a+\xff\xfe)+"), 2, "not valid UTF-8")
+
+    def test_argv_that_is_not_utf8_is_refused(self):
+        completed = subprocess.run([sys.executable, "-m", "hangproof", "check", b"a\xff"],
+                                   capture_output=True, cwd=REPO_ROOT, timeout=60,
+                                   env=dict(os.environ, PYTHONPATH=str(REPO_ROOT)))
+        self.assertOneLineError(completed, 2, "not valid UTF-8")
+
+    def test_a_pattern_over_the_size_limit_is_refused(self):
+        too_long = b"a" * (api.MAX_PATTERN_CHARS + 1)
+        self.assertOneLineError(run_cli("check", "-", stdin=too_long), 2, "100,000")
+        far_too_long = b"a" * (api.MAX_PATTERN_CHARS * 4 + 10)
+        self.assertOneLineError(run_cli("check", "-", stdin=far_too_long), 2, "100,000")
+
+
+class CommandLineVerdictTest(CommandLineTestCase):
+    """The real pipeline end to end: these need every analysis module."""
+
+    def test_the_empty_pattern_is_a_valid_regex_and_safe(self):
+        completed = run_cli("check", "", "--no-prove")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("SAFE"))
+
+    def test_whitespace_and_nul_from_stdin_are_kept_exactly(self):
+        for raw, expected in ((b"   \n", "   "), (b"a\x00b\n", "a\x00b"), (b"a\n\n", "a\n")):
+            with self.subTest(raw=raw):
+                completed = run_cli("check", "-", "--no-prove", "--json", stdin=raw)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(json.loads(completed.stdout)["pattern"], expected)
+
+    def test_a_pattern_starting_with_a_dash_goes_after_double_dash(self):
+        completed = run_cli("check", "--no-prove", "--", "-a")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
+    def test_a_nested_quantifier_can_hang_statically(self):
+        completed = run_cli("check", "^(a+)+$", "--no-prove", "--no-fix")
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("CAN HANG"))
+
+    def test_a_nested_quantifier_hang_is_measured(self):
+        completed = run_cli("check", "^(a+)+$", "--budget", "0.2", "--no-fix")
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("HANGS"))
+
+    def test_a_backreference_is_unsupported_not_safe(self):
+        completed = run_cli("check", r"(a)\1", "--no-prove")
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("UNSUPPORTED"))
+
+    def test_the_cloudflare_demo_reproduces_the_2019_hang(self):
+        completed = run_cli("demo", "cloudflare", "--budget", "0.2", "--json", timeout=300)
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(json.loads(completed.stdout)["verdict"], "hangs-proven")
+
+    def test_scan_reports_hangs_and_unreadable_files_without_crashing(self):
+        completed = run_cli("scan", str(SCAN_FIXTURES))
+        output = completed.stdout.decode()
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertIn("calls.py:14:1  CAN HANG  re.match", output)
+        self.assertIn("binary.py  SKIPPED", output)
+        self.assertIn("broken_syntax.py  SKIPPED  not valid Python", output)
+
+    def test_scan_json_lists_sites_and_skips(self):
+        completed = run_cli("scan", str(SCAN_FIXTURES), "--json")
+        document = json.loads(completed.stdout)
+        self.assertEqual(document["schema"], 1)
+        self.assertIn("calls.py", {site["file"] for site in document["sites"]})
+        self.assertIn("binary.py", {item["file"] for item in document["skipped"]})
+
+    def test_scan_of_an_empty_directory_is_safe(self):
+        with tempfile.TemporaryDirectory() as empty:
+            completed = run_cli("scan", empty)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("0 regex sites in 0 Python files", completed.stdout.decode())
+
+    def test_scan_skips_a_pattern_over_the_size_limit(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = f"import re\nre.search('{'a' * (api.MAX_PATTERN_CHARS + 1)}', 'x')\n"
+            Path(root, "big.py").write_text(source)
+            completed = run_cli("scan", root)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+        self.assertIn("pattern over 100,000 characters", completed.stdout.decode())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs POSIX named pipes")
+    def test_scan_does_not_block_on_a_named_pipe(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.mkfifo(Path(root, "pipe.py"))
+            completed = run_cli("scan", root, timeout=60)
+        self.assertEqual(completed.returncode, 3, completed.stderr)
+        self.assertIn("pipe.py  SKIPPED  not a regular file", completed.stdout.decode())
+
+
+class CloudflareDemoTest(unittest.TestCase):
+    def test_the_demo_pattern_is_the_post_mortem_text_character_for_character(self):
+        # A plain (not raw) literal here, so a typo in either spelling shows.
+        post_mortem = ("(?:(?:\\\"|'|\\]|\\}|\\\\|\\d|"
+                       "(?:nan|infinity|true|false|null|undefined|symbol|math)"
+                       "|\\`|\\-|\\+)+[)]*;?((?:\\s|-|~|!|{}|\\|\\||\\+)*.*(?:.*=.*)))")
+        self.assertEqual(CLOUDFLARE_2019, post_mortem)
+        self.assertEqual(len(CLOUDFLARE_2019), 132)
+
+
+class PythonVersionTest(unittest.TestCase):
+    def test_only_python_3_11_and_newer_pass(self):
+        self.assertIsNone(python_version_problem((3, 11, 0)))
+        self.assertIsNone(python_version_problem((3, 13, 1)))
+        self.assertEqual(python_version_problem((3, 10, 14)),
+                         "hangproof: needs Python 3.11 or newer; this is Python 3.10")
+
+    @unittest.skipUnless(shutil.which("python3.10"), "no Python 3.10 on PATH")
+    def test_an_old_python_gets_one_line_and_exit_2(self):
+        completed = subprocess.run([shutil.which("python3.10"), "-m", "hangproof", "check", "a"],
+                                   capture_output=True, cwd=REPO_ROOT, timeout=60)
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(completed.stderr.decode().strip(),
+                         "hangproof: needs Python 3.11 or newer; this is Python 3.10")
+
+
+if __name__ == "__main__":
+    unittest.main()
