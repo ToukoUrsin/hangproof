@@ -100,9 +100,11 @@ class View:
     runs as a sub-search that ends at its first success and is never re-entered.
     """
 
-    def __init__(self, nfa: NFA, scope: int, dead: set[int], accepting: dict) -> None:
+    def __init__(self, nfa: NFA, scope: int, dead: set[int], accepting: dict,
+                 budget: Budget) -> None:
         self.nfa = nfa
         self.scope = scope
+        self.budget = budget
         self.accepting = accepting
         # The matcher's work includes the sub-searches its lookaheads run: a
         # loop in a lookahead body costs ~n at every start, like a loop in the
@@ -149,17 +151,23 @@ class View:
             found.append(Edge(y, mask, count, paths, exits))
         return found
 
-    def successors(self, state: tuple, mask: int = -1):
+    def successors(self, state: tuple, mask: int = -1) -> list[tuple[int, tuple, bool]]:
         """Every way the runs in state can read one more character together:
         (characters, next state, twin), where twin marks two runs on one
-        position taking the same edge by two different parses."""
-        yield from self._extend(state, 0, mask, [])
+        position taking the same edge by two different parses. Charged to the
+        budget by the edges looked at, which is what it costs."""
+        self._edges_seen = 0
+        found = list(self._extend(state, 0, mask, []))
+        self.budget.spend(1 + self._edges_seen)
+        return found
 
     def _extend(self, state: tuple, i: int, mask: int, picks: list):
         if i == len(state):
             yield mask, tuple(edge.target for edge in picks), self._twin(state, picks)
             return
-        for edge in self.moves.get(state[i], ()):
+        moves = self.moves.get(state[i], ())
+        self._edges_seen += len(moves)
+        for edge in moves:
             narrowed = mask & edge.mask
             if narrowed and self._consistent(state, picks, i, edge):
                 picks.append(edge)
@@ -192,6 +200,7 @@ class View:
     def step(self, states, subject: str, index: int) -> set[int]:
         """Exact simulation: positions reachable by reading subject[index]."""
         bit = self.nfa.bit(subject[index])
+        self.budget.spend(1 + sum(len(self.edges[x]) for x in states))
         return {edge.target for x in states for edge in self.edges[x]
                 if edge.mask & bit and self.parses(edge, subject, index)}
 

@@ -212,6 +212,79 @@ regenerates the public file from the full one). Those rows still count in every 
 "redacted". tests/test_data.py fails if numbers.json or this page names any of them.
 Published-vulnerable rows, whose advisories are public, keep their ids and attack strings.
 
+## Published patches against hangproof's fixes (bench/patch_vs_fix.py)
+
+The question no other ReDoS tool asks: when maintainers patched a published ReDoS, did the patch
+keep the regex's behaviour, and is it actually fast? And how does hangproof's own fix of the same
+regex compare?
+
+    python3 -m bench.patch_vs_fix        # writes bench/patch_vs_fix.json
+
+The cases are the 31 real-release cases of bench/scan_known.json. 17 of them have a fix commit
+that replaced the regex with another one (the "-fixed" row of data/regexes.json). For the
+other 14, the dataset records no replacement regex: some fixes swapped the regex for code or
+an input check, and for the rest the patched regex was not collected. Each regex runs with its
+own flags under the original's call mode.
+
+1. **Same results?** Each pair is compared on the same strings: hangproof.generate's seeded
+   samples of the original, the patch and hangproof's fix, plus the original's attack at small
+   sizes. The comparison checks match or no match, and the span. The seed differs from the one
+   hangproof's fixer uses, so its own fixes are checked on strings its verifier never saw.
+2. **Fast?** The attack that hung the original is replayed at the length that hung it, timed by
+   the bench as everywhere else. Fast means under 10 ms, the bar hangproof sets its own fixes.
+3. **Hangproof's fix:** found or not, verified by hangproof or not, then items 1 and 2, plus
+   what hangproof's re-analysis of the rewrite still finds (its residual).
+
+A patch that can itself still be made to hang may be an unreported problem in releases people
+run. Such a case is counted and never named. A patch counts as still hanging when hangproof
+proves a hang on it, or when bench/numbers.json withholds its row (see "Responsible
+disclosure"). 3 of the 17 patches are in that state. They are left out of the table below but
+included in the counts.
+
+Committed run (bench/patch_vs_fix.json):
+
+| | count |
+|---|---|
+| cases with a published regex patch | 17 |
+| published patch changes what is matched (match or span) on some test string | 14 (82%) |
+| published patch fast on the original's attack | 15 of 15 with a measured attack |
+| published patch can itself still be made to hang (not named) | 3 |
+| hangproof fix found / verified by hangproof | 12 / 10 |
+| hangproof verified fix that changes results on the bench's own strings | 0 |
+| hangproof fix (verified or not) that changes results on the bench's strings | 2 |
+| hangproof fix fast on the original's attack | 12 of 12 |
+
+| case | mode | attack chars | patch differs from original (strings), example: original → patch | patch on attack | hangproof's fix |
+|---|---|---|---|---|---|
+| configobj-cve-2023-26112 | match | 32769 | 249/2940, e.g. "(()": [0,3] → null | 0.21 ms | verified; differs 0/2940; 0.17 ms; residual: safe |
+| nltk-cardinal-number-cve-2021-3842 | match | 16386 | 850/2377, e.g. "0\u00008": [0,3] → null | 0.42 ms | none found |
+| nltk-comparative-keyword-cve-2021-3828 | search | n/a | 28/2162, e.g. "(\n)": null → [0,3] | n/a | none (original can-hang) |
+| transformers-nougat-cve-2024-12720 | search | 27 | 1129/2679, e.g. "# +": null → [0,3] | <0.01 ms | verified; differs 0/2679; <0.01 ms; residual: safe |
+| pymdown-fig-num-cve-2025-68142 | match | 90 | 1196/2451, e.g. "1-8": [0,3] → null | <0.01 ms | verified; differs 0/2451; <0.01 ms; residual: polynomial, degree 2 |
+| eth-account-type-regex-cve-2022-1930 | match | 27 | 0/2001 | <0.01 ms | verified; differs 0/2001; <0.01 ms; residual: safe |
+| markdown2-emacs-vars-cve-2021-26813 | search | 2052 | 2/2448, e.g. "-*--*-*-": [0,6] → [0,8] | 0.05 ms | verified; differs 0/2448; <0.01 ms; residual: polynomial, degree 2 |
+| mechanize-basic-auth-realm-cve-2021-32837 | search | 45 | 1442/2499, e.g. "\b\tReALm=": null → [0,8] | <0.01 ms | unverified; differs 41/2499; 0.04 ms; residual: exponential |
+| cleo-table-cell-tag-cve-2022-42966 | match | 95 | 803/2498, e.g. "<>\u0000</>": [0,6] → null | <0.01 ms | none found |
+| flask-restx-email-regex-cve-2021-32838 | match | 52 | 376/2759, e.g. "٣@.": [0,3] → null | <0.01 ms | verified; differs 0/2759; <0.01 ms; residual: polynomial, degree 2 |
+| wheel-filename-regex-cve-2022-40898 | match | n/a | 364/2434, e.g. "I---K-Gz-a.whl": [0,14] → null | n/a | none (original unsupported) |
+| wagtail-cve-2024-39317 | search | 16384 | 0/2001 | 0.22 ms | verified; differs 0/2001; 0.35 ms; residual: safe |
+| python-semver-last-number-cve-2026-140095 | search | 16384 | 2765/2941, e.g. "\u00009": [0,2] → [1,2] | 0.18 ms | verified; differs 0/2941; 0.29 ms; residual: safe |
+| embedchain-json-url-cve-2024-23732 | match | 2057 | 1230/2491, e.g. "https://B/.json": null → [0,15] | 0.05 ms | none found |
+
+How to read it:
+- A patch that changes results is not necessarily wrong. Several patches change behaviour on
+  purpose: nltk's cardinal-number fix escapes a dot that was meant to be literal, and
+  embedchain's URL fix rewrites the host part, so it accepts some URLs the original rejected. The table shows what changed so a reviewer
+  can decide. A user who upgrades gets the new behaviour along with the speed.
+- hangproof only offers a rewrite as a fix when it is equivalent on its own samples. An
+  unverified rewrite is shown as a candidate with its counterexample, which is how the
+  differing rows in the last column arise.
+- A residual of "polynomial, degree 2" means the rewrite defuses the measured attack but
+  hangproof still finds a slower, quadratic one. That residual is reported, never hidden.
+- The study runs the tool as it is at the time of the run. Between two runs on 2026-12-19 one
+  case moved from proven to unsupported after a change to hangproof's analysis budget, so the
+  committed file is regenerated with the final bench.
+
 ## Where hangproof fails
 
 These come from the committed bench/numbers.json (2026-12-19, both datasets, the frozen tool).

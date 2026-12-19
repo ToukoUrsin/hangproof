@@ -32,10 +32,9 @@ ATTACK_REPEATS = 3
 # backtracking: the original's answer is then unknown, and a rewrite that
 # slow is not a fix.
 SAMPLE_TIMEOUT_S = 0.1
-# Once the original has timed out on this many test strings, the rest are
-# left unanswered: each timeout costs SAMPLE_TIMEOUT_S, and the original is
-# known to be too slow on strings of this shape.
-ORIGINAL_TIMEOUTS_ALLOWED = 5
+# A rewrite is only called verified when the original answered on all but
+# this share of the test strings; otherwise the comparison proves too little.
+UNANSWERED_SHARE_ALLOWED = 0.1
 # Attacks the analysis still finds in a rewrite are timed at least this long:
 # at the few hundred characters where an exponential original hangs, a
 # quadratic residual still looks instant.
@@ -87,9 +86,6 @@ class OutOfTime(Exception):
     """The fix search reached its deadline; the evidence for the current candidate is incomplete."""
 
 
-# What an unrun test string looks like next to answered ones: no answer.
-_UNANSWERED = MatchRun(0.0, None, timed_out=True)
-
 
 class Verifier:
     """Checks candidate rewrites of one pattern against the same evidence.
@@ -126,10 +122,16 @@ class Verifier:
         self._check_time()
         texts = list(dict.fromkeys(self._texts + own))
         agreed, disagreed, counterexample, difference = self._compare(candidate, texts, same_groups)
+        unanswered = sum(self._old_runs[text].timed_out for text in texts)
         if difference is not None:
             how += f"; NOT equivalent: {difference}"
-        elif agreed == 0:
-            how += "; not verified: the original timed out on every test string"
+        elif unanswered > UNANSWERED_SHARE_ALLOWED * len(texts):
+            # Too little evidence to vouch for the rewrite: it is reported as
+            # unverified (agreed 0), with what could be compared in words.
+            how += (f"; not verified: the original gave no answer within {SAMPLE_TIMEOUT_S:g} s "
+                    f"on {unanswered} of {len(texts)} test strings, so only {agreed} could be "
+                    "compared")
+            agreed = 0
         return Fix(candidate, how, attack_seconds, agreed, disagreed, counterexample=counterexample)
 
     def residual(self, candidate: str) -> Residual:
@@ -144,14 +146,17 @@ class Verifier:
         time_cap = min(ambiguity.TIME_SAFETY_NET_S, self._deadline - time.monotonic())
         analysis = ambiguity.analyse(candidate, self._flags, self._mode, time_cap_s=time_cap)
         self._check_time()
-        if not analysis.pumps:
-            if analysis.unsupported:
-                # Nothing measured, so it must not outrank a measured residual.
-                text = "not fully analysed: " + "; ".join(analysis.unsupported)
-                return Residual(text, math.inf, math.inf)
-            return Residual("safe", 0.0, 0)
         chars = max(self._attack_chars, RESIDUAL_ATTACK_CHARS)
-        seconds = max(self._best_time(candidate, self._attack(pump, chars)) for pump in analysis.pumps)
+        if not analysis.pumps:
+            if not analysis.unsupported:
+                return Residual("safe", 0.0, 0)
+            # No static finding to time, so the original's own attacks are
+            # timed at the same length: still a measurement rewrites can be ranked by.
+            seconds = self._slowest(candidate, self._pumps, chars)
+            text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
+                    f"attack measured {_measured(seconds, chars)}")
+            return Residual(text, seconds, math.inf)
+        seconds = self._slowest(candidate, analysis.pumps, chars)
         worst = analysis.pumps[0]
         if worst.kind == "exponential":
             found, degree = "exponential", math.inf
@@ -161,9 +166,12 @@ class Verifier:
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""
-        chars = self._attack_chars
-        worst = max(self._best_time(candidate, self._attack(pump, chars)) for pump in self._pumps)
+        worst = self._slowest(candidate, self._pumps, self._attack_chars)
         return worst if worst < FAST_S else None
+
+    def _slowest(self, candidate: str, pumps, chars: int) -> float:
+        """The slowest best time of the candidate on the pumps' attacks at chars characters."""
+        return max(self._best_time(candidate, self._attack(pump, chars)) for pump in pumps)
 
     @staticmethod
     def _attack(pump: Pump, chars: int) -> str:
@@ -206,18 +214,16 @@ class Verifier:
         return agreed, len(differing), text, difference
 
     def _old(self, texts: list[str]) -> list[MatchRun]:
-        """The original's runs, made once per text and shared by all candidates;
-        after ORIGINAL_TIMEOUTS_ALLOWED timeouts the rest stay unanswered."""
-        missing = [text for text in texts if text not in self._old_runs]
-        runs: list[MatchRun] = []
-        timeouts = sum(run.timed_out for run in self._old_runs.values())
-        while len(runs) < len(missing) and timeouts < ORIGINAL_TIMEOUTS_ALLOWED:
-            batch = self._run(self.pattern, missing[len(runs):], SAMPLE_TIMEOUT_S,
-                              stop_at_timeout=True)
-            runs += batch
-            timeouts += batch[-1].timed_out
-        runs += [_UNANSWERED] * (len(missing) - len(runs))
+        """The original's runs, made once per text and shared by all candidates.
+
+        Shortest texts first: the original is slowest on long ones, so when
+        the deadline cuts the batch, the most answers are already in.
+        """
+        missing = sorted((text for text in texts if text not in self._old_runs), key=len)
+        runs = self._child.run(self.pattern, self._flags, self._mode, missing, SAMPLE_TIMEOUT_S,
+                               deadline=self._deadline)
         self._old_runs.update(zip(missing, runs))
+        self._check_time()
         return [self._old_runs[text] for text in texts]
 
     def _run(self, pattern: str, texts: list[str], timeout_s: float,
@@ -242,12 +248,16 @@ def describe_residual(found: str, seconds: float, chars: int) -> str:
     the growth as not reproduced.
     """
     if seconds >= ATTACK_TIMEOUT_S:
-        return (f"{found} (the rewrite still runs its attack for over {ATTACK_TIMEOUT_S:g} s "
-                f"at {chars:,} chars)")
-    measured = f"{seconds * 1000:.3g} ms at {chars:,} chars"
+        return f"{found} (the rewrite still runs its attack for {_measured(seconds, chars)})"
     if seconds < CLEARLY_SLOW_S:
-        return f"static: {found}; its attack measured {measured} (not reproduced)"
-    return f"{found} (the rewrite runs its attack in {measured})"
+        return f"static: {found}; its attack measured {_measured(seconds, chars)} (not reproduced)"
+    return f"{found} (the rewrite runs its attack in {_measured(seconds, chars)})"
+
+
+def _measured(seconds: float, chars: int) -> str:
+    if seconds >= ATTACK_TIMEOUT_S:
+        return f"over {ATTACK_TIMEOUT_S:g} s at {chars:,} chars"
+    return f"{seconds * 1000:.3g} ms at {chars:,} chars"
 
 
 def _visible(run: MatchRun, with_groups: bool):

@@ -87,7 +87,7 @@ def hanging_attack(result) -> str | None:
 
 def time_on(pattern: str, flags: int, mode: str, attack: str) -> dict:
     timing = measure.time_call(pattern, flags, mode, attack)
-    return {"seconds": round(timing.seconds, 5), "killed": timing.killed,
+    return {"seconds": round(timing.seconds, 6), "killed": timing.killed,
             "fast": not timing.killed and timing.seconds < FAST_SECONDS}
 
 
@@ -173,6 +173,8 @@ def summarise(cases: list[dict], total_cases: int, still_hanging: int) -> dict:
         "hangproof_fix_found": len(fixes),
         "hangproof_fix_verified": sum(f["verified"] for f in fixes),
         "hangproof_fix_changes_results_on_these_strings": sum(f["differ"] > 0 for f in fixes),
+        "hangproof_verified_fix_changes_results_on_these_strings": sum(
+            f["verified"] and f["differ"] > 0 for f in fixes),
         "hangproof_fix_fast_on_original_attack": sum(f["on_attack"]["fast"] for f in fixes_attacked),
         "hangproof_fix_attack_measured": len(fixes_attacked),
     }

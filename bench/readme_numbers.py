@@ -3,7 +3,7 @@
     python3 -m bench.readme_numbers
 
 Nothing here measures or recomputes a rate: it only reads the committed bench/numbers.json,
-bench/scan_known.json and data/regexes.json (to split the "safe as published" rows into published
+bench/scan_known.json, bench/patch_vs_fix.json and data/regexes.json (to split the "safe as published" rows into published
 fixes and project regexes), so each README number can be checked against the run behind it.
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
 DEV_SET = ROOT / "data" / "regexes.json"
 SCAN_KNOWN = ROOT / "bench" / "scan_known.json"
+PATCH_VS_FIX = ROOT / "bench" / "patch_vs_fix.json"
 
 
 def print_dataset_size(name: str, summary: dict) -> None:
@@ -51,7 +52,7 @@ def print_tool_table(name: str, tools: dict) -> None:
               f"{measured['recall']!s:>11} {measured['precision']!s:>9} "
               f"{t['proven']['on_advisory_vulnerable']:>7} {t['proven']['recall_vs_advisory']!s:>13} "
               f"{t['witness_validity']['rate']!s:>6} {t['median_attack_chars']!s:>12} "
-              f"{t['seconds_per_regex']['median']!s:>9} {len(t['clear_but_measured_hang']):>15}")
+              f"{t['seconds_per_regex']['median']!s:>9} {len(t['clear_but_measured_hang']) + t.get('clear_but_measured_hang_withheld', 0):>15}")
 
 
 def print_recall_differences(name: str, summary: dict) -> None:
@@ -89,6 +90,15 @@ def print_scan_known() -> None:
                   f"{found['longest_seconds']} s at {found['longest_input']} chars)")
 
 
+def print_patch_vs_fix() -> None:
+    """The published-patch study: its aggregate counts (withheld cases are inside them)."""
+    if not PATCH_VS_FIX.exists():
+        print("patch_vs_fix: bench/patch_vs_fix.json not present")
+        return
+    summary = json.loads(PATCH_VS_FIX.read_text(encoding="utf-8"))["summary"]
+    print("patch_vs_fix: " + ", ".join(f"{key} {value}" for key, value in summary.items()))
+
+
 def main() -> int:
     numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
     env = numbers["environment"]
@@ -111,6 +121,7 @@ def main() -> int:
     print_combined_claims(present)
     print()
     print_scan_known()
+    print_patch_vs_fix()
     return 0
 
 

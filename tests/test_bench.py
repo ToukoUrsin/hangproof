@@ -206,7 +206,9 @@ class RedactTest(unittest.TestCase):
         text = json.dumps(public)
         self.assertNotIn('"p"', text)
         self.assertNotIn('"dev/p"', text)
-        self.assertEqual(public["datasets"]["dev"]["tools"]["x"]["clear_but_measured_hang"], ["v"])
+        tool = public["datasets"]["dev"]["tools"]["x"]
+        self.assertEqual(tool["clear_but_measured_hang"], ["v"])
+        self.assertEqual(tool["clear_but_measured_hang_withheld"], 1)
 
 
 class HeldOutFlagsTest(unittest.TestCase):

@@ -348,6 +348,17 @@ class TimeBoundTest(unittest.TestCase):
         if found.fix is not None and not found.fix.verified:
             self.assertTrue(found.fix.how)
 
+    def test_a_rewrite_of_a_pattern_that_hangs_on_its_test_strings_is_never_verified(self):
+        # The original times out on almost every test string (they are the
+        # strings it should match), so no rewrite can be vouched for.
+        # Few samples, so that the original's timeouts (0.1 s each) fit in the deadline.
+        found = search(RUSS_COX, 0, "fullmatch", [pump("a", "a" * 25, "!")], samples=30,
+                       attack_chars=52)
+        self.assertIsNotNone(found.fix)
+        self.assertFalse(found.fix.verified, found.fix.how)
+        too_little_evidence = "gave no answer" in found.fix.how
+        self.assertTrue(too_little_evidence or found.fix.counterexample is not None, found.fix.how)
+
     def test_whole_check_of_the_russ_cox_case_is_bounded(self):
         # Measured on a 2-vCPU sandbox; the bound leaves room for a slow machine.
         started = time.monotonic()
@@ -392,7 +403,13 @@ class FlagshipTest(unittest.TestCase):
         # Of the verified rewrites, the pick is the one with the least left:
         # the possessive-only one keeps .*.*= and its cubic attack.
         degree = re.search(r"degree (\d+)", fix.residual)
-        self.assertTrue(fix.residual == "safe" or (degree and int(degree.group(1)) <= 2), fix.residual)
+        if fix.residual.startswith("not fully analysed"):
+            # No static degree to compare, so the pick rests on measured time:
+            # the guarded, collapsed rewrite is the one that runs fastest.
+            self.assertTrue(fix.pattern.startswith("(?<!"), fix.pattern)
+        else:
+            self.assertTrue(fix.residual == "safe" or (degree and int(degree.group(1)) <= 2),
+                            fix.residual)
 
     def test_stack_overflow_2016(self):
         attack = Pump("polynomial", 2, "x", " ", "x", "test")

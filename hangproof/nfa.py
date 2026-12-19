@@ -64,11 +64,18 @@ class Budget:
 
     def check(self) -> None:
         """Spend one unit of work."""
-        self.used += 1
+        self.spend(1)
+
+    def spend(self, units: int) -> None:
+        """Spend units of work at once: the inner loops (edges looked at,
+        successor tuples built) report what they did, so that a unit costs
+        about the same time whatever the pattern."""
+        before = self.used
+        self.used += units
         if self.used > self.work_limit:
             raise BudgetExceeded("work")
         # reading the clock on every unit would cost more than the unit itself
-        if self.used % 256 == 0 and time.monotonic() > self._deadline:
+        if self.used // 1024 != before // 1024 and time.monotonic() > self._deadline:
             raise BudgetExceeded("time")
 
 
@@ -111,7 +118,8 @@ class NFA:
     search_scan: int | None
     ascii_only: bool
     exact: bool                  # simulation decides membership exactly (no approximation was made)
-    history: int                 # characters before an index that an assertion there can read
+    history: int                 # characters a lookbehind reads (0: no lookbehind)
+    assertions: bool             # some path crosses an assertion (else counting runs is exact)
     notes: tuple[str, ...]
 
     def __post_init__(self) -> None:
@@ -157,18 +165,23 @@ class NFA:
                 if inner.kind == "lookahead" and s != scope and inner.path[:len(path)] == path
                 and all(self.scopes[t].kind != "lookbehind" for t in inner.path[len(path):])]
 
-    def parses(self, paths: Paths, subject: str, index: int) -> int:
-        """How many of paths get past their assertions at index of subject."""
+    def parses(self, paths: Paths, subject: str, index: int,
+               future_known: bool = True) -> int:
+        """How many of paths get past their assertions at index of subject.
+        With future_known False, subject ends where the text is not known yet,
+        and lookaheads, which would need to read on, are assumed to pass."""
         if not paths.gates:
             return paths.count
-        return paths.passing(lambda gate: self.holds(gate, subject, index))
+        return paths.passing(lambda gate: self.holds(gate, subject, index, future_known))
 
-    def holds(self, gate, subject: str, index: int) -> bool:
+    def holds(self, gate, subject: str, index: int, future_known: bool = True) -> bool:
         """Exact meaning of an assertion at index of subject; lookarounds are
         evaluated by running their body (cached: the same question comes back
         for every run that reaches the index)."""
         if not isinstance(gate, LookGate):
             return syntax.gate_holds(gate, subject, index, self.ascii_only)
+        if gate.ahead and not future_known:
+            return True
         key = (gate, subject, index)
         if key not in self._lookaround_results:
             start = index if gate.ahead else index - gate.width
@@ -274,7 +287,7 @@ class _Builder:
         self.notes: list[str] = []
         self.masks: dict[CharSet, int] = {}
         self.exact = True
-        self.history = 1
+        self.history = 0
         self._position(0, "", ())
 
     def _position(self, mask: int, text: str, loops: tuple[str, ...]) -> int:
@@ -296,7 +309,7 @@ class _Builder:
         position that can start the right part, tagged with the current scope."""
         scope = self.scope_stack[-1]
         for x, before in last.items():
-            self.budget.check()
+            self.budget.spend(1 + len(first))
             for y, after in first.items():
                 paths = possible(before.then(after), x == START, char_follows=True)
                 if paths is not None:
@@ -468,12 +481,14 @@ class _Builder:
         return NFA(self.alphabet, self.positions, self.edges, final, self.scopes,
                    self.scope_entry, self.scope_exit, self.scope_empty, scan, ascii_only,
                    self.exact and not self._uses_unknown_gates(final), self.history,
-                   tuple(self.notes))
+                   any(p.gates for p in self._all_paths(final)), tuple(self.notes))
+
+    def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
+        return [p for targets in self.edges for by_scope in targets.values()
+                for p in by_scope.values()] + list(final.values())
 
     def _uses_unknown_gates(self, final: dict[int, Paths]) -> bool:
         """Backreferences and lookarounds that cannot be evaluated become
         assertions that simulation lets pass, so with any of them a simulated
         match may not be a real one."""
-        everywhere = [p for targets in self.edges for by_scope in targets.values()
-                      for p in by_scope.values()] + list(final.values())
-        return any(syntax.UNKNOWN in p.gates for p in everywhere)
+        return any(syntax.UNKNOWN in p.gates for p in self._all_paths(final))

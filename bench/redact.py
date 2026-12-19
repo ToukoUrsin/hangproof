@@ -29,9 +29,20 @@ def is_undisclosed(row: dict) -> bool:
 
 
 def scrub(value, names: set[str]):
-    """value with every string in names removed from lists and from dictionary keys."""
+    """value with every string in names removed from lists and from dictionary keys.
+
+    A list of ids that loses entries gets a sibling "<key>_withheld" with the number removed, so
+    a count read from the list's length (e.g. clear_but_measured_hang) can still be completed.
+    """
     if isinstance(value, dict):
-        return {key: scrub(item, names) for key, item in value.items() if key not in names}
+        out = {}
+        for key, item in value.items():
+            if key in names:
+                continue
+            out[key] = scrub(item, names)
+            if isinstance(item, list) and len(out[key]) < len(item):
+                out[f"{key}_withheld"] = len(item) - len(out[key])
+        return out
     if isinstance(value, list):
         return [scrub(item, names) for item in value if not (isinstance(item, str) and item in names)]
     return value

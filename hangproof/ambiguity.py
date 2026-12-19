@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 from . import syntax
 from .attacks import AttackBuilder
+from .syntax import Alt, Atomic, Conditional, Group, Look, Repeat, Seq
 from .model import Pump
 from .nfa import NFA, SEARCH_SCAN, START, TOP_SCOPE, Budget, BudgetExceeded, build
 from .views import View, components, shortest_path
@@ -55,6 +56,9 @@ MAX_LINK_CANDIDATES = 8
 MAX_CHAIN_WORDS = 12
 MAX_CONFIRMED_CHAINS = 4   # confirmed polynomial chains ranked against each other
 MAX_PUMPS = 8
+NEAREST_LOOPS = 6           # successor loops each loop is linked with
+STRAIGHT_NOTE = ("no repeat and no alternation: every start is matched in one way only, "
+                 "so the time is linear in the input")
 
 
 
@@ -91,18 +95,35 @@ def analyse(pattern: str, flags: int = 0, mode: str = "search",
         parsed = syntax.parse(pattern, flags)
     except RecursionError:
         return _unfinished((), (), (), BUDGET_EXCEEDED)
+    if _straight(parsed.root):
+        return Analysis((), parsed.unsupported, _unique(parsed.notes + (STRAIGHT_NOTE,)))
     finder = None
     try:
         automaton = build(parsed, mode == "search", budget)
         finder = _PumpFinder(automaton, mode, budget)
         finder.run()
     except (BudgetExceeded, RecursionError) as stop:
-        found = finder.pumps if finder else []
+        found = finder.found() if finder else ()
         notes = parsed.notes + (finder.automaton.notes + tuple(finder.notes) if finder else ())
         reason = TIME_SAFETY_NET if stop.args == ("time",) else BUDGET_EXCEEDED
         return _unfinished(found, parsed.unsupported, notes, reason)
     notes = parsed.notes + automaton.notes + tuple(finder.notes)
-    return Analysis(_steepest_first(finder.pumps), parsed.unsupported, _unique(notes))
+    return Analysis(finder.found(), parsed.unsupported, _unique(notes))
+
+
+def _straight(root) -> bool:
+    """No repeat and no alternation anywhere: each start can then be matched
+    in one way only, so no input can make the matcher backtrack."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (Repeat, Alt, Conditional)):
+            return False
+        if isinstance(node, Seq):
+            stack.extend(node.parts)
+        elif isinstance(node, (Group, Atomic, Look)):
+            stack.append(node.body)
+    return True
 
 
 def _unfinished(pumps, unsupported, notes, reason: str) -> Analysis:
@@ -113,7 +134,7 @@ def _unfinished(pumps, unsupported, notes, reason: str) -> Analysis:
         explanation = (f"{BUDGET_EXCEEDED}: the pattern is too large or too nested to finish "
                        f"within the work limit; pumps found so far are kept, but it is not "
                        f"called safe")
-    return Analysis(_steepest_first(pumps), _unique(tuple(unsupported) + (reason,)),
+    return Analysis(tuple(pumps), _unique(tuple(unsupported) + (reason,)),
                     _unique(tuple(notes) + (explanation,)))
 
 
@@ -154,6 +175,7 @@ class _PumpFinder:
         self.mode = mode
         self.budget = budget
         self.pumps: list[Pump] = []
+        self.unconfirmed: list[Pump] = []
         self.notes: list[str] = []
         # A position where the whole match may end is a dead end for backtracking,
         # except under fullmatch, which must also reach the end of the string.
@@ -171,15 +193,16 @@ class _PumpFinder:
                                      self.notes)
         pair_graphs = [self._exponential(view) for view in views]
         if any(p.kind == "exponential" for p in self.pumps):
-            return   # nothing polynomial can be steeper
+            return   # nothing polynomial can be steeper than a confirmed exponential pump
         for view, pairs in zip(views, pair_graphs):
             self._polynomial(view, pairs)
 
     def _view(self, scope: int) -> View:
         if scope == TOP_SCOPE:
-            return View(self.automaton, scope, self.top_dead, self.automaton.final)
+            return View(self.automaton, scope, self.top_dead, self.automaton.final, self.budget)
         exits = self.automaton.scope_exit[scope]
-        return View(self.automaton, scope, {x for x, p in exits.items() if p.free}, exits)
+        return View(self.automaton, scope, {x for x, p in exits.items() if p.free}, exits,
+                    self.budget)
 
     def _starts(self, view: View) -> list[tuple[int, int]]:
         if view.scope == TOP_SCOPE:
@@ -216,10 +239,10 @@ class _PumpFinder:
             # a cycle inside a lookahead body is reported by that body's own view
             if cycle is not None and cycle[0] in view.own:
                 position, letters = cycle
-                pump = self.attacks.confirm(view, "exponential", None, position, letters,
-                                     self._loop_text(view, position))
-                if pump is not None:
-                    self.pumps.append(pump)
+                found = self.attacks.confirm(view, "exponential", None, position, letters,
+                                             self._loop_text(view, position))
+                if found is not None:
+                    self._keep(view, position, *found)
         return graph
 
     def _eda_cycle(self, graph: dict, members: set) -> tuple[int, tuple[int, ...]] | None:
@@ -265,7 +288,7 @@ class _PumpFinder:
         candidates.sort(key=lambda c: (-len(c[0]), len(c[2])))
         confirmed = []
         for chain, holding, word in candidates:
-            if len(confirmed) >= MAX_CONFIRMED_CHAINS:
+            if sum(fails for _, fails, _ in confirmed) >= MAX_CONFIRMED_CHAINS:
                 break
             if self.attacks.scan_is_idle(loops[chain[0]], word):
                 chain = chain[1:]
@@ -273,14 +296,33 @@ class _PumpFinder:
                 continue
             start = holding[chain[0], chain[1]]
             where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
-            pump = self.attacks.confirm(view, "polynomial", len(chain), start, word,
-                                 self._scoped(view, where))
-            if pump is not None:
-                confirmed.append((pump, start))
+            found = self.attacks.confirm(view, "polynomial", len(chain), start, word,
+                                         self._scoped(view, where))
+            if found is not None:
+                confirmed.append((*found, start))
         if confirmed:
-            self.pumps.append(max(confirmed, key=lambda found: (
-                found[0].degree, round(self.attacks.committed_growth(view, found[1], found[0])),
-                -len(found[0].pump)))[0])
+            # an attack that makes the match fail beats a steeper one that may not
+            pump, fails, start = max(confirmed, key=lambda found: (
+                found[1], found[0].degree,
+                round(self.attacks.committed_growth(view, found[2], found[0])),
+                -len(found[0].pump)))
+            self._keep(view, start, pump, fails)
+
+    def _keep(self, view: View, position: int, pump: Pump, fails: bool) -> None:
+        """Pumps whose attack makes the match fail are confirmed; the others
+        are kept (never called safe) but ranked after them, with the ending
+        most likely to keep the matcher busy."""
+        if fails:
+            self.pumps.append(pump)
+        else:
+            self.unconfirmed.append(self.attacks.slow_attack(view, position, pump))
+
+    def found(self) -> tuple[Pump, ...]:
+        """Confirmed pumps steepest first, then the unconfirmed ones."""
+        kept = {}
+        for pump in _steepest_first(self.pumps) + _steepest_first(self.unconfirmed):
+            kept.setdefault((pump.kind, pump.where), pump)
+        return tuple(kept.values())[:MAX_PUMPS]
 
     def _loops(self, view: View) -> list[frozenset[int]]:
         """Components of live positions that can repeat, sources first."""
@@ -312,7 +354,10 @@ class _PumpFinder:
         return links
 
     def _ordered_pairs(self, view: View, loops: list) -> list[tuple[int, int]]:
-        """Pairs of loops where the second is reachable from the first."""
+        """Pairs of loops where the second is reachable from the first, each
+        loop paired with its NEAREST_LOOPS nearest successors only: a chain of
+        k loops is built from links between neighbours, and pairing every loop
+        with every later one costs ~k^2 triple searches (a*a*...a* x 300)."""
         component_of = {x: i for i, members in enumerate(loops) for x in members}
         pairs = []
         for i, members in enumerate(loops):
@@ -324,7 +369,7 @@ class _PumpFinder:
                         seen.add(edge.target)
                         queue.append(edge.target)
             pairs += sorted({(i, component_of[x]) for x in seen
-                             if component_of.get(x, i) != i})
+                             if component_of.get(x, i) != i})[:NEAREST_LOOPS]
         return pairs
 
     def _link_candidates(self, first: frozenset, second: frozenset, pairs: dict):

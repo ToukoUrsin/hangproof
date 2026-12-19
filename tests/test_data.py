@@ -181,6 +181,15 @@ class PublicNumbersTest(unittest.TestCase):
         self.assertEqual({self.labels[i] for i in self.withheld} - {"safe"}, set())
         self.assertEqual(len(self.withheld), self.numbers["redacted"]["rows"])
 
+    def test_patch_study_names_no_patch_that_still_hangs(self):
+        study_path = NUMBERS_PATH.with_name("patch_vs_fix.json")
+        if not study_path.exists():
+            self.skipTest("bench/patch_vs_fix.json not present")
+        for case in json.loads(study_path.read_text(encoding="utf-8"))["cases"]:
+            with self.subTest(id=case["id"]):
+                self.assertNotIn(case["id"] + "-fixed", self.withheld)
+                self.assertFalse(case.get("patch_hangs"))
+
     def test_withheld_ids_appear_nowhere_in_the_public_files(self):
         method = METHOD_PATH.read_text(encoding="utf-8")
         for row_id in self.withheld:
