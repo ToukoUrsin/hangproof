@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 
+from hangproof.fix.verify import CALL_SHAPES, SHAPE_WORDS
 from hangproof.model import Fix, Proof, Pump, Result, Verdict
 
 JSON_SCHEMA_VERSION = 1
@@ -151,7 +152,8 @@ def result_to_json(result: Result) -> dict:
     proof        null | {call, curve: [[chars, seconds], ...], proven, growth, stopped}; stopped
                  means the last run was killed at the time limit, its seconds a lower bound
     fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified,
-                         counterexample (str | null), residual ("safe", a growth, or "")}
+                         counterexample (str | null), residual ("safe", a growth, or ""),
+                         verified_for (call shapes the rewrite was checked in)}
     unsupported  [str], constructs that stopped the analysis
     notes        [str]
     """
@@ -304,8 +306,25 @@ def _fix_rows(fix: Fix, width: int) -> list[str]:
     after = format_duration(fix.attack_seconds_after)
     rows.append(f"evidence: the attack now runs in {after}; same result as the original "
                 f"on all {fix.agreed + fix.disagreed:,} test strings")
+    rows += _drop_in_rows(fix)
     if fix.residual:
         rows.append("residual worst case: " + _residual_text(fix.residual))
+    return rows
+
+
+def _drop_in_rows(fix: Fix) -> list[str]:
+    """Which calls the rewrite may replace the original in, exactly as verified.
+
+    A rewrite checked on one re.search from position 0 can still change what
+    findall or a search from a later position returns, so those are named.
+    """
+    if not fix.verified_for:
+        return []
+    rows = ["drop-in for: " + ", ".join(SHAPE_WORDS[shape] for shape in CALL_SHAPES
+                                        if shape in fix.verified_for)]
+    missing = [SHAPE_WORDS[shape] for shape in CALL_SHAPES if shape not in fix.verified_for]
+    if missing:
+        rows.append("not a drop-in for: " + ", ".join(missing))
     return rows
 
 
@@ -452,7 +471,8 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
     return {"pattern": fix.pattern, "how": fix.how,
             "attack_seconds_after": fix.attack_seconds_after,
             "agreed": fix.agreed, "disagreed": fix.disagreed, "verified": fix.verified,
-            "counterexample": fix.counterexample, "residual": fix.residual}
+            "counterexample": fix.counterexample, "residual": fix.residual,
+            "verified_for": list(fix.verified_for)}
 
 
 def _site_to_json(site, result: Result) -> dict:

@@ -267,8 +267,15 @@ function render(r, cachedNote) {
     const residual = fix.residual === "safe"
       ? " A fresh analysis of the fix finds no catastrophic backtracking left."
       : fix.residual ? " Still left in the fix: " + fix.residual.split(":")[0] + "." : "";
+    const shapeWords = {search: "re.search", match: "re.match", fullmatch: "re.fullmatch", finditer: "finditer/findall/sub/split", search_from: "a search from a later pos"};
+    const checked = fix.verified_for || [];
+    const missing = Object.keys(shapeWords).filter(s => !checked.includes(s));
+    const dropIn = checked.length
+      ? " Drop-in for: " + Object.keys(shapeWords).filter(s => checked.includes(s)).map(s => shapeWords[s]).join(", ") + "." +
+        (missing.length ? " Not a drop-in for: " + missing.map(s => shapeWords[s]).join(", ") + "." : "")
+      : "";
     $("fixline").textContent = verified
-      ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." + residual
+      ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." + residual + dropIn
       : "Candidate only: it gives a different result from the original on " + (fix.counterexample != null ? pyRepr(fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";
   }
   const notes = [...(r.unsupported || []).map(u => "not analysed: " + u), ...(r.notes || [])].filter(Boolean);

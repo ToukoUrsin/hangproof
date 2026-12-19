@@ -29,10 +29,12 @@ SEED = 20261219
 SLICE = 100
 HASH_SEED_SLICE = 25
 # The fixer's own search dominates this slice's time, so it gets few cases and
-# the sample size of tests/test_fix.py; the fresh sample is a tenth of the
-# full fuzz's.
+# a small sample: enough strings to leave the 2,000 decided ones the fixer
+# needs before it calls a rewrite verified (hangproof.fix.verify.MIN_DECIDED),
+# with room for strings the original is too slow on. The fresh sample is a
+# tenth of the full fuzz's.
 FIX_ATTEMPTS = 3
-FIXER_SAMPLES = 1_500
+FIXER_SAMPLES = 3_000
 QUICK_SAMPLE = 5_000
 
 

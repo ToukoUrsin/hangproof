@@ -404,6 +404,22 @@ class TextReportTest(unittest.TestCase):
                            "(3 of 800 test strings)")
         self.assertEqual(rows[start + 1], "         not a fix, do not copy: r'^a+$'")
 
+    def test_a_fix_says_exactly_which_calls_it_may_replace_the_original_in(self):
+        lookbehind = Fix(r"(?<!\d)\d+\.\d\d", "lookbehind", 0.0001, 900, 0,
+                         verified_for=("search", "match", "fullmatch", "finditer"))
+        text = report.render_text(a_result(fix=lookbehind), width=100)
+        self.assertIn("drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split",
+                      text)
+        self.assertIn("not a drop-in for: a search from a later pos", text)
+        document = report.result_to_json(a_result(fix=lookbehind))
+        self.assertEqual(document["fix"]["verified_for"],
+                         ["search", "match", "fullmatch", "finditer"])
+
+    def test_a_fix_verified_for_every_call_has_no_not_a_drop_in_line(self):
+        everywhere = Fix("x", "collapsed a|a -> a", 0.0001, 900, 0,
+                         verified_for=("search", "match", "fullmatch", "finditer", "search_from"))
+        self.assertNotIn("not a drop-in", report.render_text(a_result(fix=everywhere), width=100))
+
     def test_a_rejected_rewrite_is_never_in_the_fix_slot_and_has_no_residual(self):
         collapse = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 797, 3, counterexample="b",
                        residual="safe")
