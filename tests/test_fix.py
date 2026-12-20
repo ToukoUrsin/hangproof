@@ -19,7 +19,8 @@ from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.firstchars import FirstSets
 from hangproof.fix.rules import (alternation_rewrite, atomic_rewrites, collapse_rewrite,
-                                 first_delimiter_rewrite, possessive_rewrite, search_start_rewrite)
+                                 combined_rewrite, first_delimiter_rewrite, possessive_rewrite,
+                                 search_start_rewrite)
 from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,
                                   describe_residual)
 from hangproof.fix.writer import write_pattern
@@ -301,6 +302,22 @@ class CollapseRewriteTest(unittest.TestCase):
                 self.assertIsNone(rewritten(collapse_rewrite, pattern))
 
 
+class OptionalBetweenRunsTest(unittest.TestCase):
+    def test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"\d*\.?\d+"), r"\d*\.\d+|\d+")
+        self.assertEqual(rewritten(collapse_rewrite, r"\d+\.?\d+r"), r"(?:\d+\.\d+|\d{2,})r")
+
+    def test_groups_or_an_optional_that_can_start_in_the_run_are_left(self):
+        self.assertIsNone(rewritten(collapse_rewrite, r"(\d*)(\.?)(\d+)"))
+        self.assertIsNone(rewritten(collapse_rewrite, r"\d*[.1]?\d+"))
+
+
+class ProvenAtomicInCombinedTest(unittest.TestCase):
+    def test_the_combined_rewrite_ends_with_the_proven_atomic_groups(self):
+        self.assertEqual(rewritten(combined_rewrite, r"(\w+\s?)*;", "search"),
+                         r"(?<!\w)(?<!\w\s)(?>(\w+\s?+))*;")
+
+
 class OneRoundTest(unittest.TestCase):
     def test_a_loop_whose_one_round_ends_wherever_several_can_runs_once(self):
         self.assertEqual(rewritten(collapse_rewrite, r"^(.*,)+(.+)?$"), r"^(.*,)(.+)?$")
@@ -357,6 +374,17 @@ class SearchStartRewriteTest(unittest.TestCase):
     def test_a_group_around_the_one_character_before_a_run_counts_as_that_character(self):
         self.assertEqual(rewritten(search_start_rewrite, r"(.)\/+$", "search"),
                          r"(?:(?<!.)|(?!/))(.)/+$")
+
+    def test_a_loop_is_guarded_after_each_short_whole_round(self):
+        # A word, or a word character and its separator, is a whole round.
+        self.assertEqual(rewritten(search_start_rewrite, r"(\w+\s?)*;", "search"),
+                         r"(?<!\w)(?<!\w\s)(\w+\s?)*;")
+        self.assertIsNone(rewritten(search_start_rewrite, r"a?(1+.)*%", "search"),
+                          "a round needs the character after the run too")
+
+    def test_an_optional_character_before_the_run_is_let_through(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"\+?\d+%", "search"),
+                         r"(?:(?<!\d)|(?=\+))\+?\d+%")
 
     def test_after_a_multiline_caret_the_guard_holds_the_caret_too(self):
         self.assertEqual(rewritten(search_start_rewrite, r"(?m)^(\s*\w)+$", "search"),
@@ -498,7 +526,7 @@ VERIFIED = [
     (r"\w+@", 0, "search", ("", "a", "!"), r"(?<!\w)\w+@"),
     (r".*.*=.*", 0, "search", ("", "x", ""), r"(?<!.).*=.*+"),
     (r"^(\w+\s?)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\w+\s?))*$"),
-    (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*\w+))*$"),
+    (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*+\w+))*$"),
     (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(a)+$"),
     (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(\d+)?$"),
     (r"(.+?)\((.*)\)", re.S, "match", ("x", "(", ""), r"(.[^\(]*+)\((.*)\)"),
@@ -780,14 +808,20 @@ class StillHangingRewriteTest(unittest.TestCase):
     most 100,000 characters) is never the fix (QA probes, judge round 7)."""
 
     def test_a_rewrite_that_still_hangs_is_only_a_labelled_partial(self):
-        # (?>(\w+\s?))*; means the same but re.search on "a" * 25,000 took
-        # 3.08 s; (?>(a{1,100})){1,100}b took 2.28 s at 100,000 characters.
-        for pattern in (r"(\w+\s?)*;", r"(a{1,100}){1,100}b"):
-            with self.subTest(pattern=pattern):
-                fix = check(pattern, 0, "search").fix
-                self.assertFalse(fix.verified, fix.how)
-                self.assertRegex(fix.shortfall,
-                                 r"^partial: defuses the found attack, still hangs at [\d,]+ chars$")
+        # (?>(a{1,100})){1,100}b means the same, but re.search took 2.28 s
+        # at 100,000 characters.
+        fix = check(r"(a{1,100}){1,100}b", 0, "search").fix
+        self.assertFalse(fix.verified, fix.how)
+        self.assertRegex(fix.shortfall,
+                         r"^partial: defuses the found attack, still hangs at [\d,]+ chars$")
+
+    def test_a_guard_and_a_proven_atomic_group_end_the_hang_together(self):
+        # (?>(\w+\s?))*; alone still took 3.08 s at 25,000 characters under
+        # re.search; guarded, the loop starts once per word run.
+        fix = check(r"(\w+\s?)*;", 0, "search").fix
+        self.assertTrue(fix.verified, fix.how)
+        self.assertTrue(fix.pattern.startswith("(?<!\\w)"), fix.pattern)
+        self.assertTrue(all(step.exact for step in fix.steps), fix.how)
 
     def test_a_partial_never_outranks_a_rewrite_that_no_longer_hangs(self):
         choice = _Choice()

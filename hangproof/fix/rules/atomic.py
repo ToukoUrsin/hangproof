@@ -49,6 +49,8 @@ def atomic_rewrites(tree: Tree) -> list[Rewrite]:
         op, (low, high, body) = node_at(tree.items, location)
         if not _has_choices(body) or contains_op(body, (C.MIN_REPEAT,)):
             continue
+        if len(body) == 1 and body[0][0] is C.ATOMIC_GROUP:
+            continue   # already atomic
         if _hands_on_to_what_follows(sets, tree, location, body):
             continue
         atomic = (op, (low, high, [(C.ATOMIC_GROUP, body)]))
@@ -75,7 +77,7 @@ def _one_way_to_go_on(sets: FirstSets, tree: Tree, location: tuple, body) -> boo
     r"""Whether (?>B)* provably keeps the meaning of (B)*, for the loop at
     location (greedy, no upper bound): B is a run C{a,} of one class C
     (a >= 1, greedy, unbounded) and, before or after it, one part T that is
-    one character class S or a greedy repeat of one, with S and C disjoint,
+    one character class S or a greedy or possessive repeat of one, with S and C disjoint,
     and no character of C or S can start what follows the loop (a final $
     excepted, see _follow_at). (w+s?)* and (s*w+)* are the classic cases.
 
@@ -131,11 +133,12 @@ def _is_run(node) -> bool:
 
 
 def _single_class_of(node):
-    """The class of a one-character node, or of a greedy repeat of one; else None."""
+    """The class of a one-character node, or of a greedy or possessive
+    repeat of one (a possessive part only has fewer ends); else None."""
     op, av = node
     if op in SINGLE_CHARACTER_OPS:
         return node
-    if op is C.MAX_REPEAT and is_single_character(av[2]):
+    if op in (C.MAX_REPEAT, C.POSSESSIVE_REPEAT) and is_single_character(av[2]):
         return av[2][0]
     return None
 

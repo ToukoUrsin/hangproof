@@ -34,6 +34,11 @@ def candidates(tree: Tree, mode: str):
     yield from atomic_rewrites(tree)
 
 
+def _first_proven_atomic(tree: Tree) -> Rewrite | None:
+    return next((rewrite for rewrite in atomic_rewrites(tree)
+                 if all(step.exact for step in rewrite.steps)), None)
+
+
 def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     """The exact rewrites applied in turn. Each keeps meaning, so their
     composition does; some hangs need several, e.g. .*.*=.* under search
@@ -52,6 +57,13 @@ def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
         if rewrite is not None:
             current = replace(current, items=rewrite.items)
             applied.append(rewrite)
+    # Last, the atomic groups whose proof holds: they rest only on the loop's
+    # body and on what follows it, which the rules above do not make wider.
+    proven = _first_proven_atomic(current)
+    while proven is not None:
+        current = replace(current, items=proven.items)
+        applied.append(proven)
+        proven = _first_proven_atomic(current)
     if len(applied) < 2:
         return None
     return Rewrite(current.items, tuple(step for rewrite in applied for step in rewrite.steps))

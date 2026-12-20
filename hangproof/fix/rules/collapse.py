@@ -51,7 +51,53 @@ class _Collapser:
                     rebuilt[-1] = self._merge(rebuilt[-1], node)
                 else:
                     rebuilt.append(node)
-        return self._fold_optionals_between_stars(rebuilt, flags)
+        return self._split_optionals_between_runs(self._fold_optionals_between_stars(rebuilt, flags),
+                                                  flags)
+
+    def _split_optionals_between_runs(self, items: list, flags: int) -> list:
+        r"""X{a,} (M)? X{b,} -> (?:X{a,} M X{b,}|X{a+b,}) for one character
+        class X, b >= 1, and M that is never empty and cannot start with a
+        character X matches. (\d*\.?\d+ is the classic case.)
+
+        Exact. M can only match where the run of X ends: anywhere inside the
+        run the next character is an X. The matcher tries the first
+        repeat's counts from the longest down, so it tries M at the run's end
+        before anything else, which is what the first alternative does (its
+        X{a,} then tries the shorter counts too, where M fails at once, as in
+        the original). Once M is skipped, X{b,} must start inside the run and
+        runs greedily to its end; over the first repeat's counts, from the
+        longest down, the ends it tries first are the run's end, then one
+        less, and so on, each other attempt ending where one already failed
+        with the same continuation. X{a+b,} tries the same ends in the same
+        order. M's groups are those of the same attempt, and nothing else
+        holds a group, so the first match and every span are the same.
+        """
+        split = list(items)
+        for index in range(len(split) - 2):
+            first, optional, again = split[index:index + 3]
+            if self._splits(first, optional, again, flags):
+                (low, _, run), body = first[1], optional[1][2]
+                both = (C.MAX_REPEAT, (low + again[1][0], C.MAXREPEAT, run))
+                replacement = (C.BRANCH, (None, [[first, *body, again], [both]]))
+                self._record("optional between runs", [first, optional, again], [replacement],
+                             "what is optional can only start where the run ends")
+                split[index:index + 3] = [replacement]
+                return self._split_optionals_between_runs(split, flags)
+        return split
+
+    def _splits(self, first, optional, again, flags: int) -> bool:
+        if first[0] is not C.MAX_REPEAT or first[1][1] != C.MAXREPEAT:
+            return False
+        if again[0] is not C.MAX_REPEAT or again[1][1] != C.MAXREPEAT or again[1][0] < 1:
+            return False
+        run = first[1][2]
+        if not is_single_character(run) or again[1][2] != run:
+            return False
+        if optional[0] is not C.MAX_REPEAT or optional[1][:2] != (0, 1):
+            return False
+        first_chars, nullable = self._sets.sequence(optional[1][2], flags)
+        return (first_chars is not None and not nullable
+                and not first_chars & self._sets.chars(*run[0], flags))
 
     def _fold_optionals_between_stars(self, items: list, flags: int) -> list:
         r"""X* (M)? X* -> X*(?:M X*)? for one character class X and M that is
