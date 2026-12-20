@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -27,6 +28,7 @@ PATCH_VS_FIX = ROOT / "bench" / "patch_vs_fix.json"
 PYTHON_ONLY = ROOT / "bench" / "python_only.json"
 SOURCES_CHECK = ROOT / "bench" / "sources_check.json"
 README = ROOT / "README.md"
+SUBMISSION = ROOT / "docs" / "SUBMISSION.md"
 # Files with a section of their own; every other bench/*.json is printed by print_other_results.
 HANDLED = {NUMBERS.name, SCAN_KNOWN.name, PATCH_VS_FIX.name, PYTHON_ONLY.name, SOURCES_CHECK.name}
 GENERIC_DEPTH = 3   # keys like counts.verdicts.safe or by_module.<file>.killed
@@ -376,18 +378,52 @@ def check_readme(readme_text: str) -> list[str]:
     return [text for text in expected if text not in readme_text]
 
 
+# docs/SUBMISSION.md repeats the headline numbers and the README's test-suite size and time. The
+# numbers come from the results; the suite phrases are read from the README, which owns them.
+SUBMISSION_FRAGMENTS = (
+    "On {dev_vulnerable} regexes from published ReDoS advisories it proved {dev_proven_hangproof} "
+    "hangs with measured runs, and on {heldout_vulnerable} newer advisories held out from "
+    "development, {heldout_proven_hangproof}",
+    "(about {suite_tests} tests) takes {suite_time}",
+    "runs about {quick_tests} of them in {quick_time}",
+)
+README_SUITE = re.compile(r"about ([\d,]+) tests in (about [^.;]+? on \d+ vCPU)")
+README_QUICK = re.compile(r"about ([\d,]+) tests from every test module in (under a minute|about [^.;,]+)")
+
+
+def readme_suite_facts(readme_text: str) -> dict:
+    """The test-suite size and time as the README states them; markers if it no longer does."""
+    suite, quick = README_SUITE.search(readme_text), README_QUICK.search(readme_text)
+    return {"suite_tests": suite.group(1) if suite else NOT_SO,
+            "suite_time": suite.group(2) if suite else NOT_SO,
+            "quick_tests": quick.group(1) if quick else NOT_SO,
+            "quick_time": quick.group(2) if quick else NOT_SO}
+
+
+def check_submission(readme_text: str, submission_text: str) -> list[str]:
+    """The SUBMISSION.md fragments, filled from the results and the README, that it lacks."""
+    facts = {**readme_facts(), **readme_suite_facts(readme_text)}
+    expected = (fragment.format(**facts) for fragment in SUBMISSION_FRAGMENTS)
+    return [text for text in expected if text not in submission_text]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
                         help="only check README.md against the results; exit 1 on any mismatch")
     args = parser.parse_args(argv)
     if args.check:
-        missing = check_readme(README.read_text(encoding="utf-8"))
+        readme = README.read_text(encoding="utf-8")
+        missing = check_readme(readme)
+        missing_in_submission = check_submission(readme, SUBMISSION.read_text(encoding="utf-8"))
         for text in missing:
             print(f"README does not say: {text}")
+        for text in missing_in_submission:
+            print(f"docs/SUBMISSION.md does not say: {text}")
         print(f"{len(README_FRAGMENTS) - len(missing)} of {len(README_FRAGMENTS)} README fragments "
-              f"match the results")
-        return 1 if missing else 0
+              f"and {len(SUBMISSION_FRAGMENTS) - len(missing_in_submission)} of "
+              f"{len(SUBMISSION_FRAGMENTS)} SUBMISSION fragments match")
+        return 1 if missing or missing_in_submission else 0
     numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
     env = numbers["environment"]
     print(f"run: CPython {env['python']}, {env['cpu_count']} CPUs, hangproof {env['hangproof']}, "

@@ -217,6 +217,11 @@ class ReadmeNumbersTest(unittest.TestCase):
         readme = readme_numbers.README.read_text(encoding="utf-8")
         self.assertEqual(readme_numbers.check_readme(readme), [])
 
+    def test_submission_note_agrees_with_the_results_and_the_readme(self):
+        readme = readme_numbers.README.read_text(encoding="utf-8")
+        submission = readme_numbers.SUBMISSION.read_text(encoding="utf-8")
+        self.assertEqual(readme_numbers.check_submission(readme, submission), [])
+
     def test_a_stale_number_is_caught(self):
         readme = readme_numbers.README.read_text(encoding="utf-8")
         facts = readme_numbers.readme_facts()
