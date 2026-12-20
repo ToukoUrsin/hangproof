@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bench.demo_configobj import advisory_hunk
 from hangproof import diff
 from hangproof.model import Fix, Result, Verdict
 from hangproof.scan import scan
@@ -192,6 +193,25 @@ class DiffCommandTest(unittest.TestCase):
         completed = self.run_hangproof(str(REPO_ROOT), "scan", str(APP), "--diff", "--json")
         self.assertEqual(completed.returncode, 2)
         self.assertIn("not allowed with", completed.stderr)
+
+
+
+class ConfigobjDemoTest(unittest.TestCase):
+    """The README's scan --diff example keeps only the hunk for the advisory's regex."""
+
+    def test_only_the_hunk_that_rewrites_the_advisory_regex_is_kept(self):
+        diff = ("--- a/validate.py\n+++ b/validate.py\n"
+                "@@ -10,1 +10,1 @@\n-    other = re.compile(r'(a+)+')\n"
+                "+    other = re.compile(r'x')\n"
+                "@@ -541,1 +541,1 @@\n-    _func_re = re.compile(r'(.+?)', re.DOTALL)\n"
+                "+    _func_re = re.compile(r'(.)', re.DOTALL)\n")
+        hunk = advisory_hunk(diff)
+        self.assertTrue(hunk.startswith("--- a/validate.py\n+++ b/validate.py\n@@ -541,1"),
+                        hunk)
+        self.assertNotIn("other", hunk)
+
+    def test_a_diff_without_the_advisory_regex_gives_nothing(self):
+        self.assertIsNone(advisory_hunk("--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n"))
 
 
 if __name__ == "__main__":

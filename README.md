@@ -56,11 +56,12 @@ Every step in detail, with the reasons behind it: [docs/DESIGN.md](docs/DESIGN.m
 
 ## Fix a codebase: `scan --diff`
 
-`python3 -m hangproof scan PATH --diff` prints a unified diff that replaces each proven-hanging regex literal with its verified rewrite, in the literal's own quoting style; stderr says where to apply it (`patch -p1 -d DIR`, or `git apply` from that folder). It never edits files, and it leaves alone every site it cannot rewrite exactly (concatenated or f-string literals, patterns passed through a name, uses the fix was not checked for, such as `findall` when it was verified for `re.search`), saying why on stderr. On configobj 5.0.8, the release with CVE-2023-26112, the hunk for the advisory's regex is:
+`python3 -m hangproof scan PATH --diff` prints a unified diff that replaces each proven-hanging regex literal with its verified rewrite, in the literal's own quoting style; stderr says where to apply it (`patch -p1 -d DIR`, or `git apply` from that folder). It never edits files, and it leaves alone every site it cannot rewrite exactly (concatenated or f-string literals, patterns passed through a name, uses the fix was not checked for, such as `findall` when it was verified for `re.search`), saying why on stderr. On configobj 5.0.8, the release with CVE-2023-26112, the hunk for the advisory's regex is (made by `python3 -m bench.demo_configobj`, which downloads that release and runs the command; also in [docs/demo-configobj.diff](docs/demo-configobj.diff)):
 
 ```
---- a/src/configobj/validate.py
-+++ b/src/configobj/validate.py
+$ python3 -m hangproof scan src/configobj/validate.py --diff
+--- a/validate.py
++++ b/validate.py
 @@ -541,7 +541,7 @@
      """
  
@@ -69,7 +70,7 @@ Every step in detail, with the reasons behind it: [docs/DESIGN.md](docs/DESIGN.m
 +    _func_re = re.compile(r'(.[^\(]*+)\((.*)\)', re.DOTALL)
  
      # this regex takes apart keyword arguments
-     _key_arg = re.compile(r'^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*),  re.DOTALL)
+     _key_arg = re.compile(r'^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$',  re.DOTALL)
 ```
 
 ## What it does not handle
