@@ -32,6 +32,17 @@ def collapse_rewrite(tree: Tree) -> Rewrite | None:
     return Rewrite(items, tuple(collapser.steps))
 
 
+def _run_in(node):
+    """C{a,} (greedy, one class) for node itself or for a group changing no
+    flags that holds only it; None otherwise."""
+    op, av = node
+    if op is C.SUBPATTERN and not av[1] and not av[2] and len(av[3]) == 1:
+        op, av = node = av[3][0]
+    if op is C.MAX_REPEAT and av[1] == C.MAXREPEAT and is_single_character(av[2]):
+        return node
+    return None
+
+
 class _Collapser:
     """Rebuilds a tree bottom-up, applying the collapsing rules."""
 
@@ -388,12 +399,13 @@ class _Collapser:
         return replacement
 
     def _covers_its_rounds(self, items, flags: int) -> bool:
-        """items are C{a,}, C{a,} X or X C{a,}, as in _one_round."""
-        runs = [index for index, (op, av) in enumerate(items)
-                if op is C.MAX_REPEAT and av[1] == C.MAXREPEAT and is_single_character(av[2])]
+        """items are C{a,}, C{a,} X or X C{a,}, as in _one_round; the run may
+        sit in a group of its own ((?:(.+)@)*), which then holds the run of
+        the one round, as it held the last round's."""
+        runs = [index for index, node in enumerate(items) if _run_in(node) is not None]
         if len(runs) != 1 or len(items) > 2:
             return False
-        run = items[runs[0]]
+        run = _run_in(items[runs[0]])
         others = items[:runs[0]] + items[runs[0] + 1:]
         if not others:
             return run[1][0] >= 1   # (C*)+ may end on an empty round

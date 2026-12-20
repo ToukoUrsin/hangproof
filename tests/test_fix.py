@@ -185,6 +185,16 @@ class PossessiveRewriteTest(unittest.TestCase):
                 self.assertIsNone(rewritten(possessive_rewrite, pattern))
 
 
+class RunAlternativeTest(unittest.TestCase):
+    def test_a_run_alternative_only_itself_could_continue_is_possessive(self):
+        self.assertEqual(rewritten(possessive_rewrite, r"<!\[CDATA\[([^\]]+|\][^\]]|\]\][^>])*\]\]>"),
+                         r"<!\[CDATA\[((?:[^\]]++|\][^\]]|\]\][^>]))*\]\]>")
+
+    def test_a_run_another_alternative_or_the_follower_can_start_in_stays_greedy(self):
+        self.assertIsNone(rewritten(possessive_rewrite, r"(a+|ab)*b"))
+        self.assertIsNone(rewritten(possessive_rewrite, r"(a+|b)*a"))
+
+
 class AbsorbingFollowerTest(unittest.TestCase):
     """The second possessive condition: the rest of the pattern can still
     match from the end of a run whose rounds match one way."""
@@ -335,6 +345,9 @@ class OneRoundTest(unittest.TestCase):
         # A loop that may run no round stays optional, so the group can stay unset.
         self.assertEqual(rewritten(collapse_rewrite, r"(a+)*"), r"(a+)?")
         self.assertEqual(rewritten(collapse_rewrite, r"(?:a{2,})+"), r"a{2,}")
+
+    def test_the_run_may_sit_in_a_group_of_its_own(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"^(?:(.+)@)*b"), r"^(?:(.+)@)?b")
 
     def test_a_backreference_to_a_group_outside_the_loop_does_not_stop_it(self):
         self.assertEqual(rewritten(collapse_rewrite, r"(?:.*,)*b(a)\1"), r"(?:.*,)?b(a)(?:\1)")
