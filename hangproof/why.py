@@ -66,8 +66,8 @@ def _exponential(nfa: NFA, position: int, pump: str) -> Why | None:
     shown = readings[:2]
     ways = len(readings)
     count = f"at least {ways}" + ("" if ways < MAX_COUNTED_READINGS else " (counting stopped there)")
-    text = (f"{_short(repr(pump))} can be read {count} ways by {_short(name)}: "
-            f"{_way(nfa, pump, shown[0], shown[1], loop)}; each extra {_short(repr(pump))} "
+    text = (f"{_quoted(pump)} can be read {count} ways by {_short(name)}: "
+            f"{_way(nfa, pump, shown[0], shown[1], loop)}; each extra {_quoted(pump)} "
             f"multiplies the ways by at least {ways}")
     spans = (loop,) if isinstance(loop, tuple) else ()
     return _why(nfa, pump, spans, tuple(_reading(nfa, steps) for steps in shown), text)
@@ -89,16 +89,19 @@ def _polynomial(nfa: NFA, parts, pump: str, degree: int | None) -> Why | None:
         places = [source for _, source, _ in found if isinstance(source, tuple)]
         if places:
             place = max(places, key=lambda span: span[1] - span[0])
-            names.append(nfa.pattern_text[place[0]:place[1]])
+            names.append((nfa.pattern_text[place[0]:place[1]], place[0] + 1))
             spans.append(place)
         else:
             where = nfa.positions[found[-1][0]]
-            names.append(where.loops[-1] if where.loops else where.text)
+            names.append((where.loops[-1] if where.loops else where.text, None))
         readings.append(_reading(nfa, found))
     if not readings:
         return None
-    takers = " and ".join(_short(name) for name in names)
-    run = _short(repr(pump))
+    # a loop written like another one ((\d+\.)*\d+x has two \d+) is told apart by its column
+    takers = " and ".join(_short(name) + (f" at column {column}" if column and
+                                          nfa.pattern_text.count(name) > 1 else "")
+                          for name, column in names)
+    run = _quoted(pump)
     if scan and len(names) == 1:
         lead = (f"re.search tries every start in a run of {run} * n, and from each start "
                 f"{takers} reads the rest of the run")
@@ -113,13 +116,17 @@ def _polynomial(nfa: NFA, parts, pump: str, degree: int | None) -> Why | None:
 
 def _why(nfa: NFA, pump: str, spans, readings, text: str) -> Why:
     """The Why, saying so when the spans are in CPython's reading of the
-    pattern rather than in the pattern as written: (a|a)* is shown as
-    (a(?:|))*, and flags given apart are named."""
+    pattern rather than in the pattern as written ((a|a)* is shown as
+    (a(?:|))*), and naming the flags, which decide what reads what."""
     as_parsed = bool(nfa.source) and nfa.source != nfa.pattern_text
+    flags = [name for name, bit in _FLAG_NAMES if nfa.flags & bit]
+    with_flags = f"with re.{' | re.'.join(flags)}" if flags else ""
     if as_parsed:
-        flags = [name for name, bit in _FLAG_NAMES if nfa.flags & bit]
-        with_flags = f", with re.{' | re.'.join(flags)}" if flags else ""
+        with_flags = f", {with_flags}" if with_flags else ""
         text += f" (in the pattern as CPython parses it{with_flags}: {_short(nfa.pattern_text)})"
+    elif with_flags:
+        # given apart (--flags i), they still decide what reads what (k and the Kelvin sign)
+        text += f" ({with_flags})"
     return Why(nfa.pattern_text, pump, spans, readings, text, as_parsed)
 
 
@@ -192,16 +199,23 @@ def _way(nfa: NFA, pump: str, first: list[tuple], second: list[tuple], loop) -> 
     if a[:2] == b[:2]:
         return (f"{at} is reached in two ways that differ only in what reads nothing "
                 f"(a repeated alternative, an empty alternative or a skipped part)")
-    return f"{at} {_step(nfa, a)} or {_step(nfa, b)}"
+    described = [_step(nfa, a), _step(nfa, b)]
+    if described[0] == described[1]:
+        # both start a round of the same loop, by different parts of it: name them
+        described = [_step(nfa, a, by_place=True), _step(nfa, b, by_place=True)]
+    return f"{at} {described[0]} or {described[1]}"
 
 
-def _step(nfa: NFA, step: tuple) -> str:
+def _step(nfa: NFA, step: tuple, by_place: bool = False) -> str:
     position, source, _ = step
+    span = nfa.positions[position].span
+    if by_place and span is not None:
+        read = f"is read by the {_short(nfa.pattern_text[span[0]:span[1]])} at column {span[0] + 1}"
+        return read + (", starting a new round" if source else "")
     if isinstance(source, tuple):
         return f"starts a new round of {_short(nfa.pattern_text[source[0]:source[1]])}"
     if isinstance(source, str):
         return f"starts a new round of {_short(source)}"
-    span = nfa.positions[position].span
     if span is None:
         return f"is read by {_short(nfa.positions[position].text)} in the same round"
     return f"is read by the {_short(nfa.pattern_text[span[0]:span[1]])} at column {span[0] + 1}"
@@ -209,8 +223,13 @@ def _step(nfa: NFA, step: tuple) -> str:
 
 def _split(pump: str, steps: list[tuple], loop) -> str:
     """The pump's characters with | where a round of the loop starts."""
-    return "".join(("|" if source == loop and index else "") + pump[index]
+    return "".join(("|" if source == loop and index else "") + _visible(pump[index])
                    for index, (_, source, _) in enumerate(steps))
+
+
+def _visible(ch: str) -> str:
+    """One character as a reader can see it: a space as ␣, others escaped."""
+    return "\u2423" if ch == " " else repr(ch)[1:-1]
 
 
 def _rounds(count: int) -> str:
@@ -229,6 +248,14 @@ def _letters(nfa: NFA, pump: str, steps: list[tuple]) -> str:
 def _ordinal(number: int) -> str:
     suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
     return f"{number}{suffix}"
+
+
+def _quoted(pump: str, limit: int = SHOWN_CHARS) -> str:
+    """The pump as a Python literal, cut to limit characters of the pump with
+    the pump's own length said."""
+    if len(pump) <= limit:
+        return repr(pump)
+    return f"{pump[:limit - 1]!r}… ({len(pump):,} characters)"
 
 
 def _short(text: str, limit: int = SHOWN_CHARS) -> str:

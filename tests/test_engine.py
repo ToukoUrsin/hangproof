@@ -1728,6 +1728,47 @@ class WhyWordingTest(EngineCase):
         self.assertIn("… (", text)
 
 
+class WhyWordingAgainTest(EngineCase):
+    """QA's re-probe of the why line (N1, N2, N4b-d)."""
+
+    def text(self, pattern, mode="search", flags=0):
+        why = analyse(pattern, flags, mode).pumps[0].why
+        self.assertIsNotNone(why, pattern)
+        return why
+
+    def test_two_halves_that_would_read_alike_name_their_columns(self):
+        # N1: "starts a new round of (?:a|a?)+ or starts a new round of (?:a|a?)+"
+        for pattern in (r"(?:a|a?)+b", r"(?:(?!b)a|a)*b"):
+            with self.subTest(pattern=pattern):
+                text = self.text(pattern, "match").text
+                if " or " in text:
+                    way = text.split(": ", 1)[1].split("; each extra")[0]
+                    halves = way.split(", ", 1)[-1].split(" or ")
+                    self.assertNotEqual(halves[0].strip(), halves[-1].strip(), text)
+
+    def test_a_cut_pump_says_its_own_length(self):
+        # N2: the length counted the quotes and escapes of repr
+        why = self.text("(?:" + "x" * 100 + "|a|a)*$", "fullmatch")
+        self.assertIn(f"({len(why.pump):,} characters)", why.text)
+
+    def test_spaces_in_round_splits_are_visible(self):
+        # N4b: ", |  " could not be read
+        text = self.text(r"(?:\s*,\s*)*!").text
+        self.assertNotIn("|  ", text)
+        if "split into rounds" in text:
+            self.assertIn("\u2423", text)
+
+    def test_flags_given_apart_are_named(self):
+        # N4c: --flags i, not inline: the Kelvin sign reads as k only under IGNORECASE
+        self.assertIn("re.IGNORECASE", self.text("^(k|\u212a\u212a)*$", flags=re.I).text)
+
+    def test_two_loops_written_alike_are_told_apart_by_column(self):
+        # N4d: (\d+\.)*\d+x has two loops written \d+
+        for pattern in (r"(\d+\.)*\d+x", r"(?:\w+\.)*\w+@"):
+            with self.subTest(pattern=pattern):
+                self.assertIn("at column", self.text(pattern).text)
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first
