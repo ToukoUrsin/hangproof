@@ -6,6 +6,7 @@ hand (a boundary value, an error path), written down once.
 """
 import math
 import os
+import re
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -271,6 +272,8 @@ class FixHelpersTest(unittest.TestCase):
     def test_a_group_that_adds_a_flag_is_not_opened_up(self):
         self.assertEqual(flatten_groups(parse_tree("(?i:a)b", 0).items)[0][0], C.SUBPATTERN)
         self.assertEqual(flatten_groups(parse_tree("(?:a)b", 0).items)[0][0], C.LITERAL)
+        # and one that only removes a flag (its av[2]).
+        self.assertEqual(flatten_groups(parse_tree("(?-i:a)b", re.I).items)[0][0], C.SUBPATTERN)
 
     # fix.tree.alternatives_of: the same test, for alternatives inside a group.
     def test_alternatives_are_not_read_through_a_group_that_adds_a_flag(self):
@@ -333,12 +336,14 @@ class CompiledUseNoteTest(unittest.TestCase):
     # scan: the uses of a compiled pattern sorted by (line, method); the key's
     # method replaced by the line again leaves same-line uses in set order.
     def test_uses_on_one_line_are_named_in_alphabetical_order(self):
+        # Seven methods, so that a set's own order is almost never alphabetical.
+        methods = ("sub", "search", "match", "split", "fullmatch", "finditer", "findall")
+        uses = ", ".join(f"P.{method}(s)" for method in methods)
         with tempfile.TemporaryDirectory() as root:
-            Path(root, "app.py").write_text(
-                "import re\nP = re.compile('a')\nx = P.search(s), P.fullmatch(s), P.match(s)\n")
+            Path(root, "app.py").write_text(f"import re\nP = re.compile('a')\nx = {uses}\n")
             note = scan(root).sites[0].note
-        self.assertTrue(note.startswith("used as .fullmatch (line 3), .match (line 3), .search (line 3)"),
-                        note)
+        expected = ", ".join(f".{method} (line 3)" for method in sorted(methods))
+        self.assertTrue(note.startswith("used as " + expected), note)
 
 
 class SweepReadingTest(unittest.TestCase):
