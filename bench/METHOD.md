@@ -546,7 +546,7 @@ holds a test for each survivor of earlier samples that pointed at untested behav
 
 **Reading the committed files.** bench/fuzz.json gives, for the committed run, the number of
 patterns, the verdicts they got, every finding kind with its count (0 is the expected value of each),
-and up to five counterexamples per kind with pattern, flags, mode and the measurement. Every
+and up to twenty counterexamples per kind with pattern, flags, mode and the measurement. Every
 counterexample the fuzz has found so far is also a test in tests/test_fuzz_quick.py
 (FoundByFuzzingTest), with its measured times in the test's comment; those tests fail until the
 analysis or the fixer is corrected, so a fixed bug cannot come back unnoticed. The kinds found so
