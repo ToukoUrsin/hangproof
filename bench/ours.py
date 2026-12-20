@@ -56,8 +56,12 @@ def analyse(pattern: str, flags: int, mode: str) -> ToolVerdict:
     return ToolVerdict(_STATUS[result.verdict], attacks, seconds, _detail(result))
 
 
-def claim(pattern: str, flags: int, mode: str) -> dict:
-    """What hangproof itself claims once it has run its own proof, and how long that took."""
+def claim(pattern: str, flags: int, mode: str, fix: bool = True) -> dict:
+    """What hangproof itself claims once it has run its own proof, and how long that took.
+
+    With fix set, a proven hang also gets hangproof's fix search (see _fix_of); the spot check
+    turns it off because it only compares verdicts.
+    """
     start = time.perf_counter()
     try:
         with deadline(PROOF_LIMIT_SECONDS):
@@ -71,7 +75,7 @@ def claim(pattern: str, flags: int, mode: str) -> dict:
         "seconds": round(time.perf_counter() - start, 3),
         "growth": proof.growth if proof else None,
         "longest_input": max((chars for chars, _ in proof.curve), default=0) if proof else 0,
-        **(_fix_of(result) if result.verdict is Verdict.HANGS_PROVEN else {}),
+        **(_fix_of(result) if fix and result.verdict is Verdict.HANGS_PROVEN else {}),
     }
 
 

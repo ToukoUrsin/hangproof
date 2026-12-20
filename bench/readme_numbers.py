@@ -106,6 +106,13 @@ def print_claims(name: str, claims: dict) -> None:
     print(f"{name}: hangproof HANGS_PROVEN claims {claims['hangs_proven_claims']}, "
           f"confirmed by the bench's own measurement {claims['confirmed_by_bench']}; "
           f"unconfirmed: {', '.join(claims['unconfirmed_ids']) or 'none'}")
+    if "advisory_verified_fixes" not in claims:
+        print(f"{name}: fix rate not in this run (bench/numbers.json predates the fix search)")
+        return
+    print(f"{name}: verified fix for {claims['advisory_verified_fixes']} of the "
+          f"{claims['advisory_hangs_proven_claims']} advisory regexes it proved hang "
+          f"(all proven hangs: {claims['verified_fixes']} verified, {claims['exact_fixes']} exact, "
+          f"{claims['partial_fixes']} partial, of {claims['hangs_proven_claims']})")
 
 
 def print_combined_claims(summaries: list[dict]) -> None:
@@ -194,6 +201,8 @@ README_FRAGMENTS = (
     "matches; hangproof verified a fix for {patch_fix_verified} of those advisories, and "
     "{patch_verified_changed_word} of the {patch_fix_verified} changed a single result",
     # development set
+    "On the development set it found a fix for {dev_fix_verified} of the {dev_fix_proven} "
+    "advisory regexes it proved hang",
     "| **hangproof** | {dev_hangproof_row} |",
     "| recheck 4.6.2 | {dev_recheck_row} |",
     "| regexploit 1.0.0 | {dev_regexploit_row} |",
@@ -291,6 +300,9 @@ def readme_facts() -> dict:
         facts.update(_dataset_facts(name, numbers["datasets"][name]))
     claims = [numbers["datasets"][name]["hangproof_claims"] for name in ("dev", "heldout")]
     claimed = sum(c["hangs_proven_claims"] for c in claims)
+    dev_claims = numbers["datasets"]["dev"]["hangproof_claims"]
+    facts["dev_fix_verified"] = dev_claims.get("advisory_verified_fixes", NOT_SO)
+    facts["dev_fix_proven"] = dev_claims.get("advisory_hangs_proven_claims", NOT_SO)
     facts["claims_all_confirmed"] = _all(sum(c["confirmed_by_bench"] for c in claims), claimed)
 
     dev_rows = json.loads(DEV_SET.read_text(encoding="utf-8"))

@@ -74,7 +74,7 @@ def rerun(row: dict) -> dict:
     """hangproof's static verdict and its verdict with proof, now (runs in a worker)."""
     flags = datasets.flag_bits(row["flags"])
     return {"static": ours.analyse(row["pattern"], flags, row["mode"]).status,
-            "proof": ours.claim(row["pattern"], flags, row["mode"])["verdict"]}
+            "proof": ours.claim(row["pattern"], flags, row["mode"], fix=False)["verdict"]}
 
 
 def compare(row: dict, fresh: dict) -> dict:

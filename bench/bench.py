@@ -182,6 +182,7 @@ def tool_summary(scored: list[dict], tool: str) -> dict:
 def claims_summary(scored: list[dict]) -> dict:
     """hangproof's own HANGS_PROVEN claims, checked against the bench's measurement."""
     claimed = [r for r in scored if r["hangproof_claim"]["verdict"] == "hangs-proven"]
+    advisory = [r for r in claimed if r["label"] == "vulnerable"]
     unconfirmed = [r["id"] for r in claimed
                    if not (r["tools"]["hangproof"]["witness"] or {}).get("hangs")]
     return {
@@ -195,6 +196,9 @@ def claims_summary(scored: list[dict]) -> dict:
         "verified_fixes": sum(r["hangproof_claim"].get("fix") == "verified" for r in claimed),
         "exact_fixes": sum(bool(r["hangproof_claim"].get("fix_exact")) for r in claimed),
         "partial_fixes": sum(r["hangproof_claim"].get("fix") == "partial" for r in claimed),
+        # The fix rate the README quotes: on the rows published as vulnerable only.
+        "advisory_hangs_proven_claims": len(advisory),
+        "advisory_verified_fixes": sum(r["hangproof_claim"].get("fix") == "verified" for r in advisory),
         "seconds_with_proof": {
             "median": stats.median([r["hangproof_claim"]["seconds"] for r in scored]),
             "total": stats.rounded(sum(r["hangproof_claim"]["seconds"] for r in scored), 1),
