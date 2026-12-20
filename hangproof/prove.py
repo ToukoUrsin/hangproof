@@ -41,9 +41,10 @@ from .budget import WALL_BACKSTOP_FACTOR
 from .model import EXPONENTIAL, FINITE, MODES, POLYNOMIAL, Proof, Pump
 
 # What the child can run: one call in a mode, every non-overlapping match
-# (what findall, finditer, sub and split see), or searches from later
-# positions (pattern.search(s, pos), where lookbehinds see before pos).
-CALLS = MODES + ("finditer", "search_from")
+# (what findall, finditer, sub and split see), or a call in a mode from later
+# positions (pattern.search(s, pos), match and fullmatch alike, where
+# lookbehinds see before pos).
+CALLS = MODES + ("finditer", "search_from", "match_from", "fullmatch_from")
 KINDS = (EXPONENTIAL, POLYNOMIAL, FINITE)
 FIXED_INPUT = "fixed input: the work grows with the pattern, not the input"
 # A fixed attack is timed this many times and its fastest run counts, so a
@@ -92,9 +93,10 @@ def regs(found):
 def answer(regex, method, text):
     if method == "finditer":
         return [found.regs for found in regex.finditer(text)]
-    if method == "search_from":
+    if method.endswith("_from"):   # search_from, match_from, fullmatch_from
         positions = [pos for pos in (1, 2, len(text) // 2) if 0 < pos <= len(text)]
-        return [regs(regex.search(text, pos)) for pos in positions]
+        call = getattr(regex, method[:-len("_from")])
+        return [regs(call(text, pos)) for pos in positions]
     return regs(getattr(regex, method)(text))
 compiled = {}
 for line in sys.stdin:

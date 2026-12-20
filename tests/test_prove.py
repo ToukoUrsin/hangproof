@@ -501,5 +501,26 @@ class FitOnSlowRunsTest(unittest.TestCase):
                          [])
 
 
+class CallsFromALaterPositionTest(unittest.TestCase):
+    """The child makes re.search, re.match and re.fullmatch calls from later
+    positions (pattern.search(s, pos) and the like), as the fix verifier needs
+    for uses the scan cannot trace."""
+
+    def test_match_and_fullmatch_from_later_positions_answer_as_re_does(self):
+        from hangproof.prove import CALLS
+        cases = (("ab", "search_from", "xxab"), ("ab", "match_from", "xab"),
+                 ("b", "fullmatch_from", "ab"), (r"(?<=x)a", "match_from", "xaxa"))
+        with ChildMatcher() as child:
+            for pattern, method, text in cases:
+                with self.subTest(method=method, pattern=pattern):
+                    self.assertIn(method, CALLS)
+                    call = getattr(re.compile(pattern), method[:-len("_from")])
+                    positions = [pos for pos in (1, 2, len(text) // 2) if 0 < pos <= len(text)]
+                    expected = tuple(found.regs if found else None
+                                     for found in (call(text, pos) for pos in positions))
+                    run = child.run(pattern, 0, method, [text], 10.0)[0]
+                    self.assertEqual(run.regs, expected)
+
+
 if __name__ == "__main__":
     unittest.main()
