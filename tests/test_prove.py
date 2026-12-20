@@ -199,9 +199,18 @@ class ProveTest(unittest.TestCase):
         self.assertTrue(1.6 <= fitted_number(proof.growth) <= 2.5, proof.growth)
 
     def test_proves_cubic_under_match(self):
-        proof = prove(r"a*a*a*b", 0, "match", polynomial(3), budget_s=0.1)
+        # A cubic needs a wide range of lengths over FIT_FLOOR_S for its fit: from
+        # 20 ms to a proof run of 0.1-0.4 s its length grows only 1.7-2.7 times,
+        # and on a fast CPU (E2B) the fit came out under 2.4 once. Half a second
+        # of budget gives about 4 times the length; the test is in the slow tier.
+        proof = prove(r"a*a*a*b", 0, "match", polynomial(3), budget_s=0.5)
         self.assertTrue(proof.proven)
         self.assertTrue(2.4 <= fitted_number(proof.growth) <= 3.6, proof.growth)
+
+    def test_proves_cubic_under_match_quickly(self):
+        proof = prove(r"a*a*a*b", 0, "match", polynomial(3), budget_s=0.1)
+        self.assertTrue(proof.proven)
+        self.assertGreater(proof.curve[-1][1], 0.1)
 
     def test_safe_pattern_is_measured_up_to_the_cap_and_not_proven(self):
         proof = prove(r"^a+$", 0, "fullmatch", polynomial(1), budget_s=0.1, cap_chars=5000)
@@ -475,6 +484,13 @@ class FitOnSlowRunsTest(unittest.TestCase):
         self.assertTrue(all(4096 < n < 8192 or 2048 < n < 4096 for n in asked), asked)
         strong = {run.n for run in runs + extra if run.seconds >= FIT_FLOOR_S}
         self.assertGreaterEqual(len(strong), FIT_MIN_POINTS)
+
+    def test_a_cubic_is_fitted_on_its_slow_runs(self):
+        from hangproof.prove import _proof
+        runs = [Run(64, 64, 0.0003), Run(128, 128, 0.0009)]   # short runs, off
+        runs += [Run(n, n, 0.02 * (n / 256) ** 3) for n in (256, 362, 512)]
+        proof = _proof("match", polynomial(3), runs, 0.1)
+        self.assertEqual(proof.growth, "~n^3.0")
 
     def test_consecutive_pump_counts_leave_nothing_to_fill(self):
         from hangproof.prove import _fill_for_fit
