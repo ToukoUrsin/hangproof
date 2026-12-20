@@ -38,6 +38,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from tests.quick import SLOW, quick_tests
@@ -52,10 +53,25 @@ TIME_LIMIT_FACTOR = 3.0
 TIME_LIMIT_FLOOR_S = 30.0
 
 # Surviving mutants that no input can tell apart from the original, each with
-# the argument. Keyed by (file, the original line as written, the change), so
-# an entry follows its line when code above it moves, and lapses when the
-# line itself changes.
-EQUIVALENT: dict[tuple[str, str, str], str] = {
+# the argument. Keyed by (file, enclosing function, the original line as
+# written, the change), so an entry follows its line when code above it moves,
+# and lapses when the line itself changes.
+EQUIVALENT: dict[tuple[str, str, str, str], str] = {
+    ("hangproof/fix/writer.py", "write_pattern", "alternatives = items[0][1][1]", "0 -> -1"):
+        "guarded by len(items) == 1: items[-1] is items[0]",
+    ("hangproof/fix/writer.py", "_is_atom", "op, av = body[0]", "0 -> -1"):
+        "guarded by len(body) != 1 returning first: body[-1] is body[0]",
+    ("hangproof/fix/rules/collapse.py", "_alternatives_text",
+     'return write_sequence(alternatives[0], self._names) or "(empty)"', "0 -> -1"):
+        "reached only when len(alternatives) <= 1, where alternatives[-1] is alternatives[0]",
+    ("hangproof/fix/rules/collapse.py", "_covers_its_rounds", "return False",
+     "return False -> return None"):
+        "its one caller tests 'if not self._covers_its_rounds(...)': None and False are both false",
+    ("hangproof/fix/rules/possessive.py", "_nothing_follows_from_its_class", "return False",
+     "return False -> return None"):
+        "its one caller is an if: None and False are both false",
+    ("hangproof/syntax.py", "_lowering_classes", "@lru_cache(maxsize=1)", "1 -> 0"):
+        "maxsize=0 turns the cache off: the same table is rebuilt on every call, only slower",
 }
 CHECKPOINT_EVERY = 10
 # Rounds of the loaded baseline that may each leave out the tests that failed in it.
@@ -447,7 +463,25 @@ def _code_line(mutant: Mutant) -> str:
 
 def _equivalence(mutant: Mutant) -> str | None:
     """Why a mutant changes nothing any input could observe, if EQUIVALENT says so."""
-    return EQUIVALENT.get((mutant.path, _code_line(mutant), mutant.change))
+    key = (mutant.path, _enclosing_function(mutant.path, mutant.line), _code_line(mutant),
+           mutant.change)
+    return EQUIVALENT.get(key)
+
+
+def _enclosing_function(path: str, line: int) -> str:
+    """The innermost function whose text, decorators included, holds line; "" at module level."""
+    holding = [(last - first, name) for name, first, last in _function_spans(path)
+               if first <= line <= last]
+    return min(holding)[1] if holding else ""
+
+
+@lru_cache(maxsize=None)
+def _function_spans(path: str) -> tuple[tuple[str, int, int], ...]:
+    """(name, first line, last line) of every function in the file, decorators included."""
+    tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
+    return tuple((node.name, min([node.lineno] + [d.lineno for d in node.decorator_list]),
+                  node.end_lineno)
+                 for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
 
 
 def _score_without_equivalent(rows) -> dict:

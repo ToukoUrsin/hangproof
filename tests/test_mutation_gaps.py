@@ -4,18 +4,25 @@ Each test here kills a mutant that survived the quick tier: the comment above
 it names the line and the change. They are the edges a reader would check by
 hand (a boundary value, an error path), written down once.
 """
+import math
+import tempfile
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
+from re import _constants as C
 
-from hangproof import api, prove
+from hangproof import api, prove, report
+from hangproof.ambiguity import analyse
 from hangproof.budget import Budget
 from hangproof.fix import NOT_MEASURED, _Choice, suggest
-from hangproof.fix.rules import alternation_rewrite, combined_rewrite
-from hangproof.fix.verify import Residual
-from hangproof.fix.writer import write_pattern
-from hangproof.model import EXPONENTIAL, Fix, Proof, Pump
+from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessive_rewrite
+from hangproof.fix.verify import Residual, Verifier
+from hangproof.fix.writer import write_node, write_pattern
+from hangproof.model import EXPONENTIAL, Fix, FixStep, Proof, Pump
+from hangproof.prove import ChildMatcher
+from hangproof.scan import scan
 from hangproof.sre_tree import parse_tree
-from hangproof.syntax import in_category
+from hangproof.syntax import CharSet, in_category, is_word_char
 from tests.test_cli import run_main, stub_pipeline
 
 
@@ -46,9 +53,20 @@ class AsciiDigitTest(unittest.TestCase):
     # syntax.in_category: '"0" <= ch' -> '"0" < ch' (and the same at "9").
     def test_ascii_digits_include_both_ends_and_nothing_beside_them(self):
         for ch, expected in (("0", True), ("9", True), ("/", False), (":", False),
-                             ("\u0663", False)):
+                             ("\u0663", False), ("a", False)):
             with self.subTest(ch=ch):
                 self.assertEqual(in_category("digit", ch, ascii_only=True), expected)
+
+    # syntax.is_word_char: "ch.isascii() and (...)" -> "or".
+    def test_under_ascii_an_accented_letter_is_not_a_word_character(self):
+        self.assertFalse(is_word_char("\u00e9", ascii_only=True))
+        self.assertTrue(is_word_char("\u00e9", ascii_only=False))
+
+    # syntax.CharSet.sample_points: range(item[1], item[2] + 1) with either
+    # index or the + 1 moved.
+    def test_every_member_of_a_short_range_brings_its_case_variants(self):
+        charset = CharSet((("range", ord("a"), ord("c")),), False, True, False, "[a-c]")
+        self.assertIn(ord("B"), charset.sample_points())
 
 
 
@@ -103,6 +121,113 @@ class RewriteRuleEdgeTest(unittest.TestCase):
     def test_an_alternation_with_an_empty_alternative_is_left_alone(self):
         self.assertIsNotNone(alternation_rewrite(parse_tree(r"(?:a|aa)+b", 0)))
         self.assertIsNone(alternation_rewrite(parse_tree(r"(?:a|aa|)+b", 0)))
+
+
+
+class RewriteThroughGroupsTest(unittest.TestCase):
+    # fix.rules.possessive: the rewrite of a group's and an atomic group's body
+    # replaced by None.
+    def test_possessive_reaches_inside_groups_and_atomic_groups(self):
+        for pattern, expected in ((r"(a+)b", r"(a++)b"), (r"(?>a*)b", r"(?>a*+)b"),
+                                  (r"(?i:a+)b", r"(?i:a++)b")):
+            with self.subTest(pattern=pattern):
+                tree = parse_tree(pattern, 0)
+                self.assertEqual(write_pattern(possessive_rewrite(tree).items, tree), expected)
+
+
+class PatternWriterTest(unittest.TestCase):
+    # fix.writer.write_node: dropping the raise for a node it cannot write.
+    def test_a_node_it_cannot_write_is_an_error_not_empty_text(self):
+        with self.assertRaises(ValueError):
+            write_node(C.FAILURE, None, {})
+
+    # fix.writer._escape: "code <= 0xFF" -> "code <= 0xFE".
+    def test_the_last_latin_1_character_is_a_two_digit_escape(self):
+        for ch, written in (("\u00ff", "\\xff"), ("\u0100", "\\u0100")):
+            with self.subTest(ch=ch):
+                tree = parse_tree(ch, 0)
+                self.assertEqual(write_pattern(tree.items, tree), written)
+
+
+class FixVerifiedTest(unittest.TestCase):
+    # model.Fix.verified: "agreed > 0" -> "agreed > 1".
+    def test_one_agreeing_string_and_no_disagreement_is_verified(self):
+        self.assertTrue(Fix("a", "test", 0.0, 1, 0).verified)
+        self.assertFalse(Fix("a", "test", 0.0, 0, 0).verified)
+
+
+class VerifierTest(unittest.TestCase):
+    PUMP = Pump(EXPONENTIAL, None, "", "a", "!", "test")
+    COLLAPSE = (FixStep("nested repeat", "(a+)+", "(a+)", "", True),)
+
+    # fix.verify.Verifier.check: its verified Fix replaced by None, and the
+    # check of each further call shape inverted.
+    def test_a_check_that_holds_names_every_call_it_was_verified_for(self):
+        with ChildMatcher() as child:
+            verifier = Verifier(r"(a+)+b", 0, "match", (self.PUMP,), 2_500, 0, 200, child)
+            fix = verifier.check(r"(a+)b", self.COLLAPSE)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertEqual(fix.verified_for[0], "match")
+        self.assertIn("search", fix.verified_for)
+
+    # fix.verify.Verifier.residual: the residual of a rewrite the analysis
+    # cannot finish replaced by None.
+    def test_a_rewrite_with_a_backreference_has_an_unanalysed_residual_with_a_time(self):
+        with ChildMatcher() as child:
+            verifier = Verifier(r"(a+)+b", 0, "match", (self.PUMP,), 50, 0, 200, child)
+            residual = verifier.residual(r"(a)\1+b")
+        self.assertTrue(residual.text.startswith("not fully analysed"), residual.text)
+        self.assertEqual(residual.degree, math.inf)
+
+
+class RepeatLimitBoundaryTest(unittest.TestCase):
+    # nfa.REPEAT_EXPANSION_LIMIT = 16 and REQUIRED_COPIES_LIMIT = 128 moved by one.
+    def test_bounds_up_to_16_are_unrolled_and_17_is_not(self):
+        self.assertFalse(any("bounds above 16" in note for note in analyse(r"a{2,16}b").notes))
+        self.assertTrue(any("bounds above 16" in note for note in analyse(r"a{2,17}b").notes))
+
+    def test_up_to_128_required_copies_are_kept_and_129_are_cut(self):
+        self.assertFalse(any("more than 128" in note for note in analyse(r"x(?:ab){128,}").notes))
+        self.assertTrue(any("more than 128" in note for note in analyse(r"x(?:ab){129,}").notes))
+
+
+class ReportDisplayTest(unittest.TestCase):
+    # report.MAX_PATTERN_DISPLAY_CHARS = 200 moved by one.
+    def test_a_pattern_literal_of_200_characters_is_shown_whole_and_201_are_cut(self):
+        quotes = len(report.python_literal("a")) - 1
+        whole = report.python_literal("a" * (200 - quotes))
+        self.assertEqual(len(whole), 200)
+        self.assertEqual(report._display_literal("a" * (200 - quotes)), whole)
+        self.assertIn("cut for display", report._display_literal("a" * (201 - quotes)))
+
+
+class ScanSkipTest(unittest.TestCase):
+    # scan: "(line N)" dropped from a syntax error, and the line of a whole
+    # skipped file moved from 0.
+    def test_a_file_that_is_not_python_is_skipped_whole_with_the_line_of_its_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "broken.py").write_text("import re\n\ndef f(:\n")
+            Path(root, "unary.py").write_text("x = " + "-" * 200_000 + "1\n")
+            found = scan(root)
+        skipped = {Path(item.file).name: item for item in found.skipped}
+        self.assertIn("(line 3)", skipped["broken.py"].reason)
+        self.assertEqual({item.line for item in skipped.values()}, {0})
+
+
+
+class EquivalentMutantTableTest(unittest.TestCase):
+    """bench/mutation.py's EQUIVALENT table excuses survivors from the score;
+    an entry that matches no real mutant has gone stale with its line."""
+
+    def test_every_entry_matches_a_mutant_of_its_line_in_its_function(self):
+        from bench import mutation
+        for key in mutation.EQUIVALENT:
+            path = key[0]
+            matched = [m for m in mutation.mutants_of(mutation.ROOT / path)
+                       if mutation._equivalence(m) == mutation.EQUIVALENT[key]
+                       and (m.path, m.change) == (path, key[3])]
+            with self.subTest(key=key):
+                self.assertTrue(matched)
 
 
 if __name__ == "__main__":
