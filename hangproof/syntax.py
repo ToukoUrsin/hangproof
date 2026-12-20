@@ -248,6 +248,9 @@ class Parsed:
     flags: int                 # global flags, inline ones included, as re sees them
     unsupported: tuple[str, ...]
     notes: tuple[str, ...]
+    # The fewest characters any match needs (re._parser's getwidth): sre
+    # refuses a shorter input, or a later start with fewer left, at once.
+    min_width: int = 0
 
     @property
     def ascii_only(self) -> bool:
@@ -265,7 +268,7 @@ def parse(pattern: str, flags: int = 0) -> Parsed:
     converter = _Converter()
     root = converter.sequence(tree, tree.state.flags)
     return Parsed(root, tree.state.flags, converter.unsupported.as_tuple(),
-                  converter.notes.as_tuple())
+                  converter.notes.as_tuple(), tree.getwidth()[0])
 
 
 def _nesting_depth(tree) -> int:

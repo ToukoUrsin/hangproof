@@ -21,10 +21,11 @@ from re import _casefix
 
 from hangproof.ambiguity import (BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, _PumpFinder,
                                   analyse)
+from hangproof.api import check
 from hangproof.attacks import AttackBuilder
 from hangproof.budget import Budget
 from hangproof.graphs import components
-from hangproof.model import FINITE
+from hangproof.model import FINITE, Verdict
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, build
 from hangproof.notes import Notes
 from hangproof.prove import ChildMatcher
@@ -968,6 +969,16 @@ class FiniteBlowupTest(EngineCase):
         for n in (20, 25):
             with self.subTest(n=n):
                 self.assertFinite("a?" * n + "a" * n)
+
+    def test_the_fixed_attack_is_no_shorter_than_the_pattern_needs(self):
+        # sre refuses an input shorter than 25 characters before trying anything
+        pump = self.assertFinite("a?" * 25 + "a" * 25)
+        self.assertGreaterEqual(len(pump.prefix), 25)
+
+    def test_russ_cox_pattern_is_proven_to_hang_in_cpython(self):
+        result = check("a?" * 25 + "a" * 25, 0, "fullmatch", prove=True, fix=False,
+                       budget_s=0.25)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
 
     def test_the_fixed_attack_makes_the_match_fail(self):
         pattern = "a?" * 20 + "a" * 20

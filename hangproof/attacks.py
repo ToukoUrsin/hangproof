@@ -359,25 +359,32 @@ class AttackBuilder:
         is its own kind, FINITE, with a fixed attack: prefix + suffix and an
         empty pump. Uniform strings are tried, one per class of characters
         the automaton tells apart; the shortest that passes FINITE_RUNS runs
-        is kept."""
-        length = min(MAX_FINITE_LENGTH, len(self.automaton.positions) + 1)
+        is kept, but never shorter than the pattern's minimum width: sre
+        refuses a shorter input before trying anything ('a'*9 against
+        a?^25 a^25 takes microseconds, 'a'*25 over a second).
+
+        Unlike a pump's, this attack need not make the match fail: the slow
+        input may well match in the end, after trying almost every parse
+        first (a?^25 a^25 matches 'a'*25 only once all 25 a? have given back
+        their a). A suffix that makes it fail is added when one exists."""
+        shortest = self.automaton.min_width
+        length = min(MAX_FINITE_LENGTH, max(len(self.automaton.positions) + 1, shortest))
         best = None
         for ch in self.readable:
             # runs that reach a position where the match may end stop there:
             # ((?:a|b)* x 40 matches at once, however many parses it has)
             work = self._work(view, START, "", ch * length, stop_at=FINITE_RUNS, live_only=True)
-            if work.total >= FINITE_RUNS and (best is None or work.read < len(best)):
-                best = ch * work.read
+            needed = max(work.read, shortest)
+            if work.total >= FINITE_RUNS and (best is None or needed < len(best)):
+                best = ch * needed
         if best is None:
             return None
         where = "the pattern itself: no loop, but its parses multiply with its size"
         self.notes.add(f"{len(best)} characters already give the matcher over {FINITE_RUNS:,} "
                        f"ways to try: the work grows with the pattern, not with the input")
-        attack = self._failing_attack(view, START, best, "")
-        if attack is not None:
-            pump = Pump(FINITE, None, attack.prefix, "", attack.suffix, where)
-            return Confirmed(pump, True, START)
-        return Confirmed(Pump(FINITE, None, best, "", self._plain_ending(), where), False, START)
+        attack = self._failing_attack(view, START, best, "") or Attack(best, "")
+        # confirmed by the run count itself, whether or not the attack fails
+        return Confirmed(Pump(FINITE, None, attack.prefix, "", attack.suffix, where), True, START)
 
     def slow_attack(self, view: View, position: int, pump: Pump) -> Pump:
         """The unconfirmed pump with the ending most likely to keep the matcher

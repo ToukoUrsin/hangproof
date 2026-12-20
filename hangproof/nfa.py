@@ -91,6 +91,7 @@ class NFA:
     history: int                 # characters a lookbehind reads (0: no lookbehind)
     assertions: bool             # some path crosses an assertion (else counting runs is exact)
     conditional: frozenset[int]  # positions inside a conditional (?(1)...): no pump crosses them
+    min_width: int               # fewest characters a match needs; sre refuses shorter inputs
     notes: tuple[str, ...]
 
     def __post_init__(self) -> None:
@@ -212,7 +213,8 @@ def build(parsed: Parsed, search: bool, budget: Budget) -> NFA:
     """The automaton of parsed; with search=True a looping scan state stands in
     front of the pattern, the way re.search tries every start position."""
     builder = _Builder(alphabet(parsed.root), budget)
-    return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only)
+    return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only,
+                          parsed.min_width)
 
 
 def _unrolled_size(node) -> int:
@@ -476,7 +478,7 @@ class _Builder:
         self.scope_exit[scope] = dict(body.last)
         self.scope_empty[scope] = body.empty
 
-    def finish(self, root: _Fragment, search: bool, ascii_only: bool) -> NFA:
+    def finish(self, root: _Fragment, search: bool, ascii_only: bool, min_width: int) -> NFA:
         starts = {START: FREE}
         scan = None
         if search:
@@ -497,7 +499,8 @@ class _Builder:
                    exact=self.exact and not self._uses_unknown_gates(final),
                    history=self.history,
                    assertions=any(p.gates for p in self._all_paths(final)),
-                   conditional=frozenset(self.conditional), notes=self.notes.as_tuple())
+                   conditional=frozenset(self.conditional), min_width=min_width,
+                   notes=self.notes.as_tuple())
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()
