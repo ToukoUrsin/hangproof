@@ -16,7 +16,8 @@ from .model import EXPONENTIAL, FINITE, Fix, FixStep, Proof, Pump, Result, Verdi
 
 # 2: a rewrite that failed verification moved from "fix" to "candidate", so a
 # consumer that applies "fix" can never apply an unverified one.
-JSON_SCHEMA_VERSION = 2
+# 3: a scan records the paths it was given ("paths"), since it takes several.
+JSON_SCHEMA_VERSION = 3
 
 # The longest curve that stays a "tiny table"; the earliest rows are the least
 # interesting because they all run in microseconds.
@@ -177,11 +178,13 @@ def result_to_json(result: Result) -> dict:
     }
 
 
-def scan_to_json(root: str, checked, skipped) -> dict:
+def scan_to_json(root: str, checked, skipped, paths=None) -> dict:
     """A JSON-ready dict for a scan.
 
     schema   int, JSON_SCHEMA_VERSION
-    root     str, the path that was scanned
+    root     str, the path every file name is relative to: the one path scanned, or "."
+             when several were (each name then starts with its own path)
+    paths    [str], the paths as given
     sites    [{file, line, col, pattern_line, call, modes, uses, note, result}], result as in
              result_to_json; line and col are the call's, pattern_line where its regex text
              starts; uses lists each use as written with its call shape
@@ -190,6 +193,7 @@ def scan_to_json(root: str, checked, skipped) -> dict:
     return {
         "schema": JSON_SCHEMA_VERSION,
         "root": root,
+        "paths": list(paths) if paths is not None else [root],
         "sites": [_site_to_json(site, result) for site, result in checked],
         "skipped": [{"file": item.file, "line": item.line, "reason": item.reason}
                     for item in skipped],

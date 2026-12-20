@@ -158,6 +158,33 @@ class SingleFileTest(unittest.TestCase):
             scan(str(FIXTURES / "no-such-file.py"))
 
 
+class SeveralPathsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.first, self.second = Path(self.tmp.name, "first"), Path(self.tmp.name, "second")
+        for root in (self.first, self.second):
+            (root / "sub").mkdir(parents=True)
+            (root / "sub" / "app.py").write_text(FIND_ME)
+
+    def test_each_name_says_which_path_it_was_found_under(self):
+        found = scan(str(self.first), str(self.second))
+        self.assertEqual([site.file for site in found.sites],
+                         [os.path.join(str(self.first), "sub", "app.py"),
+                          os.path.join(str(self.second), "sub", "app.py")])
+        self.assertEqual(found.files_scanned, 2)
+
+    def test_a_file_reached_through_several_paths_is_scanned_once(self):
+        app = self.first / "sub" / "app.py"
+        found = scan(str(self.first), str(self.first / "sub"), str(app), str(self.first))
+        self.assertEqual(len(found.sites), 1)
+        self.assertEqual(found.files_scanned, 1)
+
+    def test_one_missing_path_stops_the_scan_before_it_starts(self):
+        with self.assertRaises(FileNotFoundError):
+            scan(str(self.first), str(Path(self.tmp.name, "absent")))
+
+
 class HostileTreeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -191,11 +218,12 @@ class HostileTreeTest(unittest.TestCase):
         (self.root / "linked").symlink_to(outside, target_is_directory=True)
         self.assertEqual(scan(str(self.root)).sites, ())
 
-    def test_a_symlink_inside_the_root_is_followed(self):
+    def test_a_symlink_inside_the_root_is_followed_but_its_file_scanned_once(self):
         self.write("real.py")
         (self.root / "alias.py").symlink_to(self.root / "real.py")
-        self.assertEqual(sorted(site.file for site in scan(str(self.root)).sites),
-                         ["alias.py", "real.py"])
+        found = scan(str(self.root))
+        self.assertEqual([site.file for site in found.sites], ["alias.py"])
+        self.assertEqual(found.files_scanned, 1)
 
     def test_node_modules_is_not_scanned_and_a_directory_named_py_is_walked(self):
         self.write("node_modules/dependency.py")
@@ -267,7 +295,7 @@ class ScanReportRenderingTest(unittest.TestCase):
 
     def test_json_has_stable_keys(self):
         document = report.scan_to_json("root", self.checked(), [Skipped("c.py", 0, "why")])
-        self.assertEqual(set(document), {"schema", "root", "sites", "skipped"})
+        self.assertEqual(set(document), {"schema", "root", "paths", "sites", "skipped"})
         self.assertEqual(set(document["sites"][1]),
                          {"file", "line", "col", "pattern_line", "call", "modes", "uses", "note",
                           "result"})

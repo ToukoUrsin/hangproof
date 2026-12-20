@@ -13,7 +13,7 @@ import ast
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from .model import MODES
@@ -109,20 +109,21 @@ class ScanReport:
     files_scanned: int
 
 
-def scan(path: str) -> ScanReport:
-    """Scan a .py file, or every .py file under a directory.
+def scan(*paths: str) -> ScanReport:
+    """Scan .py files and every .py file under directories, each file once.
 
-    Raises FileNotFoundError when ``path`` does not exist; every other
-    problem is reported in ScanReport.skipped.
+    With one path, file names are shown relative to it; with several, each
+    name starts with the path it was found under, so it says where it is.
+    A file reached through more than one path is scanned once. Raises
+    FileNotFoundError when a path does not exist, before anything is
+    scanned; every other problem is reported in ScanReport.skipped.
     """
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"no such file or directory: {path}")
-    if os.path.isdir(path):
-        files, skipped = _python_files(path)
-    else:
-        problem = _file_problem(path)
-        files = [] if problem else [(path, path)]
-        skipped = [Skipped(path, 0, problem)] if problem else []
+    if not paths:
+        raise ValueError("scan needs at least one path")
+    for path in paths:
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"no such file or directory: {path}")
+    files, skipped = _files_to_scan(paths)
     sites: list[Site] = []
     scanned = 0
     for full_path, shown_name in files:
@@ -139,6 +140,40 @@ def scan(path: str) -> ScanReport:
         sites += file_sites
         skipped += file_skipped
     return ScanReport(tuple(sites), tuple(skipped), scanned)
+
+
+def _files_to_scan(paths) -> tuple[list[tuple[str, str]], list[Skipped]]:
+    """(full path, shown name) of each file to scan once, and what was skipped on the way."""
+    files: list[tuple[str, str]] = []
+    skipped: list[Skipped] = []
+    seen: set[str] = set()
+    for path in paths:
+        path_files, path_skipped = _files_under(path)
+        if len(paths) > 1:
+            path_files = [(full, _under(path, shown)) for full, shown in path_files]
+            path_skipped = [replace(item, file=_under(path, item.file)) for item in path_skipped]
+        for full_path, shown in path_files:
+            # The real path, so that dir, dir/sub and a symlink to a file count once.
+            key = os.path.realpath(full_path)
+            if key not in seen:
+                seen.add(key)
+                files.append((full_path, shown))
+        skipped += [item for item in path_skipped if item not in skipped]
+    return files, skipped
+
+
+def _files_under(path: str) -> tuple[list[tuple[str, str]], list[Skipped]]:
+    if os.path.isdir(path):
+        return _python_files(path)
+    problem = _file_problem(path)
+    if problem:
+        return [], [Skipped(path, 0, problem)]
+    return [(path, path)], []
+
+
+def _under(path: str, shown: str) -> str:
+    """shown, a name relative to path, as a name that says which path it is under."""
+    return os.path.join(path, shown) if os.path.isdir(path) else shown
 
 
 def _python_files(root: str) -> tuple[list[tuple[str, str]], list[Skipped]]:

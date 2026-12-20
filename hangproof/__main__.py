@@ -176,7 +176,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     scan_command = commands.add_parser("scan", help="check every literal regex in Python files",
                                        description="Check every literal regex in .py files.")
-    scan_command.add_argument("path", metavar="PATH", help="a .py file or a directory")
+    scan_command.add_argument("paths", metavar="PATH", nargs="+",
+                              help=".py files or directories; a file reached twice is scanned once")
     scan_command.add_argument("--prove", action="store_true",
                               help="also measure each hang and verify fixes (slow)")
     _add_budget(scan_command)
@@ -241,15 +242,17 @@ def _run_demo(args: argparse.Namespace) -> int:
 
 def _run_scan(args: argparse.Namespace) -> int:
     try:
-        found = scan(args.path)
+        found = scan(*args.paths)
     except FileNotFoundError as error:
         raise UsageError(str(error)) from None
     checked, too_long = _check_sites(found, prove=args.prove or args.diff, budget_s=args.budget)
     skipped = found.skipped + too_long
+    # File names are relative to the one path given, or (with several) to here.
+    root = args.paths[0] if len(args.paths) == 1 else os.curdir
     if args.diff:
-        _print_diff(args.path, checked, skipped)
+        _print_diff(root, checked, skipped)
     elif args.json:
-        _print_json(report.scan_to_json(args.path, checked, skipped))
+        _print_json(report.scan_to_json(root, checked, skipped, paths=args.paths))
     else:
         text = report.render_scan_text(checked, skipped, found.files_scanned,
                                        colour=report.use_colour(sys.stdout))

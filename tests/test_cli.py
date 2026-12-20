@@ -196,6 +196,19 @@ class InProcessCommandTest(unittest.TestCase):
         self.assertEqual(past_limit[0], 2)
         self.assertIn("at most 60 seconds", past_limit[2])
 
+    def test_scan_takes_several_paths_and_names_files_by_them(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            for root in (first, second):
+                Path(root, "app.py").write_text("import re\nre.search('x+', 'y')\n")
+            with ExitStack() as stack:
+                stub_pipeline(stack)
+                code, stdout, stderr = run_main("scan", first, second, "--json")
+        document = json.loads(stdout)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(document["paths"], [first, second])
+        self.assertEqual([site["file"] for site in document["sites"]],
+                         [os.path.join(first, "app.py"), os.path.join(second, "app.py")])
+
     def test_a_bug_of_ours_is_one_line_with_exit_3_never_a_traceback(self):
         with mock.patch("hangproof.api.check", side_effect=RuntimeError("boom")):
             code, stdout, stderr = run_main("check", "a")
