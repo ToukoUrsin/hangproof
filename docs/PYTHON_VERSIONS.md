@@ -26,4 +26,4 @@ Commands, per interpreter:
 The quick tier is the full suite without the tests listed in `tests/quick.py`
 (those that prove real hangs by timing CPython's `re`, wait out deadlines, or
 load the machine on purpose). The full suite has been run on CPython 3.12
-(Linux and macOS); on 3.11, 3.13, 3.14 and 3.15 only the quick tier has.
+on Linux; on 3.11, 3.13, 3.14 and 3.15, and on macOS, only the quick tier has.
