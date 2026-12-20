@@ -45,6 +45,7 @@
   .pill.other { color: var(--warn); background: var(--warn-bg); }
   .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .whytext { margin: 4px 0 8px; font-size: 14px; overflow-wrap: anywhere; }
+  .whycaption { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
   .why-pattern { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; background: #f8f9fb; border-radius: 8px; padding: 8px 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .why-pattern .loop { background: var(--warn-bg); box-shadow: inset 0 -2px 0 var(--warn); }
   .r0 { color: var(--hang); } .r1 { color: #175cd3; } .r2 { color: var(--safe); } .r3 { color: #6941c6; }
@@ -130,7 +131,7 @@
     <p class="headline" id="headline"></p>
     <div id="payoffBlock" hidden><p class="payoff"><span class="before" id="before"></span><span class="arrow">→</span><span class="after" id="after"></span></p><p class="payoff-label">the same attack string, before and after the fix</p></div>
     <p class="sub" id="sub"></p>
-    <div id="whyBlock" hidden><h2>Why it hangs</h2><p class="whytext" id="whyText"></p><p class="why-pattern" id="whyPattern"></p><ul class="readings" id="whyReadings"></ul></div>
+    <div id="whyBlock" hidden><h2>Why it hangs</h2><p class="whytext" id="whyText"></p><p class="whycaption" id="whyCaption" hidden>The pattern as CPython parses it (the readings refer to this form):</p><p class="why-pattern" id="whyPattern"></p><ul class="readings" id="whyReadings"></ul></div>
     <div id="attackBlock"><h2>Reproduce it</h2><div class="codebox"><pre id="attack"></pre><button type="button" class="copy" data-copy="attack">Copy</button></div></div>
     <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" role="img"></svg><div class="legend"><span><i style="background:#b42318"></i>original</span><span id="legendFix"><i style="background:#067647"></i>after the fix</span></div></div>
     <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div id="fixBody"><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div><details id="rejected" hidden><summary id="rejectedSummary">A rewrite was tried and rejected: not a fix, do not copy it (show it and why)</summary></details></div>
@@ -373,6 +374,9 @@ function renderWhy(r) {
   $("whyBlock").hidden = !why;
   if (!why) return;
   $("whyText").textContent = why.text;
+  // CPython rewrites some patterns before matching ((a|a)* reads as (a(?:|))*); the
+  // spans index that form, so the page shows it and says which form it is.
+  $("whyCaption").hidden = !why.as_parsed;
   $("whyPattern").replaceChildren(...highlightedPattern(why));
   $("whyPattern").setAttribute("aria-label", "The pattern " + why.pattern + ", with its loop highlighted");
   $("whyReadings").replaceChildren(...why.readings.map((reading, k) => readingRow(why, reading, k)));
