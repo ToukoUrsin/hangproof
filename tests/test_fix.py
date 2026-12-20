@@ -18,8 +18,8 @@ from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.firstchars import FirstSets
-from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
-                                 possessive_rewrite, search_start_rewrite)
+from hangproof.fix.rules import (alternation_rewrite, atomic_rewrites, collapse_rewrite,
+                                 first_delimiter_rewrite, possessive_rewrite, search_start_rewrite)
 from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,
                                   describe_residual)
 from hangproof.fix.writer import write_pattern
@@ -328,10 +328,46 @@ class SearchStartRewriteTest(unittest.TestCase):
     def test_backreferences_rule_out_the_guard(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"(a+)\1", "search"))
 
+    def test_a_run_that_starts_the_first_round_of_a_repeat_is_guarded_before_it(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"(.*a){11}", "search"), r"(?<!.)(.*a){11}")
+        self.assertIsNone(rewritten(search_start_rewrite, r"(?:.*a){0,3}b", "search"),
+                          "a repeat that may run no round")
+
+    def test_after_a_multiline_caret_the_guard_holds_the_caret_too(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"(?m)^(\s*\w)+$", "search"),
+                         r"(?m)(?<!^\s)^(\s*\w)+$")
+        self.assertIsNone(rewritten(search_start_rewrite, r"^(\s*\w)+$", "search"),
+                          "without MULTILINE, ^ holds only at the start")
+
     def test_only_unbounded_leading_runs_under_search(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"^\s+$", "search"))
         self.assertIsNone(rewritten(search_start_rewrite, r"\s+$", "match"))
         self.assertIsNone(rewritten(search_start_rewrite, r"a{2}b", "search"))
+
+
+class AlternationRewriteTest(unittest.TestCase):
+    def test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped(self):
+        # Judge round 7: both hung and had no verified rewrite.
+        self.assertEqual(rewritten(alternation_rewrite, r"^(?:a|aa|ab)*b$"), r"^(?:a|ab)*b$")
+        self.assertEqual(rewritten(alternation_rewrite, r"(a|b|ab)*?c"), r"([ab])*?c")
+
+    def test_the_first_piece_must_come_earlier(self):
+        # ab is tried before a, so a later "a then b" cannot stand in for it.
+        self.assertIn("ab|", rewritten(alternation_rewrite, r"(?:ab|a|b)*c"))
+
+    def test_bounded_loops_empty_rounds_and_backreferences_keep_every_alternative(self):
+        self.assertIsNone(rewritten(alternation_rewrite, r"(?:a|aa){1,3}b"))
+        self.assertIsNone(rewritten(alternation_rewrite, r"(?:a|)*b"))
+        self.assertIn("ab", rewritten(alternation_rewrite, r"(a|b|ab)*\1"))
+
+    def test_single_character_alternatives_become_one_class(self):
+        self.assertEqual(rewritten(alternation_rewrite, r"<!--(.|\s)*?-->"), r"<!\-\-([\s\S])*?\-\->")
+        self.assertEqual(rewritten(alternation_rewrite, r"(?:x|\d|yz)+"), r"(?:[x\d]|yz)+")
+        self.assertEqual(rewritten(alternation_rewrite, r"(?:\d|x|.)+", flags=re.S), r".+")
+
+    def test_only_adjacent_single_characters_merge(self):
+        # x and w around yz: merging them would try w before yz.
+        self.assertIsNone(rewritten(alternation_rewrite, r"(?:x|yz|w)+"))
 
 
 class AtomicRewritesTest(unittest.TestCase):
@@ -426,7 +462,7 @@ VERIFIED = [
     (r".*.*=.*", 0, "search", ("", "x", ""), r"(?<!.).*=.*+"),
     (r"^(\w+\s?)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\w+\s?))*$"),
     (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*\w+))*$"),
-    (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(?>(a(?:|a)))+$"),
+    (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(a)+$"),
     (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(?>(\d+))*$"),
     (r"(.+?)\((.*)\)", re.S, "match", ("x", "(", ""), r"(.[^\(]*+)\((.*)\)"),
 ]
@@ -840,6 +876,18 @@ class SuggestTest(unittest.TestCase):
                 self.assertLess(fix.attack_seconds_after, FAST_S)
                 self.assertIsNone(fix.counterexample)
                 self.assertTrue(fix.residual)
+
+    def test_judge_round_7_hangs_get_exact_verified_fixes(self):
+        cases = [(r"<!--(.|\s)*?-->", "search", pump("<!-- ", "  ", "!")),
+                 (r"(?m)^(\s*\w)+$", "search", pump("", "\n", "!", "polynomial")),
+                 (r"^(?:a|aa|ab)*b$", "search", pump("a", "aa", "!")),
+                 (r"(a|b|ab)*?c", "search", pump("a", "ba", "!"))]
+        for pattern, mode, attack in cases:
+            with self.subTest(pattern=pattern):
+                fix = suggest(pattern, 0, mode, [attack], samples=TEST_SAMPLES)
+                self.assertTrue(fix.verified, fix.how)
+                self.assertTrue(all(step.exact for step in fix.steps), fix.how)
+                self.assertLess(fix.attack_seconds_after, FAST_S)
 
     def test_too_slow_an_original_leaves_a_rewrite_unverified(self):
         # (x+x+)+ is exponential on the very x-runs its test strings are made

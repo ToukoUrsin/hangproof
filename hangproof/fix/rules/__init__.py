@@ -12,21 +12,24 @@ from functools import partial
 
 from ...sre_tree import Tree
 from ..tree import Rewrite
+from .alternation import alternation_rewrite
 from .atomic import atomic_rewrites
 from .collapse import collapse_rewrite
 from .delimiter import first_delimiter_rewrite
 from .possessive import possessive_rewrite
 from .search_start import search_start_rewrite
 
-__all__ = ["atomic_rewrites", "candidates", "collapse_rewrite", "combined_rewrite",
+__all__ = ["alternation_rewrite", "atomic_rewrites", "candidates", "collapse_rewrite",
+           "combined_rewrite",
            "first_delimiter_rewrite", "possessive_rewrite", "search_start_rewrite"]
 
 
 def candidates(tree: Tree, mode: str):
     """Every rewrite to try, most certain first: the exact rules alone, then
     combined, then the atomic groups that only the differential test can vouch for."""
-    exact = (collapse_rewrite(tree), first_delimiter_rewrite(tree, mode), possessive_rewrite(tree),
-             search_start_rewrite(tree, mode), combined_rewrite(tree, mode))
+    exact = (alternation_rewrite(tree), collapse_rewrite(tree), first_delimiter_rewrite(tree, mode),
+             possessive_rewrite(tree), search_start_rewrite(tree, mode),
+             combined_rewrite(tree, mode))
     yield from (rewrite for rewrite in exact if rewrite is not None)
     yield from atomic_rewrites(tree)
 
@@ -36,12 +39,13 @@ def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     composition does; some hangs need several, e.g. .*.*=.* under search
     needs .*.* collapsed, the start guarded and the last .* possessive.
 
-    The start is guarded before scans are cut short or made possessive
-    because the guard's proof relies on the leading repeat still trying
-    every count.
+    Alternations are simplified first, since merging alternatives into one
+    class can expose a collapse of nested repeats. The start is guarded
+    before scans are cut short or made possessive because the guard's proof
+    relies on the leading repeat still trying every count.
     """
     current, applied = tree, []
-    rules = (collapse_rewrite, partial(search_start_rewrite, mode=mode),
+    rules = (alternation_rewrite, collapse_rewrite, partial(search_start_rewrite, mode=mode),
              partial(first_delimiter_rewrite, mode=mode), possessive_rewrite)
     for rule in rules:
         rewrite = rule(current)
