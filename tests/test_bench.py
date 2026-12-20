@@ -7,7 +7,7 @@ import json
 import re
 import unittest
 
-from bench import datasets, measure, readme_numbers, redact, spot_check, stats
+from bench import datasets, fragments, measure, readme_demos, readme_numbers, redact, spot_check, stats
 from bench.baselines import recheck_tool, safe_regex
 from bench.verdict import ABSTAIN, CLEAR, FLAGGED
 
@@ -222,12 +222,45 @@ class ReadmeNumbersTest(unittest.TestCase):
         submission = readme_numbers.SUBMISSION.read_text(encoding="utf-8")
         self.assertEqual(readme_numbers.check_submission(readme, submission), [])
 
+    def test_write_restores_a_stale_number_and_a_stale_demo_block(self):
+        readme = readme_numbers.README.read_text(encoding="utf-8")
+        demo = readme_demos.CLOUDFLARE.read_text(encoding="utf-8")
+        seconds = readme_demos.demo_facts()["cf_seconds"]
+        stale = readme.replace(f"({seconds} s in this run", "(9.99 s in this run")
+        stale = stale.replace(demo, demo.replace(f"{seconds} s", "9.99 s"), 1)
+        self.assertNotEqual(stale, readme)
+        self.assertTrue(readme_numbers.check_readme(stale))
+        written, _ = readme_numbers.write_readme(stale)
+        self.assertEqual(readme_numbers.check_readme(written),
+                         readme_numbers.check_readme(readme))
+
     def test_a_stale_number_is_caught(self):
         readme = readme_numbers.README.read_text(encoding="utf-8")
         facts = readme_numbers.readme_facts()
         fragment = readme_numbers.README_FRAGMENTS[0].format(**facts)
         stale = readme.replace(fragment, fragment.replace(str(facts["dev_proven_hangproof"]), "999"))
         self.assertIn(fragment, readme_numbers.check_readme(stale))
+
+
+class FragmentsTest(unittest.TestCase):
+    def test_numbers_are_rewritten_and_the_sentence_end_is_kept(self):
+        template = "proved {proven} of {total} hangs; CI {diff_ci}."
+        document = "Intro. It proved 18 of 40 hangs; CI 0.1 to 0.2. End."
+        written, unwritten = fragments.rewrite([template], {"proven": 19, "total": 41,
+                                                            "diff_ci": "0.15 to 0.3"}, document)
+        self.assertEqual(written, "Intro. It proved 19 of 41 hangs; CI 0.15 to 0.3. End.")
+        self.assertEqual(unwritten, [])
+
+    def test_changed_wording_or_an_unsupported_claim_is_left_for_a_person(self):
+        document = "it proved 18 of 40"
+        _, unwritten = fragments.rewrite(["proved all {n} hangs"], {"n": 3}, document)
+        self.assertEqual(unwritten, ["proved all 3 hangs"])
+        _, unwritten = fragments.rewrite(["proved {n} of 40"], {"n": fragments.NOT_SO}, document)
+        self.assertEqual(len(unwritten), 1)
+
+    def test_table_rows_are_matched_cell_by_cell(self):
+        written, _ = fragments.rewrite(["| x | {a_row} |"], {"a_row": "0.9 | 1 | 2"}, "| x | 0.1 | 3 | 4 |\n")
+        self.assertEqual(written, "| x | 0.9 | 1 | 2 |\n")
 
 
 class SpotCheckTest(unittest.TestCase):

@@ -18,7 +18,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from bench import measure
+from bench import measure, readme_demos
+from bench.fragments import NOT_SO, missing, rewrite, table_after
 
 ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
@@ -192,6 +193,8 @@ def print_other_results() -> None:
 # so a regenerated bench cannot leave a stale number behind (tests/test_bench.py runs it). A
 # fragment that states "all" or "none" only renders when the results say so; otherwise it renders
 # with a marker that cannot be in the README, and the check fails.
+DEV_TABLE = "**Development set**"
+HELDOUT_TABLE = "**Held-out set**"
 README_FRAGMENTS = (
     # the three facts at the top
     "On {dev_vulnerable} regexes from published ReDoS advisories it proved a hang with a measured "
@@ -205,10 +208,10 @@ README_FRAGMENTS = (
     # development set
     "On the development set it found a fix for {dev_fix_verified} of the {dev_fix_proven} "
     "advisory regexes it proved hang",
-    "| **hangproof** | {dev_hangproof_row} |",
-    "| recheck 4.6.2 | {dev_recheck_row} |",
-    "| regexploit 1.0.0 | {dev_regexploit_row} |",
-    "| safe-regex rule (star height) | {dev_safe_regex_row} |",
+    table_after(DEV_TABLE, "| **hangproof** | {dev_hangproof_row} |"),
+    table_after(DEV_TABLE, "| recheck 4.6.2 | {dev_recheck_row} |"),
+    table_after(DEV_TABLE, "| regexploit 1.0.0 | {dev_regexploit_row} |"),
+    table_after(DEV_TABLE, "| safe-regex rule (star height) | {dev_safe_regex_row} |"),
     "hangproof proved a hang on **{dev_proven_hangproof} of {dev_vulnerable}** advisory regexes; "
     "replaying recheck's attacks in Python gave {dev_proven_recheck}",
     "Paired bootstrap of the difference: {dev_proven_difference} of the {dev_vulnerable} "
@@ -218,10 +221,10 @@ README_FRAGMENTS = (
     "and {projects_hanging} of {projects_total} regexes from popular Python projects)",
     "hangproof's static verdict has recall {dev_measured_recall} and precision {dev_measured_precision}",
     # held-out set
-    "| **hangproof** | {heldout_hangproof_row} |",
-    "| recheck 4.6.2 | {heldout_recheck_row} |",
-    "| regexploit 1.0.0 | {heldout_regexploit_row} |",
-    "| safe-regex rule (star height) | {heldout_safe_regex_row} |",
+    table_after(HELDOUT_TABLE, "| **hangproof** | {heldout_hangproof_row} |"),
+    table_after(HELDOUT_TABLE, "| recheck 4.6.2 | {heldout_recheck_row} |"),
+    table_after(HELDOUT_TABLE, "| regexploit 1.0.0 | {heldout_regexploit_row} |"),
+    table_after(HELDOUT_TABLE, "| safe-regex rule (star height) | {heldout_safe_regex_row} |"),
     "hangproof's static recall is {heldout_recall_hangproof} against recheck's "
     "{heldout_recall_recheck} (difference {heldout_static_difference}, 95% CI {heldout_static_ci})",
     "proves {heldout_proven_hangproof} hangs against {heldout_proven_recheck} "
@@ -252,7 +255,6 @@ README_FRAGMENTS = (
     "with its measured sweep, proved all {fuzz_false_safe_all} hang",
     "The latest sample of {mutants} mutants scored {mutation_score} ({mutants_killed} killed)",
 )
-NOT_SO = "<not what the results say>"
 
 
 def _row(tool: dict) -> str:
@@ -371,11 +373,28 @@ def _python_only_facts() -> dict:
             "po_rows_both": rows["both_wrong"]}
 
 
+def _all_readme_fragments() -> tuple[tuple[str, ...], dict]:
+    """Every README fragment (results and demo prose) and the facts that fill them."""
+    templates = README_FRAGMENTS + readme_demos.PROSE_FRAGMENTS
+    return templates, {**readme_facts(), **readme_demos.demo_facts()}
+
+
 def check_readme(readme_text: str) -> list[str]:
-    """The README fragments, filled from the results, that the README does not contain."""
-    facts = readme_facts()
-    expected = (fragment.format(**facts) for fragment in README_FRAGMENTS)
-    return [text for text in expected if text not in readme_text]
+    """What in the README disagrees with the results or the demo files: each fragment it does
+    not contain, filled in, and each demo file its code block does not equal."""
+    templates, facts = _all_readme_fragments()
+    stale = [f"the code block holding {name}" for name in readme_demos.stale_blocks(readme_text)]
+    return missing(templates, facts, readme_text) + stale
+
+
+def write_readme(readme_text: str) -> tuple[str, list[str]]:
+    """The README with its demo blocks copied from the demo files and every fragment's numbers
+    rewritten from the results; plus what could not be written (wording changed, or the
+    results do not support the sentence), for a person to fix."""
+    templates, facts = _all_readme_fragments()
+    readme_text, lost_anchors = readme_demos.sync_blocks(readme_text)
+    readme_text, unwritten = rewrite(templates, facts, readme_text)
+    return readme_text, [f"no code block after: {anchor}" for anchor in lost_anchors] + unwritten
 
 
 # docs/SUBMISSION.md repeats the headline numbers and the README's test-suite size and time. The
@@ -403,27 +422,35 @@ def readme_suite_facts(readme_text: str) -> dict:
 def check_submission(readme_text: str, submission_text: str) -> list[str]:
     """The SUBMISSION.md fragments, filled from the results and the README, that it lacks."""
     facts = {**readme_facts(), **readme_suite_facts(readme_text)}
-    expected = (fragment.format(**facts) for fragment in SUBMISSION_FRAGMENTS)
-    return [text for text in expected if text not in submission_text]
+    return missing(SUBMISSION_FRAGMENTS, facts, submission_text)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
                         help="only check README.md against the results; exit 1 on any mismatch")
+    parser.add_argument("--write", action="store_true",
+                        help="rewrite README.md's numbers and demo blocks from the results and the "
+                             "demo files; exit 1 on anything it could not write")
     args = parser.parse_args(argv)
+    if args.write:
+        updated, unwritten = write_readme(README.read_text(encoding="utf-8"))
+        README.write_text(updated, encoding="utf-8")
+        for text in unwritten:
+            print(f"README not written, fix by hand: {text}")
+        print(f"README.md rewritten from the results; {len(unwritten)} item(s) left for a person")
+        return 1 if unwritten else 0
     if args.check:
         readme = README.read_text(encoding="utf-8")
-        missing = check_readme(readme)
+        stale = check_readme(readme)
         missing_in_submission = check_submission(readme, SUBMISSION.read_text(encoding="utf-8"))
-        for text in missing:
+        for text in stale:
             print(f"README does not say: {text}")
         for text in missing_in_submission:
             print(f"docs/SUBMISSION.md does not say: {text}")
-        print(f"{len(README_FRAGMENTS) - len(missing)} of {len(README_FRAGMENTS)} README fragments "
-              f"and {len(SUBMISSION_FRAGMENTS) - len(missing_in_submission)} of "
-              f"{len(SUBMISSION_FRAGMENTS)} SUBMISSION fragments match")
-        return 1 if missing or missing_in_submission else 0
+        print(f"README: {len(stale)} mismatch(es); docs/SUBMISSION.md: "
+              f"{len(missing_in_submission)} of {len(SUBMISSION_FRAGMENTS)} fragments missing")
+        return 1 if stale or missing_in_submission else 0
     numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
     env = numbers["environment"]
     print(f"run: CPython {env['python']}, {env['cpu_count']} CPUs, hangproof {env['hangproof']}, "
