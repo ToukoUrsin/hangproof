@@ -82,13 +82,18 @@ class HarmlessLoopTest(unittest.TestCase):
     linear in the engine, is SAFE (judge round 6)."""
 
     def test_loops_whose_every_attack_matches_and_stays_linear_are_safe(self):
-        for pattern, mode in ((r"^(\s|.)*$", "search"), (r"(a*)*\1", "search"),
-                              (r"\A(?:\w+\W*){2,}\Z", "search")):
+        for pattern, mode in ((r"^(\s|.)*$", "search"), (r"\A(?:\w+\W*){2,}\Z", "search")):
             with self.subTest(pattern=pattern):
                 result = check(pattern, 0, mode, budget_s=BUDGET_S)
                 self.assertEqual(result.verdict, Verdict.SAFE, result.notes)
                 self.assertIsNone(result.fix)
                 self.assertTrue(any(note.startswith(api.NO_FAILING_ENDING) for note in result.notes))
+
+    def test_a_harmless_loop_beside_a_backreference_is_not_called_safe(self):
+        # The same measurement, but \1 was never analysed: never SAFE (README)
+        result = check(r"(a*)*\1", 0, "search", budget_s=BUDGET_S)
+        self.assertEqual(result.verdict, Verdict.UNSUPPORTED, result.notes)
+        self.assertTrue(any(note.startswith(api.NO_FAILING_ENDING) for note in result.notes))
 
     def test_a_loop_whose_attack_fails_keeps_its_verdict(self):
         # ^(a+)+$ fails on "a" * n + "!": a real exponential hang.

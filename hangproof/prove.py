@@ -19,6 +19,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
+from .budget import WALL_BACKSTOP_FACTOR
 from .model import EXPONENTIAL, FINITE, MODES, POLYNOMIAL, Proof, Pump
 
 # What the child can run: one call in a mode, every non-overlapping match
@@ -42,8 +43,8 @@ FIT_POINTS = 4
 OVERSHOOT_FACTOR = 4.0
 # How long close() waits for the reader thread after the kill closed its pipe.
 READER_JOIN_S = 1.0
-# The whole proof, every run included, ends within this many seconds; past
-# it the proof reports what it measured so far.
+# The whole proof, every run included, ends within this many seconds of CPU
+# (see CpuAllowance); past it the proof reports what it measured so far.
 PROOF_DEADLINE_S = 60.0
 # The longest input a proof tries: the README's hang is a slow run on at most this many characters.
 CAP_CHARS = 100_000
@@ -285,10 +286,68 @@ def _frozen(value):
     return value
 
 
+class CpuAllowance:
+    """A time allowance counted in CPU seconds, so that it lasts as long on a
+    busy machine as on a quiet one: the CPU the child's re calls cost (their
+    MatchRun.cost, added with spend) plus this process's own CPU since the
+    allowance began. The wall clock only backs it up, WALL_BACKSTOP_FACTOR
+    times longer, so that a starved machine still ends.
+
+    Every decision about a hang (a proof run past the budget, the growth
+    fit, the sweep's screening) rests on CPU time for the same reason: on a
+    shared machine at load 10 a run of 0.6 s of CPU took over 1 s of wall
+    time, and wall-clock curves gave a quadratic for a linear pattern."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self._child_s = 0.0
+        self._cpu_start = time.process_time()
+        self.wall_end = time.monotonic() + WALL_BACKSTOP_FACTOR * seconds
+        self.reached = False
+
+    def spend(self, runs) -> None:
+        self._child_s += sum(run.cost for run in runs)
+
+    def spent(self) -> float:
+        return self._child_s + time.process_time() - self._cpu_start
+
+    def left(self) -> float:
+        """CPU seconds left; 0 (and reached) once the allowance or its wall backstop is used up."""
+        left = self.seconds - self.spent()
+        if left <= 0 or time.monotonic() >= self.wall_end:
+            self.reached = True
+            return 0.0
+        return left
+
+    def in_time(self) -> bool:
+        return self.left() > 0
+
+
+def _timed(child: ChildMatcher, pattern: str, flags: int, mode: str, text: str,
+           cpu_limit_s: float, allowance: CpuAllowance) -> MatchRun:
+    """One call limited to cpu_limit_s of CPU, its wall time backed up
+    WALL_BACKSTOP_FACTOR times longer (and never past the allowance's
+    backstop); its cost is charged to the allowance."""
+    wall = min(WALL_BACKSTOP_FACTOR * cpu_limit_s, allowance.wall_end - time.monotonic())
+    run = child.run(pattern, flags, mode, [text], max(wall, 0.0), cpu_limit_s=cpu_limit_s)[0]
+    allowance.spend([run])
+    return run
+
+
+def _starved(run: MatchRun) -> bool:
+    """Killed by the wall-clock backstop, not its CPU limit: how much CPU it
+    had used is unknown, so the run measures nothing."""
+    return run.timed_out and not run.crashed and run.cpu_seconds is None
+
+
+STARVED = "was stopped by the wall-clock backstop before its CPU limit (the machine was too busy)"
+
+
 def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0,
           cap_chars: int = CAP_CHARS, per_try_timeout_s: float = 10.0,
           deadline_s: float = PROOF_DEADLINE_S) -> Proof:
-    """Grow pump.attack(n) until one run of re.<mode> takes longer than budget_s.
+    """Grow pump.attack(n) until one run of re.<mode> takes longer than budget_s
+    of CPU time (see CpuAllowance for why CPU, not wall time).
 
     Proof.proven is True only when a run passed the budget; that run is the
     last point of the curve. When growth jumps far past the budget (or into
@@ -308,50 +367,30 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
     if pump.kind == FINITE:
         return _prove_fixed(pattern, flags, mode, pump, budget_s, per_try_timeout_s, deadline_s)
     largest_n = (cap_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
-    deadline = _Deadline(deadline_s)
+    allowance = CpuAllowance(deadline_s)
     with ChildMatcher() as child:
         def time_at(n: int, timeout_s: float) -> Run | None:
-            """The run at n pumps, cut short at the deadline; None once it has passed."""
-            allowed = deadline.allow(timeout_s)
-            if allowed is None:
+            """The run at n pumps, cut short at the allowance; None once it is used up."""
+            left = allowance.left()
+            if left <= 0:
                 return None
+            allowed = min(timeout_s, left)
             text = pump.attack(n)
-            run = child.time(pattern, flags, mode, text, allowed)
-            if run.crashed or run.error:
-                return Run(n, len(text), 0.0, unmeasured=run.error or "the timing process died")
-            if run.timed_out:
-                deadline.note_kill(allowed, timeout_s)
-            return Run(n, len(text), run.seconds, run.timed_out)
+            run = _timed(child, pattern, flags, mode, text, allowed, allowance)
+            if run.crashed or run.error or _starved(run):
+                why = run.error or (STARVED if _starved(run) else "the timing process died")
+                return Run(n, len(text), 0.0, unmeasured=why)
+            if run.timed_out and allowed < timeout_s:
+                allowance.reached = True   # the allowance, not the run's own limit, stopped it
+            return Run(n, len(text), run.cost, run.timed_out)
 
         runs = _grow(time_at, pump.kind, largest_n, budget_s, per_try_timeout_s)
         runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)
-    proof = _proof(mode, pump, runs, budget_s)
-    if deadline.reached:
+    proof = replace(_proof(mode, pump, runs, budget_s), spent_s=allowance.spent())
+    if allowance.reached:
         proof = replace(proof, growth=f"{proof.growth}; the proof stopped at its "
                                       f"{deadline_s:g} s total limit")
     return proof
-
-
-class _Deadline:
-    """The whole proof's time limit, which remembers whether it cut the proof short."""
-
-    def __init__(self, seconds: float):
-        self._end = time.monotonic() + seconds
-        self.reached = False
-
-    def allow(self, timeout_s: float) -> float | None:
-        """timeout_s, cut to the time left; None (and reached) once none is left."""
-        left = self._end - time.monotonic()
-        if left <= 0:
-            self.reached = True
-            return None
-        return min(timeout_s, left)
-
-    def note_kill(self, allowed: float, timeout_s: float) -> None:
-        """A run was killed after allowed seconds; it was the deadline's doing if
-        the run's own limit, timeout_s, was longer."""
-        if allowed < timeout_s:
-            self.reached = True
 
 
 def _prove_fixed(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float,
@@ -364,32 +403,33 @@ def _prove_fixed(pattern: str, flags: int, mode: str, pump: Pump, budget_s: floa
     says "at least the limit".
     """
     text = pump.attack(0)
-    deadline = _Deadline(deadline_s)
+    allowance = CpuAllowance(deadline_s)
     best = None
     with ChildMatcher() as child:
         for _ in range(FIXED_REPEATS):
-            allowed = deadline.allow(timeout_s)
-            if allowed is None:
+            left = allowance.left()
+            if left <= 0:
                 break
-            run = child.time(pattern, flags, mode, text, allowed)
-            if run.crashed or run.error:
+            run = _timed(child, pattern, flags, mode, text, min(timeout_s, left), allowance)
+            if run.crashed or run.error or _starved(run):
                 break
-            if best is None or run.seconds < best.seconds:
+            if best is None or run.cost < best.cost:
                 best = run
-            if run.timed_out or run.seconds <= budget_s:
+            if run.timed_out or run.cost <= budget_s:
                 break
     if best is None:
-        return Proof(f"re.{mode}", (), False, f"{FIXED_INPUT}; the attack was not measured")
+        return Proof(f"re.{mode}", (), False, f"{FIXED_INPUT}; the attack was not measured",
+                     spent_s=allowance.spent())
     growth = FIXED_INPUT
     if best.timed_out:
-        growth += f" (proof run stopped at the {best.seconds:g} s limit: its time is a lower bound)"
-    return Proof(f"re.{mode}", ((len(text), best.seconds),), best.seconds > budget_s, growth,
-                 stopped=best.timed_out)
+        growth += f" (proof run stopped at the {best.cost:g} s limit: its time is a lower bound)"
+    return Proof(f"re.{mode}", ((len(text), best.cost),), best.cost > budget_s, growth,
+                 stopped=best.timed_out, spent_s=allowance.spent())
 
 
 @dataclass(frozen=True)
 class Run:
-    """One timed attack: n pumps, its length, its time, and whether it was killed."""
+    """One timed attack: n pumps, its length, its CPU time, and whether it was killed."""
 
     n: int
     chars: int

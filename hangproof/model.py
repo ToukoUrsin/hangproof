@@ -64,6 +64,9 @@ class Proof:
     # True when the proving run was killed at the per-run time limit, so its
     # time is a lower bound and must be reported as "over N s".
     stopped: bool = False
+    # CPU seconds the proof spent (its re calls and its own bookkeeping), so
+    # that callers can share one allowance between several proofs.
+    spent_s: float = field(default=0.0, compare=False)
 
 
 @dataclass(frozen=True)

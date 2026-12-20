@@ -19,20 +19,22 @@ handed to the prover; a measured run past the budget makes it a proven hang.
 from __future__ import annotations
 
 import math
-import time
 from dataclasses import dataclass, replace
-from functools import partial
 from itertools import permutations
 from re import _constants as C
 
 from .firstchars import FirstSets
 from .model import EXPONENTIAL, POLYNOMIAL, Proof, Pump
-from .prove import CAP_CHARS, FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, polynomial_degree, prove
+from .prove import (CAP_CHARS, FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, CpuAllowance,
+                    polynomial_degree, prove)
 from .sre_tree import (SINGLE_CHARACTER_OPS, accepts, children, parse_tree, sample_alphabet,
                        scoped_flags)
 
+# The screening's allowance in CPU seconds (prove.CpuAllowance: its child's re
+# calls plus its own work, with a wall-clock backstop several times longer),
+# so that a busy machine runs the same attacks as a quiet one.
 SWEEP_DEADLINE_S = 3.0
-# One screening budget shared by the sweeps of several call modes.
+# One screening allowance shared by the sweeps of several call modes.
 SHARED_SWEEP_DEADLINE_S = 4.0
 # The README's hang: a second of CPU on an input of at most 100,000 characters.
 HANG_S = 1.0
@@ -174,16 +176,21 @@ class Screening:
 
 
 def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
-          deadline_s: float = SWEEP_DEADLINE_S) -> Sweep:
+          deadline_s: float = SWEEP_DEADLINE_S, clock: CpuAllowance | None = None) -> Sweep:
     """Time the generic attacks on re.<mode>(pattern); prove the steepest
-    one that grew super-linearly or turned heavy, if any did."""
-    started = time.monotonic()
+    one that grew super-linearly or turned heavy, if any did. The screening
+    stops when its CPU allowance is used up: deadline_s, or clock when one
+    is shared with other sweeps."""
+    clock = clock or CpuAllowance(deadline_s)
     with ChildMatcher() as child:
-        run_batch = partial(child.run, pattern, flags, mode, timeout_s=SCREEN_WALL_S,
-                            stop_at_timeout=True, deadline=started + deadline_s,
-                            cpu_limit_s=SCREEN_CPU_S)
-        screening = screen(pattern, flags, run_batch, budget_s,
-                           in_time=lambda: time.monotonic() - started < deadline_s)
+        def run_batch(texts):
+            runs = child.run(pattern, flags, mode, texts, timeout_s=SCREEN_WALL_S,
+                             stop_at_timeout=True, deadline=clock.wall_end,
+                             cpu_limit_s=SCREEN_CPU_S)
+            clock.spend(runs)
+            return runs
+
+        screening = screen(pattern, flags, run_batch, budget_s, in_time=clock.in_time)
     if screening.suspect is None:
         return Sweep(screening.attacks)
     pump = screening.pump

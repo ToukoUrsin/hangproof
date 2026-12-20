@@ -1,8 +1,9 @@
 """The budget every stage of the analysis spends from.
 
 The key decision: the limit counts units of work, not seconds, so that a
-pattern gets the same verdict on any machine; a wall-clock cap remains only
-as a safety net, reported apart because it is the one machine-dependent stop.
+pattern gets the same verdict on any machine; a cap in seconds of CPU remains
+only as a safety net, reported apart because it is the one machine-dependent
+stop.
 """
 from __future__ import annotations
 
@@ -10,6 +11,14 @@ import time
 from contextlib import contextmanager
 
 CLOCK_CHECK_EVERY = 1024   # units between two looks at the clock
+# The safety net counts this process's CPU time, so a machine busy with other
+# work does not stop an analysis early (on a shared 4-core box at load 10, an
+# analysis needing 2.5 s of CPU took over 10 s of wall time and lost its
+# pump). The wall clock only backs it up, this many times larger, so that an
+# analysis starved of CPU still ends: at load 30 on 4 cores a process gets
+# about a tenth of a core, so a smaller factor would stop runs that would
+# have finished.
+WALL_BACKSTOP_FACTOR = 10
 
 
 class BudgetExceeded(Exception):
@@ -23,14 +32,16 @@ class Budget:
     The limit counts units of work (a state explored, a character simulated),
     not seconds: the same pattern then gets the same verdict on a fast desktop
     and on a laptop on battery, which a wall-clock budget cannot promise. A
-    much larger wall-clock cap stays as a safety net, so that no input can
-    make the analyser itself hang (a ReDoS checker that hangs is the worst
-    bug); reaching it is reported apart, because it depends on the machine."""
+    much larger cap in CPU seconds stays as a safety net, so that no input
+    can make the analyser itself hang (a ReDoS checker that hangs is the
+    worst bug); reaching it is reported apart, because it depends on the
+    machine."""
 
     def __init__(self, work_limit: int, seconds_cap: float) -> None:
         self.work_limit = work_limit
         self.used = 0
-        self._deadline = time.monotonic() + seconds_cap
+        self._cpu_deadline = time.process_time() + seconds_cap
+        self._wall_deadline = time.monotonic() + WALL_BACKSTOP_FACTOR * seconds_cap
 
     def check(self) -> None:
         """Spend one unit of work."""
@@ -40,8 +51,9 @@ class Budget:
         return self.used > self.work_limit
 
     def seconds_left(self) -> float:
-        """What is left of the wall-clock cap."""
-        return max(0.0, self._deadline - time.monotonic())
+        """What is left of the cap, in CPU seconds."""
+        return max(0.0, min(self._cpu_deadline - time.process_time(),
+                            (self._wall_deadline - time.monotonic()) / WALL_BACKSTOP_FACTOR))
 
     @contextmanager
     def portion(self, fraction: float):
@@ -62,6 +74,9 @@ class Budget:
         if self.used > self.work_limit:
             raise BudgetExceeded("work")
         # reading the clock on every unit would cost more than the unit itself
-        if self.used // CLOCK_CHECK_EVERY != before // CLOCK_CHECK_EVERY \
-                and time.monotonic() > self._deadline:
+        if self.used // CLOCK_CHECK_EVERY != before // CLOCK_CHECK_EVERY and self._out_of_time():
             raise BudgetExceeded("time")
+
+    def _out_of_time(self) -> bool:
+        return (time.process_time() > self._cpu_deadline
+                or time.monotonic() > self._wall_deadline)

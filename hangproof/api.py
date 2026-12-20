@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import math
 import re
-import time
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from . import ambiguity, fix, prove, sweep, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
@@ -144,8 +143,10 @@ NO_FAILING_ENDING = ("an ambiguous loop exists, but no input makes the match fai
 # long enough to go round the loop many times, short enough to stay cheap.
 MATCH_CHECK_CHARS = 1_000
 MATCH_CHECK_CPU_S = 0.1
-# The parent's wall-clock kill, a safety net behind the child's CPU limit.
-MATCH_CHECK_WALL_S = 2.0
+# The parent's wall-clock kill, a safety net behind the child's CPU limit:
+# generous, since on a loaded machine a child gets a small share of a CPU,
+# and a kill here would keep a harmless loop from being called safe.
+MATCH_CHECK_WALL_S = 20.0
 
 
 def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
@@ -172,12 +173,15 @@ def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
 
 
 def _stays_linear(proof: Proof) -> bool:
-    """Whether an unproven proof ran to the input cap without growing
+    r"""Whether an unproven proof ran to the input cap without growing
     super-linearly: its last doubling grew less than sweep.SUPERLINEAR_RATIO,
     or its longest run was too fast to time at all.
 
-    Runs too fast to time say nothing about growth, so a timed longest run
-    needs a timed run at half its length or less to compare with.
+    Runs too fast to time say little about growth, so a timed longest run
+    is compared with a timed run at half its length or less; only when there
+    is none, with the untimed one there. Proof times are CPU time, smaller
+    than the wall time they replaced: \A(?:\w+\W*){2,}\Z costs 1.2 ms at
+    100,000 characters and about half that at 50,000, under the floor.
     """
     if proof.proven or proof.stopped or not proof.curve:
         return False
@@ -187,8 +191,10 @@ def _stays_linear(proof: Proof) -> bool:
         return False
     if later < prove.NOISE_FLOOR_S:
         return True
-    halves = [(chars, seconds) for chars, seconds in proof.curve
-              if chars * 2 <= longer and seconds >= prove.NOISE_FLOOR_S]
+    shorter_runs = [(chars, seconds) for chars, seconds in proof.curve
+                    if chars * 2 <= longer and seconds > 0]
+    halves = ([(chars, seconds) for chars, seconds in shorter_runs
+               if seconds >= prove.NOISE_FLOOR_S] or shorter_runs)
     if not halves:
         return False
     shorter, earlier = max(halves)
@@ -216,10 +222,11 @@ def _measured_at_cap(proof: Proof) -> str:
 
 
 def _swept(base: Result, pattern: str, flags: int, mode: str, find_fix: bool,
-           budget_s: float, deadline_s: float = sweep.SWEEP_DEADLINE_S) -> Result:
+           budget_s: float, clock: prove.CpuAllowance | None = None) -> Result:
     """A SAFE verdict measured before it stands: the generic attacks of the
-    sweep, and the steepest one that grows, proved and reported as such."""
-    found = sweep.sweep(pattern, flags, mode, budget_s, deadline_s)
+    sweep, and the steepest one that grows, proved and reported as such.
+    clock, when given, is a screening allowance shared with other sweeps."""
+    found = sweep.sweep(pattern, flags, mode, budget_s, clock=clock)
     notes = [*base.notes, found.note]
     if found.pump is None:
         return replace(base, notes=tuple(notes))
@@ -276,13 +283,13 @@ def _worst_swept(pattern: str, flags: int, static: list[Result], find_fix: bool,
     so it is where a missed pump most often shows), within one shared
     screening budget, and return the most dangerous result."""
     ordered = sorted(static, key=lambda result: result.mode != "search")
-    give_up_at = time.monotonic() + sweep.SHARED_SWEEP_DEADLINE_S
+    shared = prove.CpuAllowance(sweep.SHARED_SWEEP_DEADLINE_S)
     swept = []
     for result in ordered:
-        remaining = give_up_at - time.monotonic()
-        if remaining <= 0:
+        if not shared.in_time():
             break
-        swept.append(_swept(result, pattern, flags, result.mode, find_fix, budget_s, remaining))
+        swept.append(_swept(result, pattern, flags, result.mode, find_fix, budget_s,
+                            clock=shared))
     return max(swept, key=_danger) if swept else ordered[0]
 
 
@@ -335,18 +342,26 @@ def _prove_steepest(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...
     attempts: list[tuple[Pump, Proof]] = []
     # One time budget for all attempts together, so trying three pumps can
     # never take three times the longest single proof.
-    give_up_at = time.monotonic() + prove.PROOF_DEADLINE_S
+    # Counted in CPU seconds, as each proof counts its own (see prove.CpuAllowance).
+    allowance = prove.CpuAllowance(prove.PROOF_DEADLINE_S)
     for pump in ranked[:MAX_PUMPS_TO_PROVE]:
-        remaining = give_up_at - time.monotonic()
+        remaining = allowance.left()
         if remaining <= 0:
             break
         proof = prove.prove(pattern, flags, mode, pump, budget_s=budget_s, deadline_s=remaining)
+        allowance.spend([_Spent(proof.spent_s)])
         attempts.append((pump, proof))
         if proof.proven:
             break
     shown_pump, shown_proof = attempts[-1] if attempts[-1][1].proven else attempts[0]
     others = tuple(pump for pump in ranked if pump is not shown_pump)
     return (shown_pump, *others), shown_proof
+
+
+@dataclass(frozen=True)
+class _Spent:
+    """CPU a finished proof spent, in the shape CpuAllowance.spend counts."""
+    cost: float
 
 
 def _danger(result: Result) -> tuple[int, float]:

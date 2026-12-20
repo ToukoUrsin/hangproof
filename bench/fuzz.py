@@ -539,9 +539,11 @@ def _crash_fingerprint(error: Exception) -> str:
 def static_findings(case: Case) -> Static:
     """check(prove=False, fix=False) twice, and every promise a verdict makes."""
     try:
-        start = time.perf_counter()
+        # CPU time, as the analysis' own safety net counts it: on a loaded
+        # machine wall time grows with the other programs, not with the analysis
+        start = time.process_time()
         first = _check_static(case)
-        seconds = time.perf_counter() - start
+        seconds = time.process_time() - start
         second = _check_static(case)
     except Exception as error:   # any exception escaping check() is a crash, whatever its type
         return Static(None, _crash_fingerprint(error),

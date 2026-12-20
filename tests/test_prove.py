@@ -253,11 +253,13 @@ class ProveTest(unittest.TestCase):
         self.assertEqual(lengths, sorted(set(lengths)), "one run per length, shortest first")
 
     def test_the_whole_proof_stops_at_its_deadline_and_says_so(self):
-        # Every single run is allowed 10 s, but the proof as a whole only 0.5 s.
+        # Every single run is allowed 10 s, but the proof as a whole only 0.5 s
+        # of CPU; the wall clock backs that up WALL_BACKSTOP_FACTOR times longer.
+        from hangproof.budget import WALL_BACKSTOP_FACTOR
         started = time.monotonic()
         proof = prove(RUNAWAY_PATTERN, 0, "fullmatch", exponential(pump="a" * 48), budget_s=0.05,
                       per_try_timeout_s=10.0, deadline_s=0.5)
-        self.assertLess(time.monotonic() - started, 3.0)
+        self.assertLess(time.monotonic() - started, WALL_BACKSTOP_FACTOR * 0.5 + 2.0)
         self.assertTrue(proof.stopped, "the run cut at the deadline is only a lower bound")
         self.assertIn("0.5 s total limit", proof.growth)
 
@@ -395,6 +397,51 @@ class GrowthFitTest(unittest.TestCase):
         self.assertEqual(describe_growth("exponential", curve, 1, stopped_at=10.0),
                          "x2.0 per +1 chars (proof run stopped at the 10 s limit: "
                          "its time is a lower bound)")
+
+
+class LoadIndependenceTest(unittest.TestCase):
+    """Verdicts must not change when other programs load the machine: every
+    time limit that decides one counts CPU seconds, and the wall clock only
+    backs it up (QA reproduced changed verdicts at load 8 to 55)."""
+
+    def test_the_analysis_safety_net_counts_cpu_not_waiting(self):
+        from hangproof.budget import Budget, BudgetExceeded, CLOCK_CHECK_EVERY
+        idle = Budget(10**9, 0.2)
+        time.sleep(0.3)   # wall time passes, no CPU is used: still within the net
+        idle.spend(CLOCK_CHECK_EVERY)
+        busy = Budget(10**9, 0.2)
+        spin_until = time.process_time() + 0.3
+        while time.process_time() < spin_until:
+            pass
+        with self.assertRaises(BudgetExceeded) as stop:
+            busy.spend(CLOCK_CHECK_EVERY)
+        self.assertEqual(stop.exception.args, ("time",))
+
+    def test_an_allowance_counts_the_childs_cost_and_not_waiting(self):
+        from hangproof.prove import CpuAllowance
+        allowance = CpuAllowance(0.2)
+        time.sleep(0.25)
+        self.assertTrue(allowance.in_time())
+        allowance.spend([MatchRun(5.0, None, cpu_seconds=0.25)])
+        self.assertFalse(allowance.in_time())
+
+    def test_a_slow_wall_clock_does_not_prove_a_hang(self):
+        # Every call takes 2 s of wall time (a loaded machine) but almost no CPU:
+        # the budget is about CPU, so nothing is proven and the curve is CPU time.
+        from unittest import mock
+
+        def loaded(self, pattern, flags, method, texts, timeout_s, **_):
+            return [MatchRun(2.0, None, cpu_seconds=1e-6 * len(text)) for text in texts]
+
+        with mock.patch.object(ChildMatcher, "run", loaded):
+            proof = prove(r"\s+$", 0, "search", polynomial(2, pump=" "), budget_s=1.0)
+        self.assertFalse(proof.proven)
+        self.assertLess(max(seconds for _, seconds in proof.curve), 1.0)
+
+    def test_a_run_stopped_by_the_wall_backstop_measures_nothing(self):
+        from hangproof.prove import _starved
+        self.assertTrue(_starved(MatchRun(40.0, None, timed_out=True)))
+        self.assertFalse(_starved(MatchRun(1.0, None, timed_out=True, cpu_seconds=1.0)))
 
 
 if __name__ == "__main__":
