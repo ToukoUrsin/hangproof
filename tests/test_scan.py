@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from hangproof import report
@@ -239,6 +240,34 @@ class HostileTreeTest(unittest.TestCase):
         reasons = {item.file: item.reason for item in scan(str(self.root)).skipped}
         self.assertIn("cannot read", reasons["locked.py"])
         self.assertIn("cannot read directory", reasons["closed"])
+
+    def test_flags_given_by_position_are_read_where_each_function_takes_them(self):
+        self.write("positional.py", "import re\nimport re as rx\n"
+                   "re.finditer('a', text, re.I)\n"
+                   "re.findall('b', text, rx.M)\n"
+                   "re.split('c', text, 0, re.S)\n"
+                   "re.sub('d', '', text, 0, re.RegexFlag.X)\n")
+        flags = {site.pattern: site.flags for site in scan(str(self.root)).sites}
+        self.assertEqual(flags, {"a": re.I, "b": re.M, "c": re.S, "d": re.X})
+
+    def test_a_flag_name_on_another_object_is_not_taken_for_re(self):
+        self.write("other.py", "import re\nre.search('a', text, other.I)\n"
+                               "re.search('b', text, re.NOT_A_FLAG)\n")
+        found = scan(str(self.root))
+        self.assertEqual(found.sites, ())
+        self.assertEqual([item.reason for item in found.skipped],
+                         ["re.search: flags are not a literal (other.I)",
+                          "re.search: flags are not a literal (re.NOT_A_FLAG)"])
+
+    def test_the_file_size_limit_is_inclusive(self):
+        source = "import re\nre.search('x', 'y')\n"
+        self.write("at_limit.py", source)
+        self.write("over_limit.py", source + "#")
+        with mock.patch("hangproof.scan.MAX_FILE_BYTES", len(source)):
+            found = scan(str(self.root))
+        self.assertEqual([site.file for site in found.sites], ["at_limit.py"])
+        self.assertEqual([(item.file, item.reason) for item in found.skipped],
+                         [("over_limit.py", f"larger than {len(source):,} bytes")])
 
     def test_absurdly_nested_source_is_skipped_not_a_crash(self):
         self.write("parens.py", "x = " + "(" * 5000 + "1" + ")" * 5000 + "\n")

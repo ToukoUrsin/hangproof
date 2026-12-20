@@ -209,6 +209,18 @@ class InProcessCommandTest(unittest.TestCase):
         self.assertEqual([site["file"] for site in document["sites"]],
                          [os.path.join(first, "app.py"), os.path.join(second, "app.py")])
 
+    def test_scan_diff_prints_the_diff_and_one_account_line_per_site(self):
+        everywhere = ("search", "match", "fullmatch", "finditer", "search_from")
+        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=everywhere)
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "app.py").write_text('import re\nre.match(r"^(a+)+$", "a")\n')
+            with ExitStack() as stack:
+                stub_pipeline(stack, pumps=[EXPONENTIAL], proofs=[PROVEN], fix=rewrite)
+                code, stdout, stderr = run_main("scan", root, "--diff")
+        self.assertEqual(code, 1)
+        self.assertIn('+re.match(r"^(?>a+)+$", "a")', stdout)
+        self.assertEqual(stderr, "app.py:2  hangs-proven  rewritten\n")
+
     def test_a_bug_of_ours_is_one_line_with_exit_3_never_a_traceback(self):
         with mock.patch("hangproof.api.check", side_effect=RuntimeError("boom")):
             code, stdout, stderr = run_main("check", "a")
