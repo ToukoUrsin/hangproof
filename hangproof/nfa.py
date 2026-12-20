@@ -123,6 +123,8 @@ class NFA:
     # again (its place in pattern_text, or its text when it has none) or None
     # for any other link, with the parses each gave (capped at 2).
     pattern_text: str = ""
+    source: str = ""                 # the pattern as written (set by ambiguity.analyse)
+    flags: int = 0                   # its flags, inline ones included
     edge_sources: dict[tuple[int, int], dict] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -249,6 +251,7 @@ def build(parsed: Parsed, search: bool, budget: Budget, coarse: bool = False) ->
     text, spans = syntax.source_spans(parsed.root)
     builder = _Builder(alphabet(parsed.root), budget, coarse, spans)
     builder.pattern_text = text
+    builder.source, builder.flags = parsed.source, parsed.flags
     return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only,
                           parsed.min_width)
 
@@ -338,6 +341,7 @@ class _Builder:
         self.budget = budget
         self.spans = spans or {}
         self.pattern_text = ""
+        self.source, self.flags = "", 0
         self.loop_places: list[tuple[int, int] | None] = []
         self.edge_sources: dict[tuple[int, int], dict] = {}
         self.expansion_limit = COARSE_LIMIT if coarse else REPEAT_EXPANSION_LIMIT
@@ -651,7 +655,8 @@ class _Builder:
                    assertions=any(p.gates for p in self._all_paths(final)),
                    conditional=frozenset(self.conditional), min_width=min_width,
                    notes=self.notes.as_tuple(), loop_bounds=dict(self.loop_bounds),
-                   pattern_text=self.pattern_text, edge_sources=self.edge_sources)
+                   pattern_text=self.pattern_text, edge_sources=self.edge_sources,
+                   source=self.source, flags=self.flags)
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()

@@ -160,6 +160,7 @@ def result_to_json(result: Result) -> dict:
                  bound is null, or the repeat count of a counted repeat x{m,n} after
                  which that pump stops growing; why is null, or why it hangs:
                  {pattern (the regex as Python's parser reads it; spans index into it),
+                  as_parsed (true when that differs from the pattern as written),
                   pump, loop_spans [[start, end], ...] (the loops it lives in),
                   readings [[{char_index, pattern_span [start, end], restarts null or
                   [start, end] of the loop whose new round that character starts}, ...],
@@ -516,7 +517,7 @@ def _pump_to_json(pump: Pump) -> dict:
 def _why_to_json(why: Why | None) -> dict | None:
     if why is None:
         return None
-    return {"pattern": why.pattern, "pump": why.pump,
+    return {"pattern": why.pattern, "as_parsed": why.as_parsed, "pump": why.pump,
             "loop_spans": [list(span) for span in why.loops], "text": why.text,
             "readings": [[{"char_index": index,
                            "pattern_span": list(span) if span else None,

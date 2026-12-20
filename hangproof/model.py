@@ -57,6 +57,9 @@ class Why:
     loops: tuple[tuple[int, int], ...]  # where the loops the pump lives in are
     readings: tuple[Reading, ...]
     text: str                           # one line for a person
+    # True when pattern is CPython's reading of the regex rather than the text
+    # as written ((a|a)* reads as (a(?:|))*, flags given apart are not in it)
+    as_parsed: bool = False
 
 
 @dataclass(frozen=True)

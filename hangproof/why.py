@@ -30,6 +30,10 @@ from .model import EXPONENTIAL, POLYNOMIAL, Reading, Why
 from .nfa import NFA
 
 MAX_READING_STEPS = 20_000   # states the search may visit for one explanation
+# Readings of an exponential pump counted for "at least N ways": past this
+# many the text says counting stopped.
+MAX_COUNTED_READINGS = 8
+SHOWN_CHARS = 30             # longest pump, loop or pattern text quoted in the one line
 
 
 def explain(nfa: NFA, kind: str, degree: int | None, position: int, parts, pump: str) -> Why | None:
@@ -46,19 +50,27 @@ def explain(nfa: NFA, kind: str, degree: int | None, position: int, parts, pump:
 
 
 def _exponential(nfa: NFA, position: int, pump: str) -> Why | None:
-    readings = _readings(nfa, position, pump, None, 2)
+    readings = _readings(nfa, position, pump, None, MAX_COUNTED_READINGS)
+    if len(readings) < 2:
+        # Two readings may end on two positions that go on alike (in (x|a|a)*
+        # the two a's): they part on the pump and meet again after it.
+        readings = _readings(nfa, position, pump, None, MAX_COUNTED_READINGS, _alike(nfa, position))
     if len(readings) < 2:
         return None
     here = nfa.positions[position]
     name = here.loops[0] if here.loops else here.text
     loop = (here.loop_places[0] or name) if here.loops else None
-    # the reading with fewer new rounds of the loop first: "inside one round or as a new round"
+    # the two shown: the one with fewest new rounds of the loop first, then the
+    # first that differs from it ("inside one round or as a new round")
     readings.sort(key=lambda steps: sum(source == loop for _, source, _ in steps))
-    first, second = (_reading(nfa, steps) for steps in readings)
-    text = (f"{pump!r} can be read 2 ways by {name}: {_way(nfa, readings[0], readings[1], loop)}; "
-            f"each extra {pump!r} doubles the ways")
+    shown = readings[:2]
+    ways = len(readings)
+    count = f"at least {ways}" + ("" if ways < MAX_COUNTED_READINGS else " (counting stopped there)")
+    text = (f"{_short(repr(pump))} can be read {count} ways by {_short(name)}: "
+            f"{_way(nfa, pump, shown[0], shown[1], loop)}; each extra {_short(repr(pump))} "
+            f"multiplies the ways by at least {ways}")
     spans = (loop,) if isinstance(loop, tuple) else ()
-    return Why(nfa.pattern_text, pump, spans, (first, second), text)
+    return _why(nfa, pump, spans, tuple(_reading(nfa, steps) for steps in shown), text)
 
 
 def _polynomial(nfa: NFA, parts, pump: str, degree: int | None) -> Why | None:
@@ -72,40 +84,73 @@ def _polynomial(nfa: NFA, parts, pump: str, degree: int | None) -> Why | None:
                       for steps in _readings(nfa, x, pump, members, 1)), None)
         if found is None:
             return None
-        where = nfa.positions[found[-1][0]]
-        names.append(where.loops[-1] if where.loops else where.text)
+        # the loop whose way back the reading takes, the outermost if several:
+        # in \b(\w+\s+)*\w+\. the run "\n_" goes round (\w+\s+)*, not \w+
+        places = [source for _, source, _ in found if isinstance(source, tuple)]
+        if places:
+            place = max(places, key=lambda span: span[1] - span[0])
+            names.append(nfa.pattern_text[place[0]:place[1]])
+            spans.append(place)
+        else:
+            where = nfa.positions[found[-1][0]]
+            names.append(where.loops[-1] if where.loops else where.text)
         readings.append(_reading(nfa, found))
-        if where.loop_places and where.loop_places[-1]:
-            spans.append(where.loop_places[-1])
     if not readings:
         return None
-    takers = " and ".join(names)
+    takers = " and ".join(_short(name) for name in names)
+    run = _short(repr(pump))
     if scan and len(names) == 1:
-        lead = (f"re.search tries every start in a run of {pump!r} * n, and from each start "
+        lead = (f"re.search tries every start in a run of {run} * n, and from each start "
                 f"{takers} reads the rest of the run")
     elif scan:
-        lead = (f"re.search tries every start in a run of {pump!r} * n, and from each start "
+        lead = (f"re.search tries every start in a run of {run} * n, and from each start "
                 f"{len(names)} loops ({takers}) can share out the rest of the run")
     else:
-        lead = f"a run of {pump!r} * n can be shared out between {len(names)} loops ({takers})"
+        lead = f"a run of {run} * n can be shared out between {len(names)} loops ({takers})"
     text = f"{lead}: about n^{degree or len(names) + scan} steps in all"
-    return Why(nfa.pattern_text, pump, tuple(spans), tuple(readings), text)
+    return _why(nfa, pump, tuple(spans), tuple(readings), text)
 
 
-def _readings(nfa: NFA, start: int, pump: str, within, wanted: int) -> list[list[tuple]]:
-    """Up to wanted complete readings of pump from start back to start (staying
-    inside within, when given): lists of (position, source, variant) steps,
-    source being the loop the edge starts a round of, or None."""
+def _why(nfa: NFA, pump: str, spans, readings, text: str) -> Why:
+    """The Why, saying so when the spans are in CPython's reading of the
+    pattern rather than in the pattern as written: (a|a)* is shown as
+    (a(?:|))*, and flags given apart are named."""
+    as_parsed = bool(nfa.source) and nfa.source != nfa.pattern_text
+    if as_parsed:
+        flags = [name for name, bit in _FLAG_NAMES if nfa.flags & bit]
+        with_flags = f", with re.{' | re.'.join(flags)}" if flags else ""
+        text += f" (in the pattern as CPython parses it{with_flags}: {_short(nfa.pattern_text)})"
+    return Why(nfa.pattern_text, pump, spans, readings, text, as_parsed)
+
+
+_FLAG_NAMES = (("IGNORECASE", 2), ("LOCALE", 4), ("MULTILINE", 8), ("DOTALL", 16),
+               ("VERBOSE", 64), ("ASCII", 256))
+
+
+def _alike(nfa: NFA, position: int) -> frozenset[int]:
+    """Positions with the same next positions as position and the same say on
+    whether the match may end there: after them, the readings go on alike."""
+    return frozenset(x for x in range(len(nfa.positions))
+                     if nfa.edges[x].keys() == nfa.edges[position].keys()
+                     and (x in nfa.final) == (position in nfa.final))
+
+
+def _readings(nfa: NFA, start: int, pump: str, within, wanted: int,
+              ends: frozenset[int] | None = None) -> list[list[tuple]]:
+    """Up to wanted complete readings of pump from start back to start (or to
+    any of ends, when given), staying inside within when given: lists of
+    (position, source, variant) steps, source being the loop the edge starts
+    a round of, or None."""
     found: list[list[tuple]] = []
     stack = [(start, [])]
     steps = 0
     while stack and len(found) < wanted:
         steps += 1
         if steps > MAX_READING_STEPS:
-            return []
+            break
         x, path = stack.pop()
         if len(path) == len(pump):
-            if x == start:
+            if x == start or (ends is not None and x in ends):
                 found.append(path)
             continue
         bit = nfa.bit(pump[len(path)])
@@ -128,15 +173,44 @@ def _reading(nfa: NFA, steps: list[tuple]) -> Reading:
                    tuple(source if isinstance(source, tuple) else None for _, source, _ in steps))
 
 
-def _way(nfa: NFA, first: list[tuple], second: list[tuple], loop) -> str:
-    """How the two readings differ, in words."""
+def _way(nfa: NFA, pump: str, first: list[tuple], second: list[tuple], loop) -> str:
+    """How two readings differ, in words: in how many new rounds of the loop,
+    in the parts of the pattern that read the characters, in where the rounds
+    split, or else at the first character where they part."""
     rounds = [sum(source == loop for _, source, _ in steps) for steps in (first, second)]
     if rounds[0] != rounds[1]:
         return f"{_rounds(rounds[0])} or {_rounds(rounds[1])}"
-    letters = [_letters(nfa, steps) for steps in (first, second)]
+    letters = [_letters(nfa, pump, steps) for steps in (first, second)]
     if letters[0] != letters[1]:
-        return f"as {letters[0]} or as {letters[1]}"
-    return "the same characters, by two different empty paths (an empty alternative)"
+        return f"as {_short(letters[0])} or as {_short(letters[1])}"
+    splits = [_split(pump, steps, loop) for steps in (first, second)]
+    if splits[0] != splits[1]:
+        return f"split into rounds as {_short(splits[0])} or as {_short(splits[1])} (| starts a round)"
+    index = next(i for i, (a, b) in enumerate(zip(first, second)) if a != b)
+    a, b = first[index], second[index]
+    at = f"its {_ordinal(index + 1)} character, {pump[index]!r},"
+    if a[:2] == b[:2]:
+        return (f"{at} is reached in two ways that differ only in what reads nothing "
+                f"(a repeated alternative, an empty alternative or a skipped part)")
+    return f"{at} {_step(nfa, a)} or {_step(nfa, b)}"
+
+
+def _step(nfa: NFA, step: tuple) -> str:
+    position, source, _ = step
+    if isinstance(source, tuple):
+        return f"starts a new round of {_short(nfa.pattern_text[source[0]:source[1]])}"
+    if isinstance(source, str):
+        return f"starts a new round of {_short(source)}"
+    span = nfa.positions[position].span
+    if span is None:
+        return f"is read by {_short(nfa.positions[position].text)} in the same round"
+    return f"is read by the {_short(nfa.pattern_text[span[0]:span[1]])} at column {span[0] + 1}"
+
+
+def _split(pump: str, steps: list[tuple], loop) -> str:
+    """The pump's characters with | where a round of the loop starts."""
+    return "".join(("|" if source == loop and index else "") + pump[index]
+                   for index, (_, source, _) in enumerate(steps))
 
 
 def _rounds(count: int) -> str:
@@ -145,7 +219,20 @@ def _rounds(count: int) -> str:
     return "as a new round" if count == 1 else f"as {count} new rounds"
 
 
-def _letters(nfa: NFA, steps: list[tuple]) -> str:
-    """The pattern text of the positions read, one after the other."""
-    return "".join(nfa.pattern_text[span[0]:span[1]] if (span := nfa.positions[y].span) else "?"
-                   for y, _, _ in steps)
+def _letters(nfa: NFA, pump: str, steps: list[tuple]) -> str:
+    """The pattern text of the positions read, one after the other; the pump's
+    own character where a position has no single place in the pattern."""
+    return "".join(nfa.pattern_text[span[0]:span[1]] if (span := nfa.positions[y].span)
+                   else pump[index] for index, (y, _, _) in enumerate(steps))
+
+
+def _ordinal(number: int) -> str:
+    suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def _short(text: str, limit: int = SHOWN_CHARS) -> str:
+    """text, cut to limit characters with its full length said, for one line."""
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit - 1]}… ({len(text):,} characters)"

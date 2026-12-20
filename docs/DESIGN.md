@@ -126,13 +126,16 @@ dropped. Nothing else drops a pump.
 Each pump the analysis finds carries readings of its pump string, as the automaton holds
 them, with spans of the regex as Python's parser reads it. An exponential pump gets two
 different readings that both lead back to where they started: in `^(a+)+$` the `a`
-after an `a` is read inside the current round of `(a+)+` or as a new round of it, and
-each extra `a` doubles the readings. A polynomial pump gets one reading per loop of its
+after an `a` is read inside the current round of `(a+)+` or as a new round of it. The
+line says how many readings it found (at least 2), and each extra `a` multiplies the
+readings by at least that many. A polynomial pump gets one reading per loop of its
 chain: each loop can take the whole run. The readings come from a depth-first search that
 counts an edge made by two links of the construction (a loop's way back and any other)
 as two choices; it gives no explanation rather than a guess when it runs out of steps.
 Letters that a list of words shares between several words have no single place to show,
-and their span is left empty.
+and their span is left empty. The spans are in the regex as CPython parses it; when that
+differs from the pattern as written (`(a|a)*` reads as `(a(?:|))*`, flags given apart),
+the line says so.
 
 ### budget.py: work units and the safety net
 

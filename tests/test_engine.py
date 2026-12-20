@@ -1656,7 +1656,8 @@ class WhyTest(EngineCase):
         from hangproof import report
         result = check(r"^(a+)+$", 0, "search", prove=False, fix=False)
         why = report.result_to_json(result)["pumps"][0]["why"]
-        self.assertEqual(set(why), {"pattern", "pump", "loop_spans", "readings", "text"})
+        self.assertEqual(set(why), {"pattern", "as_parsed", "pump", "loop_spans", "readings",
+                                    "text"})
         for reading in why["readings"]:
             self.assertEqual([step["char_index"] for step in reading], list(range(len(why["pump"]))))
             for step in reading:
@@ -1673,6 +1674,58 @@ class WhyTest(EngineCase):
                 root = parse(pattern).root
                 text, _ = syntax.source_spans(root)
                 self.assertEqual(text, render(root))
+
+
+class WhyWordingTest(EngineCase):
+    """QA's hostile pass on the why line (round 9): each sentence says what the
+    readings really show."""
+
+    def text(self, pattern, mode="search"):
+        why = analyse(pattern, 0, mode).pumps[0].why
+        self.assertIsNotNone(why, pattern)
+        return why.text
+
+    def test_rounds_that_split_differently_are_shown_split(self):
+        # W1: (?:a{2}|a{3})*b reads the run as 2+2+3 or 2+3+2, no empty path involved
+        for pattern, mode in ((r"(?:a{2}|a{3})*b", "match"), (r"(?:ab|a|ba)*c", "search")):
+            with self.subTest(pattern=pattern):
+                text = self.text(pattern, mode)
+                self.assertIn("split into rounds as", text)
+                self.assertNotIn("empty", text)
+
+    def test_an_inner_loop_starting_again_is_not_called_an_empty_path(self):
+        self.assertNotIn("reads nothing", self.text(r"(?:\s*,\s*)*!"))
+
+    def test_the_number_of_ways_is_a_lower_bound_counted_from_the_readings(self):
+        # W2: ((((a+)+)+)+)+$ grows x5.5 per a; five loops can start a round
+        text = self.text(r"((((a+)+)+)+)+$")
+        self.assertIn("at least 5 ways", text)
+        self.assertIn("multiplies the ways by at least 5", text)
+        self.assertNotIn("doubles", self.text(r"^(a+)+$"))
+
+    def test_a_position_with_no_single_place_is_spelled_from_the_pump(self):
+        # W3: the k of kb and the Kelvin sign's K share the b
+        text = self.text("(?i)^(?:\u212ab|kb)+$")
+        self.assertIn("as kb or as \u212ab", text)
+        self.assertNotIn("k?", text)
+
+    def test_the_loop_named_is_the_one_the_run_goes_round(self):
+        # W4: \w+ cannot read "\n"; the run goes round (\w+\s+)*
+        self.assertIn(r"from each start (\w+\s+)* reads", self.text(r"\b(\w+\s+)*\w+\."))
+
+    def test_a_pattern_python_rewrites_is_labelled_with_its_flags(self):
+        # W5: the spans are in CPython's reading, which the line says
+        why = analyse(r"(a|a)*$", 0, "fullmatch").pumps[0].why
+        self.assertTrue(why.as_parsed)
+        self.assertIn("as CPython parses it", why.text)
+        self.assertIn("re.IGNORECASE", self.text("(?i)^(k|\u212a\u212a)*$"))
+        self.assertFalse(analyse(r"^(a+)+$").pumps[0].why.as_parsed)
+
+    def test_long_pumps_and_loops_are_cut_in_the_line(self):
+        # W6: a long alternative made a line of thousands of characters
+        text = self.text("(?:" + "x" * 100 + "|a|a)*$", "fullmatch")
+        self.assertLess(len(text), 500)
+        self.assertIn("… (", text)
 
 
 class MultilineEndTest(EngineCase):
