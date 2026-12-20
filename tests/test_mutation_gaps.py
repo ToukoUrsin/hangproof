@@ -16,11 +16,12 @@ from bench.mutation import MUTATION_COPY_ENV
 from hangproof import api, prove, report
 from hangproof.ambiguity import analyse
 from hangproof.budget import Budget
-from hangproof.fix import NOT_MEASURED, _Choice, suggest
+from hangproof.fix import (NOT_MEASURED, WORK_LIMIT, FixSearch, _Choice, _stopped,
+                           _try_candidates, suggest)
 from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessive_rewrite
 from hangproof.firstchars import FirstSets
 from hangproof.fix.tree import flatten_groups
-from hangproof.fix.verify import Residual, Verifier, _static_label, _visible
+from hangproof.fix.verify import OutOfWork, Residual, Verifier, _static_label, _visible
 from hangproof.fix.writer import write_node, write_pattern
 from hangproof.model import (EXPONENTIAL, FINITE, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result,
                              Verdict)
@@ -112,6 +113,33 @@ class FixChoiceTest(unittest.TestCase):
                       samples=2_500)
         self.assertTrue(fix is not None and fix.verified, fix)
         self.assertEqual(fix.pattern, "(a+)b")   # the first rewrite whose residual is safe
+
+
+class StoppedSearchTest(unittest.TestCase):
+    # fix._stopped: the fix that carries the stop note replaced by None.
+    def test_a_fix_found_before_the_limit_says_the_search_was_cut_short(self):
+        cut = _stopped(FixSearch(Fix("a", "collapse", 0.0, 3_000, 0), stopped_by=WORK_LIMIT,
+                                 work_limit=10))
+        self.assertTrue(cut.fix.how.startswith("collapse; fix search stopped at its work limit"))
+        self.assertIsNone(_stopped(FixSearch(None, stopped_by=WORK_LIMIT)).fix)
+
+    # fix._try_candidates: dropping "choice.offer_unmeasured(fix)" when the
+    # limit strikes while a verified rewrite's residual is being measured.
+    def test_a_verified_rewrite_whose_residual_the_limit_cut_off_is_kept(self):
+        class StoppingVerifier:
+            """Verifies every candidate, then runs out of work measuring its residual."""
+            pattern = "(a+)+b"
+
+            def check(self, candidate, steps):
+                return Fix(candidate, "rule", 0.0, 3_000, 0)
+
+            def residual(self, candidate):
+                raise OutOfWork()
+
+        choice = _Choice()
+        with self.assertRaises(OutOfWork):
+            _try_candidates(parse_tree("(a+)+b", 0), "match", StoppingVerifier(), choice)
+        self.assertEqual(choice.best.residual, NOT_MEASURED)
 
 
 class RewriteRuleEdgeTest(unittest.TestCase):
