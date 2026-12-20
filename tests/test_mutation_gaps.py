@@ -18,7 +18,8 @@ from hangproof.ambiguity import analyse
 from hangproof.budget import Budget
 from hangproof.fix import (NOT_MEASURED, WORK_LIMIT, FixSearch, _Choice, _stopped,
                            _try_candidates, suggest)
-from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessive_rewrite
+from hangproof.fix.rules import (alternation_rewrite, collapse_rewrite, combined_rewrite,
+                                 possessive_rewrite)
 from hangproof.firstchars import FirstSets
 from hangproof.fix.tree import flatten_groups
 from hangproof.fix.verify import OutOfWork, Residual, Verifier, _static_label, _visible
@@ -149,6 +150,13 @@ class RewriteRuleEdgeTest(unittest.TestCase):
         rewrite = combined_rewrite(tree, "match")
         self.assertEqual(write_pattern(rewrite.items, tree), "(a++)b")
         self.assertEqual([step.rule for step in rewrite.steps], ["nested repeat", "possessive"])
+
+    # fix.rules.collapse._fold_optionals_between_stars: "index += 1" -> "+= 2".
+    def test_an_optional_between_two_runs_is_folded_wherever_it_starts(self):
+        for pattern, folded in ((r"\s*#?\s*$", r"\s*(?:\#\s*)?$"), (r"x\s*#?\s*$", r"x\s*(?:\#\s*)?$")):
+            with self.subTest(pattern=pattern):
+                tree = parse_tree(pattern, 0)
+                self.assertEqual(write_pattern(collapse_rewrite(tree).items, tree), folded)
 
     # fix.rules.alternation: "strings is None or len(strings) < 2 or not all(strings)",
     # "or" -> "and". An empty alternative ends re's loop, which the rule's
