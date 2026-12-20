@@ -72,8 +72,13 @@ class _Collapser:
         rebuilt: list = []
         for op, av in items:
             for node in self._collapse_node(op, av, flags):
+                absorbing = self._absorbing(rebuilt[-1], node, flags) if rebuilt else None
                 if rebuilt and self._mergeable(rebuilt[-1], node):
                     rebuilt[-1] = self._merge(rebuilt[-1], node)
+                elif absorbing is not None:
+                    self._record("absorbed repeat", [rebuilt[-1], node], [absorbing],
+                                 "the optional run can only take what the longer run gives back")
+                    rebuilt[-1] = absorbing
                 else:
                     rebuilt.append(node)
         folded = self._fold_optionals_between_stars(rebuilt, flags)
@@ -511,6 +516,31 @@ class _Collapser:
         if group is None or add_flags or del_flags or len(body) != 1:
             return False
         return is_open_single_repeat(body[0]) and body[0][1][0] == 1
+
+    def _absorbing(self, first, second, flags: int):
+        r"""X{a,} for X{a,} Y{0,d} or Y{0,d} X{a,}, both greedy, one class
+        each, Y's inside X's; None otherwise. ([^>]*s* -> [^>]*.)
+
+        Exact. Y can only take characters of X's run, so every end is an end
+        X{a,} reaches alone. Over the counts tried, from the longest down,
+        each attempt that ends where an earlier one ended meets the same
+        continuation and fails the same way, and the first attempt at each
+        end comes in the order X{a,} alone tries them: the run's end, then
+        one less, down to a characters. Neither holds a group, so the first
+        match and every span are the same.
+        """
+        for run, optional in ((first, second), (second, first)):
+            if run[0] is not C.MAX_REPEAT or optional[0] is not C.MAX_REPEAT:
+                continue
+            if run[1][1] != C.MAXREPEAT or optional[1][0] != 0:
+                continue
+            if not (is_single_character(run[1][2]) and is_single_character(optional[1][2])):
+                continue
+            if run[1][2] == optional[1][2]:
+                continue   # one class: adjacent repeats merge (_merge)
+            if self._sets.chars(*optional[1][2][0], flags) <= self._sets.chars(*run[1][2][0], flags):
+                return run
+        return None
 
     @staticmethod
     def _mergeable(first, second) -> bool:

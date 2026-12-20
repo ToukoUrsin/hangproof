@@ -341,6 +341,16 @@ class ProvenAtomicInCombinedTest(unittest.TestCase):
                          r"(?<!\w)(?<!\w\s)(?>(\w+\s?+))*;")
 
 
+class AbsorbedRepeatTest(unittest.TestCase):
+    def test_an_optional_run_inside_a_neighbouring_run_s_class_is_absorbed(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"[^>]*\s*>"), r"[^>]*>")
+        self.assertEqual(rewritten(collapse_rewrite, r"a?[ab]+c"), r"[ab]+c")
+
+    def test_a_run_that_must_take_something_or_a_group_is_left(self):
+        self.assertIsNone(rewritten(collapse_rewrite, r"[ab]*a+c"))
+        self.assertIsNone(rewritten(collapse_rewrite, r"([ab]*)a*c"))
+
+
 class OneClassLoopTest(unittest.TestCase):
     def test_a_loop_of_one_class_whose_one_character_is_a_round_is_a_star(self):
         self.assertEqual(rewritten(collapse_rewrite, r"(?:(?:\r\n)?\s)*x"), r"\s*x")
