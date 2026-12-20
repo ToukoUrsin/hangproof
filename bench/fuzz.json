@@ -1,22 +1,23 @@
 {
   "command": "python3 -m bench.fuzz --patterns 5000 --seed 20261219 --workers 8 --sample 50000",
   "python": "3.12.3",
-  "seconds": 570.3,
+  "seconds": 953.8,
+  "complete": false,
   "counts": {
-    "patterns": 5000,
+    "patterns": 3500,
     "verdicts": {
-      "safe": 3556,
-      "unsupported": 387,
-      "can-hang": 943,
-      "invalid": 114
+      "can-hang": 765,
+      "safe": 2363,
+      "invalid": 70,
+      "unsupported": 302
     },
-    "budget_stops": 47,
-    "safe_patterns_attacked": 3556,
-    "generic_attacks_run": 1223264,
-    "fixes_suggested": 526,
-    "fixes_checked": 480,
-    "fix_strings_compared": 23443983,
-    "fix_strings_undecided": 514,
+    "budget_stops": 44,
+    "safe_patterns_attacked": 2363,
+    "generic_attacks_run": 1353561,
+    "fixes_suggested": 491,
+    "fixes_checked": 379,
+    "fix_strings_compared": 18419324,
+    "fix_strings_undecided": 1231,
     "crash": 0,
     "nondeterministic": 0,
     "nondeterministic_across_hash_seeds": 0,
@@ -24,14 +25,86 @@
     "stuck": 0,
     "invalid_mismatch": 0,
     "unanalysed_called_safe": 0,
-    "false_safe": 0,
-    "superlinear_safe": 0,
-    "false_fix_disagrees": 0,
+    "false_safe": 18,
+    "superlinear_safe": 1,
+    "false_fix_disagrees": 1,
     "false_fix_slow": 0,
-    "false_safe_in_fix": 0,
+    "false_safe_in_fix": 2,
     "superlinear_safe_in_fix": 0,
     "matcher_error": 0,
-    "false_fix": 0
+    "false_fix": 1
   },
-  "counterexamples": {}
+  "counterexamples": {
+    "false_safe": [
+      {
+        "number": 1069,
+        "pattern": "(?<![a-c])(?:[a-c]+-)*[a-c]+:a?|(?>bc){0,2}(?<![a-c])(?:[ab]+,)+[ab]+-",
+        "flags": 0,
+        "mode": "search",
+        "detail": "re.search took 2.00 s on '' + 'a,' * 10000 + ''"
+      },
+      {
+        "number": 1114,
+        "pattern": "(?=(?:bb)(?<![a-c])(\\w*\\s*){1,3}\\w*-\\d|(?!(a+)|\\d{2,}^)a{2}?[a-c])",
+        "flags": 0,
+        "mode": "search",
+        "detail": "re.search took 1.72 s on '' + '0' * 20000 + ''"
+      },
+      {
+        "number": 1254,
+        "pattern": "((?:ab){0,5}){2,6}a\\A((?:ab){1,2}){2,6}c",
+        "flags": 0,
+        "mode": "search",
+        "detail": "re.search took 2.00 s on '' + 'ab' * 10000 + ''"
+      },
+      {
+        "number": 1477,
+        "pattern": ".{2,}(?:a{1,6}){2,5}!a{1,3}|(?<!b)(?:a{1,4}){1,2}c",
+        "flags": 8,
+        "mode": "fullmatch",
+        "detail": "re.fullmatch took 2.00 s on '' + 'a' * 20000 + ''"
+      },
+      {
+        "number": 1598,
+        "pattern": "(?>[a-c]{2,}(.{1,5}){0,6}!(?>^(\\w+ )+\\w+|a|c)|^([ab]+\\s+){1,3}[ab]+,a|(?:(?:ab){2,2}){0,4}!((?:ab){0,5}){0,5}b)c{0,2}",
+        "flags": 0,
+        "mode": "match",
+        "detail": "re.match took 2.00 s on '' + 'a' * 20000 + ''"
+      }
+    ],
+    "superlinear_safe": [
+      {
+        "number": 2288,
+        "pattern": "(?:c)*+\\A(\\w{0,6}){1,5}a",
+        "flags": 16,
+        "mode": "search",
+        "detail": "re.search took 0.030 s on 'c' + 'c' * 9999 + 'a' and 0.121 s on 'c' + 'c' * 19998 + 'a': x4.0 for twice the length"
+      }
+    ],
+    "false_fix_disagrees": [
+      {
+        "number": 545,
+        "pattern": "(?<![a-c])(\\w*[ ,]+)*\\w*,(?=(\\w{1,4}){1,3}!a)",
+        "flags": 0,
+        "mode": "match",
+        "detail": "rewrite '(?<![a-c])(?>(\\\\w*[\\\\ ,]+))*\\\\w*,(?=(\\\\w{1,4}){1,3}!a)' on 'ab  ,ccc!a.0ba': original regs ((0, 5), (0, 4), (5, 8)), rewrite no match"
+      }
+    ],
+    "false_safe_in_fix": [
+      {
+        "number": 821,
+        "pattern": "(?>a{0,2}b(?>((?:ab){0,4}){0,5}ba{0,2}))*[^a]^|[a-c](a+(?:(?:(?:ab){2,5}){1,4}!)|(?:(?:(?<=a)|[a-c]|b){2}[a-c]{1,3}+){0,2}+\\b(\\w*\\s+)*\\w*,\\A|a)*+|a(?<!b)",
+        "flags": 8,
+        "mode": "match",
+        "detail": "rewrite '(?>a{0,2}b(?>((?:ab){0,4}){0,5}ba{0,2}))*[^a]^|[a-c]((?:a+(?:(?:ab){2,5}){1,4}!|(?:(?:(?<=a)|[a-c]|b){2}[a-c]{1,3}+){0,2}+\\\\b(?>(\\\\w*\\\\s+))*\\\\w*,\\\\A|a))*+|a(?<!b)': re.match took 2.00 s on '' + 'a' * 20000 + ''"
+      },
+      {
+        "number": 3274,
+        "pattern": "[a-c]bc|b{1,3}c{2,}c|[ab]*((?:ab){1,6}){0,6}!",
+        "flags": 0,
+        "mode": "search",
+        "detail": "rewrite '[a-c]bc|b{1,3}c{2,}c|(?<![ab])[ab]*((?:ab){1,6}){0,6}!': re.search took 2.00 s on '' + 'ab' * 10000 + ''"
+      }
+    ]
+  }
 }

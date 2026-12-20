@@ -826,7 +826,7 @@ class WorkUnitsTest(unittest.TestCase):
     in it must be deliberate (and the limit recalibrated)."""
 
     EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 1123,
-                (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 273}
+                (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 714}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
         for (pattern, mode), expected in self.EXPECTED.items():
@@ -857,9 +857,11 @@ class BranchPriorityAndReachTest(EngineCase):
                 self.assertAttackGrows(pattern, 0, "match", result.pumps[0])
 
     def test_a_loop_behind_an_unreachable_one_still_starts_a_chain(self):
-        # a* comes after a \b that no word character before it passes
-        result = self.assertPolynomial(r"\d(?:(\ba*|\w{2,}){1,3}c{1,3})", 2, mode="fullmatch")
-        self.assertNotIn("a*", result.pumps[0].where)
+        # a* comes after a \b that no word character before it passes. The
+        # three copies of \w{2,} make it cubic: re.fullmatch on "0" + "aa" * n
+        # + "!" took 0.34, 2.9 and 23.9 s at n = 250, 500, 1,000 (x8.3)
+        result = self.assertPolynomial(r"\d(?:(\ba*|\w{2,}){1,3}c{1,3})", 3, mode="fullmatch")
+        self.assertTrue(result.pumps[0].where.startswith("\\w{2,}"), result.pumps[0])
 
     def test_a_cubic_body_inside_an_optional_atomic_prefix_is_found(self):
         pattern = (r"(?>((?>c{2,}a|\B^).|a[ab](?!a|c{2}a(?<!b))|([bc]c{2,}[a-c]|c+(?<=a)b+?)?+)?"
@@ -1336,6 +1338,55 @@ class FixedBackreferenceTest(EngineCase):
         for pattern in (r"(a)?\1(b+)+$", r"(a|b)\1(c+)+$", r"(?:(a)x)+\1(b+)+$"):
             with self.subTest(pattern=pattern):
                 self.assertFalse(any("refers to a group" in note for note in analyse(pattern).notes))
+
+
+class FuzzedShapesTest(EngineCase):
+    """Static false safes the extended fuzzer found (bench/fuzz.json, cases
+    by number), each fixed at its root and proven to hang in CPython."""
+
+    def assertProven(self, pattern, flags, mode, budget_s=1.0):
+        result = check(pattern, flags, mode, prove=True, fix=False, budget_s=budget_s)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_a_separator_word_list_behind_a_lookbehind_guard_spans_the_separator(self):
+        # case 1069: an atomic group elsewhere made the runs move together, and
+        # the word spanning ", a" was only looked for when they move apart
+        pattern = r"(?<![a-c])(?:[a-c]+-)*[a-c]+:a?|(?>bc){0,2}(?<![a-c])(?:[ab]+,)+[ab]+-"
+        self.assertPolynomial(pattern, 2)
+        self.assertProven(pattern, 0, "search")
+
+    def test_a_chain_that_cannot_start_does_not_hide_one_that_can(self):
+        # case 1114: the \w* chain sits behind bb(?<![a-c]), which nothing
+        # passes; the longest chain on paper hid the one in (?!(a+)|...)
+        pattern = r"(?=(?:bb)(?<![a-c])(\w*\s*){1,3}\w*-\d|(?!(a+)|\d{2,}^)a{2}?[a-c])"
+        self.assertPolynomial(pattern, 2)
+        self.assertProven(pattern, 0, "search")
+
+    def test_a_large_fixed_cost_at_one_start_does_not_hide_a_quadratic_scan(self):
+        # case 2288: the start before the c's splits them thousands of ways,
+        # which at 32 and 64 pumps looked like linear growth
+        pattern = r"(?:c)*+\A(\w{0,6}){1,5}a"
+        self.assertPolynomial(pattern, 2, re.S)
+        self.assertProven(pattern, re.S, "search")
+
+    def test_nested_bounded_repeats_of_a_pair_blow_up_at_every_start(self):
+        # case 1254: only "ab" * n makes ((?:ab){0,5}){2,6} split many ways
+        for pattern in (r"((?:ab){0,5}){2,6}a\A((?:ab){1,2}){2,6}c", r"((?:ab){0,5}){2,6}c"):
+            with self.subTest(pattern=pattern):
+                pump = analyse(pattern).pumps[0]
+                self.assertEqual((pump.kind, pump.prefix[:4]), (FINITE, "abab"))
+                self.assertProven(pattern, 0, "search", budget_s=0.25)
+
+    def test_a_loop_in_front_retries_nested_bounded_repeats_at_every_character(self):
+        # cases 1477 (fullmatch, MULTILINE) and 1598 (match): the loop in front
+        # gives back one character at a time, as re.search's scan would
+        for pattern, flags, mode in (
+                (r".{2,}(?:a{1,6}){2,5}!a{1,3}|(?<!b)(?:a{1,4}){1,2}c", re.M, "fullmatch"),
+                (r"(?>[a-c]{2,}(.{1,5}){0,6}!(?>^(\w+ )+\w+|a|c)|^([ab]+\s+){1,3}[ab]+,a"
+                 r"|(?:(?:ab){2,2}){0,4}!((?:ab){0,5}){0,5}b)c{0,2}", 0, "match")):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(analyse(pattern, flags, mode).pumps[0].kind, FINITE)
+                self.assertProven(pattern, flags, mode, budget_s=0.25)
 
 
 class MultilineEndTest(EngineCase):

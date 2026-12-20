@@ -2,22 +2,26 @@
 
 The analysis can miss a pump (every static method has blind spots), and a
 SAFE verdict is otherwise never measured. Before SAFE stands, this module
-times a small, fixed family of generic attacks in the same CPU-limited child
-the prover uses: a unit repeated, then a character that makes the match
-fail, at lengths doubling from 64 up to 50,000 characters. The units are
-built from one character of each class the pattern tells apart (from the
-engine's alphabet), alone, with a space or comma after it, and in pairs.
+times a fixed family of generic attacks in the same CPU-limited child the
+prover uses: a lead, a unit repeated, then a character that makes the match
+fail. Units are built from one character of each class the pattern tells
+apart (from the engine's alphabet): each alone, each pair, each word
+character joined by each separator class, and a lead character before a
+run of another.
 
-An attack that turns heavy (a short string costing SCREEN_CPU_S of CPU) or
-grows at least x3 per doubling twice in a row is handed to the prover; a
-measured run past the budget makes it a proven hang. The sweep itself is
-bounded by a wall-clock deadline and a cap on the number of attacks.
+Every attack is first timed on short texts (up to EARLY_CHARS); longer
+texts, up to the README's 100,000 characters, only for the attacks whose
+curve so far is not clearly cheap, steepest first, so the screening stays
+within a few seconds. An attack that turns heavy (a string costing
+SCREEN_CPU_S of CPU) or grows at least x3 per doubling twice in a row is
+handed to the prover; a measured run past the budget makes it a proven hang.
 """
 from __future__ import annotations
 
 import math
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import permutations
 from re import _constants as C
 
@@ -26,11 +30,21 @@ from .prove import FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, polynomial_degree, p
 from .sre_tree import (SINGLE_CHARACTER_OPS, accepts, children, parse_tree, sample_alphabet,
                        scoped_flags)
 
-SWEEP_DEADLINE_S = 2.0
+SWEEP_DEADLINE_S = 3.0
 # One screening budget shared by the sweeps of several call modes.
 SHARED_SWEEP_DEADLINE_S = 4.0
+# The README's hang: a second of CPU on an input of at most 100,000 characters.
+HANG_S = 1.0
+MAX_CHARS = 100_000
 FIRST_CHARS = 64
-MAX_CHARS = 50_000
+# Every attack is timed on texts up to this length before any is timed on longer ones.
+EARLY_CHARS = 2_048
+# Longer texts than this are timed only for a curve that projects past half
+# the budget at MAX_CHARS: below that, the last doubling cannot reach the budget.
+CHEAP_CHARS = 50_000
+# The growth assumed for a curve whose runs were all too fast to measure a
+# rate: quadratic, the commonest polynomial hang.
+ASSUMED_DEGREE = 2
 # A string of at most MAX_CHARS that costs this much CPU is heavy backtracking.
 SCREEN_CPU_S = 0.1
 # The parent's wall-clock kill per screening run, a safety net behind the CPU limit.
@@ -41,16 +55,32 @@ SUPERLINEAR_RATIO = 3.0
 EXPONENTIAL_RATIO = 16.0
 EXPONENTIAL_CHARS = 256
 MAX_REPRESENTATIVES = 6
-PAIRED_REPRESENTATIVES = 4
-SEPARATORS = (" ", ",")
+# Characters that commonly separate words; one of each class the pattern
+# tells apart is joined to every word character.
+SEPARATORS = (",", "-", ":", ".", " ", "\n")
 KILLERS = ("", "!", "\n")
-MAX_ATTACKS = 120
+MAX_ATTACKS = 400
 PROOF_DEADLINE_S = 20.0
 FOUND_BY_SWEEP = "found by the measured sweep, not by the analysis"
 # How a report names a proven hang whose time grows only linearly (a pump of
 # kind POLYNOMIAL with degree 1, which only the sweep produces): it is not
 # backtracking blow-up but one large, fixed cost paid again at every start.
 LINEAR_BUT_SLOW = "linear but slow: a large fixed cost at every start (re.search tries every start)"
+
+
+def _doubling_lengths() -> tuple[int, ...]:
+    lengths, chars = [], FIRST_CHARS
+    while chars < MAX_CHARS:
+        lengths.append(chars)
+        chars *= 2
+    return (*lengths, MAX_CHARS)
+
+
+LENGTHS = _doubling_lengths()
+# The lengths of each screening stage: every attack, then the costly ones, then past CHEAP_CHARS.
+STAGES = (tuple(chars for chars in LENGTHS if chars <= EARLY_CHARS),
+          tuple(chars for chars in LENGTHS if EARLY_CHARS < chars <= CHEAP_CHARS),
+          tuple(chars for chars in LENGTHS if chars > CHEAP_CHARS))
 
 
 @dataclass(frozen=True)
@@ -70,24 +100,58 @@ class Sweep:
 
 
 @dataclass(frozen=True)
-class _Screened:
-    """One attack's screening: its unit and killer, curve, and whether it turned heavy."""
+class Attack:
+    """lead + unit * n + killer, the killer being what makes the match fail."""
 
+    lead: str
     unit: str
     killer: str
-    curve: tuple[tuple[int, float], ...]
-    heavy: bool
+
+    def text(self, chars: int) -> str:
+        """The attack at about chars characters, with at least one unit."""
+        count = max(1, (chars - len(self.lead)) // len(self.unit))
+        return self.lead + self.unit * count + self.killer
+
+    @property
+    def where(self) -> str:
+        lead = f"{self.lead!r} + " if self.lead else ""
+        return f"measured sweep: {lead}{self.unit!r} * n + {self.killer!r}"
+
+
+@dataclass(frozen=True)
+class _Screened:
+    """One attack's screening so far: its curve, and whether it turned heavy."""
+
+    attack: Attack
+    curve: tuple[tuple[int, float], ...] = ()
+    heavy: bool = False
 
     @property
     def ratios(self) -> list[float]:
-        """Growth per doubling between consecutive runs above the noise floor."""
+        """Growth per doubling between consecutive runs above the noise floor
+        (the last step, to MAX_CHARS, is not a doubling, so each step's growth
+        is scaled to one)."""
         points = [(chars, cost) for chars, cost in self.curve if cost >= NOISE_FLOOR_S]
-        return [later[1] / earlier[1] for earlier, later in zip(points, points[1:])]
+        return [(later[1] / earlier[1]) ** (math.log(2) / math.log(later[0] / earlier[0]))
+                for earlier, later in zip(points, points[1:])]
 
     @property
     def superlinear(self) -> bool:
         ratios = self.ratios
         return len(ratios) >= 2 and min(ratios[-2:]) >= SUPERLINEAR_RATIO
+
+    def projected(self) -> float:
+        """The time the curve so far projects at MAX_CHARS: its last cost,
+        grown at its last measured rate (at least linear), or at
+        ASSUMED_DEGREE when no rate could be measured. Nothing measured
+        projects nothing: a run that died or made re raise cannot vouch for
+        a hang."""
+        if not self.curve:
+            return 0.0
+        chars, cost = self.curve[-1]
+        ratios = self.ratios
+        degree = max(1.0, math.log2(ratios[-1])) if ratios else ASSUMED_DEGREE
+        return cost * (MAX_CHARS / chars) ** degree
 
     def steepness(self) -> tuple:
         """Sort key, steepest first: heavy soonest, then the highest last ratio."""
@@ -95,55 +159,119 @@ class _Screened:
         return heavy_at, -(self.ratios[-1] if self.ratios else 0.0)
 
 
-def sweep(pattern: str, flags: int, mode: str, budget_s: float = 1.0,
+@dataclass(frozen=True)
+class Screening:
+    """The generic attacks timed on one pattern, and the steepest of those
+    that grew super-linearly or turned heavy (None if none did)."""
+
+    attacks: int
+    suspect: _Screened | None
+
+    @property
+    def pump(self) -> Pump | None:
+        return None if self.suspect is None else _pump_of(self.suspect)
+
+
+def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
           deadline_s: float = SWEEP_DEADLINE_S) -> Sweep:
     """Time the generic attacks on re.<mode>(pattern); prove the steepest
     one that grew super-linearly or turned heavy, if any did."""
     started = time.monotonic()
-    screened = []
     with ChildMatcher() as child:
-        for unit, killer in attacks(pattern, flags):
-            if time.monotonic() - started >= deadline_s:
-                break
-            screened.append(_screen(child, pattern, flags, mode, unit, killer,
-                                    started + deadline_s))
-    suspects = sorted((s for s in screened if s.heavy or s.superlinear),
-                      key=lambda s: s.steepness())
-    if not suspects:
-        return Sweep(len(screened))
-    pump = _pump_of(suspects[0])
+        run_batch = partial(child.run, pattern, flags, mode, timeout_s=SCREEN_WALL_S,
+                            stop_at_timeout=True, deadline=started + deadline_s,
+                            cpu_limit_s=SCREEN_CPU_S)
+        screening = screen(pattern, flags, run_batch, budget_s,
+                           in_time=lambda: time.monotonic() - started < deadline_s)
+    if screening.suspect is None:
+        return Sweep(screening.attacks)
+    pump = screening.pump
     proof = prove(pattern, flags, mode, pump, budget_s=budget_s, cap_chars=MAX_CHARS,
                   deadline_s=PROOF_DEADLINE_S)
-    if proof.proven or suspects[0].superlinear:
-        return Sweep(len(screened), _with_measured_degree(pump, proof), proof)
-    return Sweep(len(screened))   # heavy, but linear and under the budget at MAX_CHARS
+    if proof.proven or screening.suspect.superlinear:
+        return Sweep(screening.attacks, _with_measured_degree(pump, proof), proof)
+    return Sweep(screening.attacks)   # heavy, but linear and under the budget at MAX_CHARS
 
 
-def attacks(pattern: str, flags: int) -> list[tuple[str, str]]:
-    """(unit, killer) pairs: every unit with every killer, at most MAX_ATTACKS."""
-    found = [(unit, killer) for unit in _units(pattern, flags) for killer in KILLERS]
+def screen(pattern: str, flags: int, run_batch, budget_s: float = HANG_S,
+           in_time=lambda: True) -> Screening:
+    """Every generic attack timed on short texts, then stage by stage on
+    longer ones while it is not clearly cheap, as long as in_time() holds.
+
+    run_batch(texts) runs one batch of growing texts in a child process with
+    a CPU limit of SCREEN_CPU_S per call, stopping at the first timeout, and
+    returns its MatchRuns; it is passed in so that the fix verifier can count
+    the runs as its own work.
+    """
+    screened = []
+    for attack in attacks(pattern, flags):
+        if not in_time():
+            break
+        screened.append(_extended(_Screened(attack), run_batch, STAGES[0]))
+        if screened[-1].heavy:
+            # SCREEN_CPU_S on at most EARLY_CHARS is far past a second at
+            # MAX_CHARS even if linear: steep enough to hand to the prover.
+            break
+    else:
+        for lengths in STAGES[1:]:
+            screened = _next_stage(screened, run_batch, lengths, budget_s, in_time)
+    suspects = sorted((s for s in screened if s.heavy or s.superlinear),
+                      key=lambda s: s.steepness())
+    return Screening(len(screened), suspects[0] if suspects else None)
+
+
+def _next_stage(screened: list[_Screened], run_batch, lengths: tuple[int, ...], budget_s: float,
+                in_time) -> list[_Screened]:
+    """screened, with lengths timed on every attack that is not heavy yet and
+    not clearly cheap (projected past half of budget_s at MAX_CHARS), the
+    steepest projection first so that a deadline cuts off the cheapest."""
+    extended = list(screened)
+    for index in sorted(range(len(screened)), key=lambda i: -screened[i].projected()):
+        if not in_time() or screened[index].projected() <= budget_s / 2:
+            break
+        if not screened[index].heavy:
+            extended[index] = _extended(screened[index], run_batch, lengths)
+    return extended
+
+
+def _extended(screened: _Screened, run_batch, lengths: tuple[int, ...]) -> _Screened:
+    """screened with one batch more, at lengths; the batch stops at the first
+    run past SCREEN_CPU_S."""
+    texts = [screened.attack.text(chars) for chars in lengths]
+    runs = run_batch(texts)
+    curve = tuple((len(text), run.cost) for text, run in zip(texts, runs)
+                  if not (run.crashed or run.error))
+    heavy = bool(runs) and runs[-1].timed_out and not runs[-1].crashed
+    return replace(screened, curve=screened.curve + curve, heavy=heavy)
+
+
+def attacks(pattern: str, flags: int) -> list[Attack]:
+    """Every shape with every killer, at most MAX_ATTACKS. The shapes: a run
+    of one character; a word character joined by a separator; a pair of
+    characters; a lead character before a run of another."""
+    tree = parse_tree(pattern, flags)
+    nodes = list(dict.fromkeys(_character_nodes(tree.items, tree.flags)))
+    representatives = _one_per_class(sample_alphabet(tree), nodes)[:MAX_REPRESENTATIVES]
+    separators = _one_per_class(SEPARATORS, nodes)
+    words = [ch for ch in representatives if ch.isalnum() or ch == "_"]
+    shapes = [("", ch) for ch in representatives]
+    shapes += [("", word + separator) for word in words for separator in separators]
+    shapes += [("", first + second) for first, second in permutations(representatives, 2)]
+    shapes += [(lead, run) for lead, run in permutations(representatives, 2)]
+    found = [Attack(lead, unit, killer) for lead, unit in dict.fromkeys(shapes)
+             for killer in KILLERS]
     return found[:MAX_ATTACKS]
 
 
-def _units(pattern: str, flags: int) -> list[str]:
-    """Each representative alone, with a separator after it, and in pairs."""
-    representatives = _representatives(pattern, flags)
-    units = list(representatives)
-    units += [rep + separator for rep in representatives for separator in SEPARATORS]
-    units += [a + b for a, b in permutations(representatives[:PAIRED_REPRESENTATIVES], 2)]
-    return list(dict.fromkeys(units))
-
-
-def _representatives(pattern: str, flags: int) -> list[str]:
-    """One character per class the pattern tells apart: characters that every
-    one-character node accepts or rejects alike behave alike in an attack."""
-    tree = parse_tree(pattern, flags)
-    nodes = list(dict.fromkeys(_character_nodes(tree.items, tree.flags)))
+def _one_per_class(chars, nodes) -> list[str]:
+    """The first of chars for each class the pattern tells apart: characters
+    that every one-character node accepts or rejects alike behave alike in
+    an attack."""
     by_signature: dict = {}
-    for ch in sample_alphabet(tree):
+    for ch in chars:
         signature = tuple(accepts(op, av, node_flags, ch) for op, av, node_flags in nodes)
         by_signature.setdefault(signature, ch)
-    return list(by_signature.values())[:MAX_REPRESENTATIVES]
+    return list(by_signature.values())
 
 
 def _character_nodes(items, flags: int):
@@ -156,27 +284,6 @@ def _character_nodes(items, flags: int):
             yield from _character_nodes(child, inner)
 
 
-def _screen(child: ChildMatcher, pattern: str, flags: int, mode: str, unit: str, killer: str,
-            deadline: float) -> _Screened:
-    """One attack at lengths doubling from FIRST_CHARS to MAX_CHARS, in one
-    batch; the batch stops at the first run past SCREEN_CPU_S."""
-    texts = _attack_texts(unit, killer)
-    runs = child.run(pattern, flags, mode, texts, SCREEN_WALL_S, stop_at_timeout=True,
-                     deadline=deadline, cpu_limit_s=SCREEN_CPU_S)
-    curve = tuple((len(text), run.cost) for text, run in zip(texts, runs)
-                  if not (run.crashed or run.error))
-    heavy = bool(runs) and runs[-1].timed_out and not runs[-1].crashed
-    return _Screened(unit, killer, curve, heavy)
-
-
-def _attack_texts(unit: str, killer: str) -> list[str]:
-    texts, chars = [], FIRST_CHARS
-    while chars <= MAX_CHARS:
-        texts.append(unit * max(1, chars // len(unit)) + killer)
-        chars *= 2
-    return texts
-
-
 def _with_measured_degree(pump: Pump, proof: Proof) -> Pump:
     """A polynomial pump's degree read again from the proof's longer curve,
     which the screening's short, CPU-capped runs can only estimate."""
@@ -187,15 +294,15 @@ def _with_measured_degree(pump: Pump, proof: Proof) -> Pump:
     return replace(pump, degree=degree)
 
 
-def _pump_of(attack: _Screened) -> Pump:
+def _pump_of(screened: _Screened) -> Pump:
     """The attack as a pump, its kind and degree read from its measured growth."""
-    ratios = attack.ratios
+    attack, ratios = screened.attack, screened.ratios
     steepest = max(ratios, default=0.0)
     # Heavy on a short string before any growth could be measured: only an
     # exponential blow-up gets there that fast.
-    short_and_heavy = attack.heavy and not ratios and attack.curve[-1][0] <= EXPONENTIAL_CHARS
-    where = f"measured sweep: {attack.unit!r} * n + {attack.killer!r}"
+    short_and_heavy = (screened.heavy and not ratios
+                       and screened.curve[-1][0] <= EXPONENTIAL_CHARS)
     if short_and_heavy or steepest >= EXPONENTIAL_RATIO:
-        return Pump(EXPONENTIAL, None, "", attack.unit, attack.killer, where)
+        return Pump(EXPONENTIAL, None, attack.lead, attack.unit, attack.killer, attack.where)
     degree = max(1, round(math.log2(steepest))) if steepest > 1 else 1
-    return Pump(POLYNOMIAL, degree, "", attack.unit, attack.killer, where)
+    return Pump(POLYNOMIAL, degree, attack.lead, attack.unit, attack.killer, attack.where)

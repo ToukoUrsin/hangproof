@@ -525,16 +525,29 @@ class _PumpFinder:
         quadratic one runs across words, "a " * n: re.search retries at every
         word start, where  passes. Only the short words of _quick_link_word
         are tried."""
-        if len(word) != 1 or not self.automaton.assertions or not view.independent:
+        if len(word) != 1 or not self.automaton.assertions:
             return None
         outside = [ch for ch in self.attacks.killers if not self.automaton.bit(ch) & word[0]]
         for length in range(2, QUICK_WORD_LENGTH + 1):
             for letters in itertools.product(self.attacks.killers, repeat=length):
                 spelled = "".join(letters)
-                if any(ch in outside for ch in spelled) and \
-                        self._links_run_by_run(view, p, r, spelled):
+                if not any(ch in outside for ch in spelled):
+                    continue
+                if not view.independent:   # atomic groups: the runs must move together
+                    if self._links_in_product(view, p, r, spelled):
+                        return tuple(self.automaton.bit(ch) for ch in spelled)
+                elif self._links_run_by_run(view, p, r, spelled):
                     return self._widened(view, p, r, spelled)
         return None
+
+    def _links_in_product(self, view: View, p: int, r: int, word: str) -> bool:
+        """Does word link p to r with the runs read together (see _links)?"""
+        scan = p == self.automaton.search_scan
+        states = {(p, r)} if scan else {(p, p, r)}
+        for ch in word:
+            bit = self.automaton.bit(ch)
+            states = {nxt for s in states for _, nxt, _ in view.successors(s, bit)}
+        return ((r, r) if scan else (p, r, r)) in states
 
     def _widened(self, view: View, p: int, r: int, word: str) -> tuple[int, ...]:
         r"""word's letters, each widened to every character that keeps the link
@@ -623,13 +636,24 @@ class _PumpFinder:
             start = self._link_holds(view, loops[i], loops[j], word, pairs)
             if start is not None:
                 holding[i, j] = start
-        if not holding:
-            return None
+        while holding:
+            chain = self._longest_chain(len(loops), holding)
+            # A chain must start where some string reaches; one that cannot
+            # would hide a shorter one that can (fuzz case 1114). Checked on
+            # the chain found only: a prefix search per link costs too much
+            # (a*a*...a* x 300).
+            if len(chain) < 2 or self.attacks.reachable(view.scope, holding[chain[0], chain[1]]):
+                return chain, holding
+            del holding[chain[0], chain[1]]
+        return None
+
+    @staticmethod
+    def _longest_chain(count: int, holding: dict) -> list[int]:
         longest = {}
-        for i in reversed(range(len(loops))):    # loops are sources first
+        for i in reversed(range(count)):    # loops are sources first
             nexts = [longest[j] for (a, j) in holding if a == i and j in longest]
             longest[i] = [i] + max(nexts, key=len, default=[])
-        return max(longest.values(), key=len), holding
+        return max(longest.values(), key=len)
 
     def _link_holds(self, view: View, first, second, word: tuple, pairs: dict) -> int | None:
         """A position p of first such that word loops at p, leads from p to some

@@ -10,7 +10,8 @@ import unittest
 from hangproof import sweep
 from hangproof.api import check, check_worst
 from hangproof.model import EXPONENTIAL, POLYNOMIAL, Verdict
-from hangproof.sweep import _pump_of, _Screened
+from hangproof.prove import MatchRun
+from hangproof.sweep import Attack, _next_stage, _pump_of, _Screened, attacks
 
 # Patterns of the kind judges found called SAFE: a word loop that must end in
 # a character it cannot reach (quadratic under search), and nested small
@@ -81,7 +82,7 @@ class SafeControlsTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 started = time.monotonic()
                 found = sweep.sweep(pattern, 0, mode)
-                self.assertLess(time.monotonic() - started, 2.5)
+                self.assertLess(time.monotonic() - started, 3.0)
                 self.assertIsNone(found.pump)
                 result = check(pattern, 0, mode, fix=False)
                 self.assertEqual(result.verdict, Verdict.SAFE)
@@ -94,7 +95,7 @@ class GrowthReadingTest(unittest.TestCase):
 
     def screened(self, costs, heavy=False):
         curve = tuple((64 * 2 ** index, cost) for index, cost in enumerate(costs))
-        return _Screened("a", "!", curve, heavy)
+        return _Screened(Attack("", "a", "!"), curve, heavy)
 
     def test_x3_per_doubling_twice_in_a_row_is_superlinear(self):
         self.assertTrue(self.screened([0.001, 0.004, 0.016]).superlinear)
@@ -112,6 +113,77 @@ class GrowthReadingTest(unittest.TestCase):
     def test_a_quadratic_attack_is_degree_two(self):
         pump = _pump_of(self.screened([0.001, 0.004, 0.016]))
         self.assertEqual((pump.kind, pump.degree), (POLYNOMIAL, 2))
+
+    def test_the_last_step_to_the_cap_is_scaled_to_one_doubling(self):
+        quadratic = ((65_536, 0.04), (100_000, 0.04 * (100_000 / 65_536) ** 2))
+        (ratio,) = _Screened(Attack("", "a", "!"), quadratic).ratios
+        self.assertAlmostEqual(ratio, 4.0)
+
+    def test_a_lead_goes_in_front_of_the_pump(self):
+        pump = _pump_of(_Screened(Attack("b", "a", ""), ((64, 0.1),), heavy=True))
+        self.assertEqual((pump.prefix, pump.pump, pump.suffix), ("b", "a", ""))
+        self.assertIn("'b' + 'a' * n", pump.where)
+
+
+class AttackShapesTest(unittest.TestCase):
+    """The shapes the fuzzer's misses needed, besides runs of one character."""
+
+    def test_words_are_joined_by_each_separator_class_the_pattern_names(self):
+        # Fuzz case 1890 hung on "a-" * 10,000, a separator the old shapes lacked.
+        units = {attack.unit for attack in attacks(r"(?:\w+-)*\w+\.", 0)}
+        for separator in "-.":
+            self.assertTrue(any(len(unit) == 2 and unit[0].isalnum() and unit[1] == separator
+                                for unit in units), separator)
+
+    def test_separators_the_pattern_does_not_tell_apart_count_once(self):
+        units = {attack.unit for attack in attacks(r"\w+[ ,]+", 0)}
+        joined = {unit[1] for unit in units if len(unit) == 2 and unit[0].isalnum()}
+        self.assertEqual(len(joined & set(" ,")), 1, joined)
+
+    def test_a_lead_character_comes_before_a_run_of_another(self):
+        # Fuzz cases 2758 ("a" + " " * 19,999) and 3084 ("b" + "a" * 19,999).
+        led = {(attack.lead, attack.unit) for attack in attacks(r"b{1,3}a+c", 0) if attack.lead}
+        self.assertIn(("b", "a"), led)
+
+    def test_texts_reach_the_readme_cap(self):
+        self.assertEqual(sweep.LENGTHS[-1], 100_000)
+        self.assertEqual(len(Attack("b", "a", "!").text(100_000)), 100_001)
+
+
+class _CountingBatch:
+    """Stands in for a child's batch: every run costs cost_at(len(text)); records the lengths."""
+
+    def __init__(self, cost_at):
+        self.cost_at, self.lengths = cost_at, []
+
+    def __call__(self, texts):
+        self.lengths += [len(text) for text in texts]
+        return [MatchRun(self.cost_at(len(text)), None) for text in texts]
+
+
+class StagingTest(unittest.TestCase):
+    """Longer texts are timed only while a curve is not clearly cheap."""
+
+    def test_an_unmeasurably_fast_curve_is_projected_at_the_assumed_degree(self):
+        screened = _Screened(Attack("", "a", ""), ((2_048, 0.00002),))
+        self.assertAlmostEqual(screened.projected(), 0.00002 * (100_000 / 2_048) ** 2)
+
+    def test_a_clearly_cheap_curve_goes_no_further(self):
+        batch = _CountingBatch(lambda chars: chars * 1e-8)
+        cheap = _Screened(Attack("", "a", ""), ((1_024, 1e-5), (2_048, 2e-5)))
+        self.assertEqual(_next_stage([cheap], batch, sweep.STAGES[1], 1.0, lambda: True), [cheap])
+        self.assertEqual(batch.lengths, [])
+
+    def test_past_50k_only_when_the_curve_projects_past_half_the_budget(self):
+        # Linear: 0.3 s at 100,000 characters, past half of a 0.25 s budget only.
+        batch = _CountingBatch(lambda chars: chars * 3e-6)
+        curve = tuple((chars, chars * 3e-6) for chars in (16_384, 32_768))
+        linear = _Screened(Attack("", "a", ""), curve)
+        _next_stage([linear], batch, sweep.STAGES[2], 1.0, lambda: True)
+        self.assertEqual(batch.lengths, [])
+        (longer,) = _next_stage([linear], batch, sweep.STAGES[2], 0.25, lambda: True)
+        self.assertEqual(batch.lengths, [65_536, 100_000])
+        self.assertEqual(longer.curve[-1][0], 100_000)
 
 
 if __name__ == "__main__":

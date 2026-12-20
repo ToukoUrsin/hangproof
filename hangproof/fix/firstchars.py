@@ -33,11 +33,15 @@ class FirstSets:
             self._chars[key] = frozenset(ch for ch in self._alphabet if accepts(op, av, flags, ch))
         return self._chars[key]
 
-    def sequence(self, items, flags: int) -> tuple[frozenset | None, bool]:
-        """(first set, whether the sequence can match the empty string)."""
+    def sequence(self, items, flags: int,
+                 backwards: bool = False) -> tuple[frozenset | None, bool]:
+        """(first set, whether the sequence can match the empty string).
+
+        Read backwards, the set is of the characters a match can end with.
+        """
         first: set[str] = set()
-        for op, av in items:
-            node_first, nullable = self.node(op, av, flags)
+        for op, av in reversed(items) if backwards else items:
+            node_first, nullable = self.node(op, av, flags, backwards)
             if node_first is None:
                 return None, False
             first |= node_first
@@ -45,18 +49,21 @@ class FirstSets:
                 return frozenset(first), False
         return frozenset(first), True
 
-    def node(self, op, av, flags: int) -> tuple[frozenset | None, bool]:
+    def node(self, op, av, flags: int,
+             backwards: bool = False) -> tuple[frozenset | None, bool]:
         if op in SINGLE_CHARACTER_OPS:
             return self.chars(op, av, flags), False
         if op is C.SUBPATTERN:
-            return self.sequence(av[3], scoped_flags(flags, av))
+            return self.sequence(av[3], scoped_flags(flags, av), backwards)
         if op is C.ATOMIC_GROUP:
-            return self.sequence(av, flags)
+            return self.sequence(av, flags, backwards)
         if op in REPEATS:
-            first, nullable = self.sequence(av[2], flags)
+            first, nullable = self.sequence(av[2], flags, backwards)
             return first, nullable or av[0] == 0
         if op is C.BRANCH:
-            return self._branch(av[1], flags)
+            return self._branch(av[1], flags, backwards)
+        if backwards:
+            return None, False   # what an anchor asks of the character before it is not modelled
         if op is C.AT and av is C.AT_END:
             # Before the end, $ matches only in front of a newline (with or
             # without MULTILINE), so whatever follows it needs s[p] == '\n' too.
@@ -65,11 +72,12 @@ class FirstSets:
             return frozenset(), False   # \Z never matches before the end
         return None, False
 
-    def _branch(self, alternatives, flags: int) -> tuple[frozenset | None, bool]:
+    def _branch(self, alternatives, flags: int,
+                backwards: bool) -> tuple[frozenset | None, bool]:
         first: set[str] = set()
         nullable = False
         for alternative in alternatives:
-            alternative_first, alternative_nullable = self.sequence(alternative, flags)
+            alternative_first, alternative_nullable = self.sequence(alternative, flags, backwards)
             if alternative_first is None:
                 return None, False
             first |= alternative_first

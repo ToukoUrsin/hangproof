@@ -17,6 +17,7 @@ import unittest
 from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
+from hangproof.fix.firstchars import FirstSets
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
 from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,
@@ -24,7 +25,7 @@ from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Resi
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
 from hangproof.model import FINITE, POLYNOMIAL, Fix, FixStep, Pump
-from hangproof.prove import MatchRun
+from hangproof.prove import ChildMatcher, MatchRun
 from hangproof.sre_tree import accepts, parse_tree
 
 # Enough strings to find the disagreements below every time, few enough to
@@ -370,6 +371,39 @@ class AtomicRewritesTest(unittest.TestCase):
     def test_single_character_repeats_have_no_choices(self):
         self.assertEqual(atomic_rewrites(parse_tree(r"^a*[ab]+$", 0)), [])
 
+    def test_a_body_that_can_end_with_what_follows_can_start_with_is_left_alone(self):
+        # Fuzz case 545: on "ab  ,ccc!a.0ba" the original ends a round before
+        # its comma and hands the comma to \w*, ; the atomic round keeps it.
+        pattern = r"(?<![a-c])(\w*[ ,]+)*\w*,(?=(\w{1,4}){1,3}!a)"
+        self.assertEqual(atomic_rewrites(parse_tree(pattern, 0)), [])
+        self.assertEqual(atomic_rewrites(parse_tree(r"(?:a|ab)*b", 0)), [])
+
+    def test_a_body_that_ends_apart_from_what_follows_is_still_offered(self):
+        tree = parse_tree(r"(\w+\s+)*\w+\.", 0)
+        self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
+                         [r"(?>(\w+\s+))*\w+\."])
+
+    def test_only_a_final_dollar_asks_nothing_of_the_last_round(self):
+        # A $ with more after it matches before a newline the round could give back.
+        self.assertEqual(atomic_rewrites(parse_tree(r"^(\w+\s?)*$\s", 0)), [])
+        self.assertEqual(atomic_rewrites(parse_tree(r"^(\w+\s?)*\s$", 0)), [])
+        self.assertEqual(len(atomic_rewrites(parse_tree(r"^(\w+\s?)*$", 0))), 1)
+
+
+class LastSetTest(unittest.TestCase):
+    """FirstSets read backwards: the characters a match can end with."""
+
+    def last(self, pattern):
+        tree = parse_tree(pattern, 0)
+        return FirstSets(tree).sequence(tree.items, tree.flags, backwards=True)
+
+    def test_the_last_node_that_must_match_ends_the_set(self):
+        self.assertEqual(self.last(r"ab?c?"), (frozenset("bc") | {"a"}, False))
+        self.assertEqual(self.last(r"a(?:b|cd)"), (frozenset("bd"), False))
+
+    def test_an_anchor_is_not_modelled_backwards(self):
+        self.assertEqual(self.last(r"a$"), (None, False))
+
 
 # (pattern, flags, mode, attack pump, the verified rewrite expected)
 VERIFIED = [
@@ -401,7 +435,6 @@ VERIFIED = [
 # of each pattern needs the backtracking an atomic group would remove.
 DISAGREEING = [
     (r"^(.*a){3}$", 0, "match", ("", "a", "!")),
-    (r"^(\w+\s?)*\s$", 0, "fullmatch", ("", "a", "!")),
     (r"^(a+)+\1$", 0, "fullmatch", ("", "a", "!")),
 ]
 
@@ -523,16 +556,13 @@ class TimeBoundTest(unittest.TestCase):
         if found.fix is not None and not found.fix.verified:
             self.assertTrue(found.fix.how)
 
-    def test_a_rewrite_of_a_pattern_that_hangs_on_its_test_strings_is_never_verified(self):
-        # The original times out on almost every test string (they are the
-        # strings it should match), so no rewrite can be vouched for.
-        # Few samples, so that the original's timeouts (0.1 s each) fit in the deadline.
+    def test_the_russ_cox_case_gets_no_rewrite_at_all(self):
+        # Each a? may hand its a on to a{25}, so the atomic rule leaves it
+        # alone and no other rule applies. (A rewrite of a pattern that times
+        # out on its own test strings: SuggestTest.test_too_slow_an_original...)
         found = search(RUSS_COX, 0, "fullmatch", [pump("a", "a" * 25, "!")], samples=30,
                        attack_chars=52)
-        self.assertIsNotNone(found.fix)
-        self.assertFalse(found.fix.verified, found.fix.how)
-        too_little_evidence = "gave no answer" in found.fix.how
-        self.assertTrue(too_little_evidence or found.fix.counterexample is not None, found.fix.how)
+        self.assertIsNone(found.fix)
 
     def test_whole_check_of_the_russ_cox_case_is_bounded(self):
         # The point is "bounded", not a speed: before the fix search had limits
@@ -611,6 +641,34 @@ class MeasuredGrowthTest(unittest.TestCase):
 
     def test_runs_under_the_noise_floor_give_no_degree(self):
         self.assertIn("too fast to fit a growth", self.residual_text(0.0004))
+
+
+class SweptResidualTest(unittest.TestCase):
+    """A residual is called safe only after the measured sweep finds nothing."""
+
+    # Fuzz case 3274: called safe, yet re.search on "ab" * 10,000 ran past 2 s.
+    PAIRS = r"(?<![ab])[ab]*((?:ab){1,6}){0,6}!"
+
+    def residual(self, rewrite, swept_only=False):
+        with ChildMatcher() as child:
+            verifier = Verifier(rewrite, 0, "search", (pump("", "ab", ""),), 50, 0, 50, child)
+            if swept_only:
+                return verifier._swept_residual(rewrite, 50_000)
+            return verifier.residual(rewrite)
+
+    def test_a_slow_rewrite_is_not_called_safe(self):
+        residual = self.residual(self.PAIRS)
+        self.assertNotEqual(residual.text, "safe")
+        self.assertGreater(residual.seconds, RESIDUAL_FLOOR_S)
+
+    def test_the_sweep_alone_finds_it_where_the_analysis_does_not(self):
+        # The analysis has since learnt this case, so the sweep is asked directly.
+        residual = self.residual(self.PAIRS, swept_only=True)
+        self.assertIn("measured sweep", residual.text)
+        self.assertGreaterEqual(residual.degree, 1)
+
+    def test_a_linear_rewrite_stays_safe(self):
+        self.assertEqual(self.residual(r"^[a-c]+!$").text, "safe")
 
 
 class AttackStringTest(unittest.TestCase):
@@ -828,7 +886,7 @@ class SuggestTest(unittest.TestCase):
         self.assertIsNone(fix)
 
     def test_same_seed_same_answer(self):
-        arguments = (r"^(\w+\s?)*\s$", 0, "fullmatch", [pump("", "a", "!")])
+        arguments = (r"^(.*a){3}$", 0, "match", [pump("", "a", "!")])
         first, second = (suggest(*arguments, samples=500, seed=4) for _ in range(2))
         # Everything but the timing, which is measured afresh each time.
         self.assertEqual((first.pattern, first.how, first.agreed, first.disagreed),

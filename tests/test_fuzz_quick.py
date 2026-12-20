@@ -1,4 +1,5 @@
-"""A seeded ten-second slice of the differential fuzzer (bench/fuzz.py).
+"""A seeded slice of the differential fuzzer (bench/fuzz.py), and every broken
+promise it has found.
 
 The full fuzz runs thousands of generated regexes in parallel and writes
 bench/fuzz.json; this slice keeps its core promises in the normal suite:
@@ -7,6 +8,8 @@ pattern gets the same Result under another hash seed, and a fix called
 verified still agrees with the original on strings its own verifier never
 saw. The oracles themselves are tested first, on cases with a known answer,
 so that a silent slice means the promises hold, not that the checks are dead.
+FoundByFuzzingTest, last, runs the default check (with its measured sweep
+and proof) on each pattern the fuzz broke, which takes most of the time.
 """
 import json
 import os
@@ -40,6 +43,8 @@ GENERATED = 150
 FIX_ATTEMPTS = 3
 FIXER_SAMPLES = 3_000
 QUICK_SAMPLE = 5_000
+# The proof budget of FoundByFuzzingTest's checks (the default is 1 s).
+REGRESSION_BUDGET_S = 0.25
 
 
 class OracleTest(unittest.TestCase):
@@ -172,11 +177,25 @@ class FoundByFuzzingTest(unittest.TestCase):
     """Broken promises the full fuzz found (bench/fuzz.json), or judges found in
     shapes the fuzz now generates on purpose, kept as tests until the analysis
     or the fixer is corrected. Times are CPython 3.12.3 on the E2B sandbox,
-    each run in a fresh interpreter by bench.measure."""
+    each run in a fresh interpreter by bench.measure.
+
+    A pattern's SAFE is asserted on the default check, which measures a
+    sweep of attacks before a SAFE stands: that is what hangproof promises.
+    A rewrite's residual "safe" comes from the static analysis alone, so it
+    is asserted on check(prove=False)."""
 
     def assertNotSafe(self, pattern, flags, mode):
-        result = check(pattern, flags, mode, prove=False, fix=False)
+        """The default check, sweep included, does not call pattern SAFE.
+
+        A quarter-second budget keeps each proof short: the promise tested
+        is "not SAFE" (CAN_HANG or HANGS_PROVEN), not a one-second hang.
+        """
+        result = check(pattern, flags, mode, fix=False, budget_s=REGRESSION_BUDGET_S)
         self.assertNotEqual(result.verdict, Verdict.SAFE, f"{pattern!r} under re.{mode}")
+
+    def assertResidualNotSafe(self, rewrite, flags, mode):
+        result = check(rewrite, flags, mode, prove=False, fix=False)
+        self.assertNotEqual(result.verdict, Verdict.SAFE, f"rewrite {rewrite!r} under re.{mode}")
 
     def assertVerifiedFixAgreesOn(self, pattern, flags, mode, text):
         """If check() calls its rewrite verified, the rewrite answers text as the original does."""
@@ -217,7 +236,7 @@ class FoundByFuzzingTest(unittest.TestCase):
         # residual "safe", yet re.search on "b" + "\n" * n + "a" takes 0.124 s
         # at 10,000 and 0.545 s at 20,000 (x4.4): (?>\s{2,}) reads the whole
         # newline run at every start before \B fails.
-        self.assertNotSafe(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search")
+        self.assertResidualNotSafe(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search")
 
     def test_an_atomic_repeat_inside_a_lookahead_is_not_called_equivalent(self):
         # Fuzz case 312: the atomic group stops the lookahead's repeat from
@@ -249,8 +268,8 @@ class FoundByFuzzingTest(unittest.TestCase):
         # Fuzz case 2712: the fix's residual is "safe", yet re.match on
         # "b" + "a" * n + "b" takes 0.091 s at 10,000 and 0.386 s at 20,000
         # (x4.2): each round of (?>a(?=a[a-c]+b))+ reads to the end of the run.
-        self.assertNotSafe(r"b(?:(?<!b)\d{0,2}(?:\b(?:a*?|a)[ab]{1,3}c+)*|a(?>a(?=a[a-c]+b))+)",
-                           0, "match")
+        self.assertResidualNotSafe(r"b(?:(?<!b)\d{0,2}(?:\b(?:a*?|a)[ab]{1,3}c+)*|a(?>a(?=a[a-c]+b))+)",
+                                   0, "match")
 
     def test_an_atomic_lazy_optional_is_not_called_equivalent(self):
         # Fuzz case 1105: (?:\dc??){0,2} -> (?>\dc??){0,2} commits to the
@@ -275,9 +294,9 @@ class FoundByFuzzingTest(unittest.TestCase):
         # word boundary the list is walked to the end before the terminator
         # fails. 0.85 s at 10,000 characters and 3.72 s at 20,000 for
         # \b(\w+\s+)*\w+\.; the other separators and the lookbehind guard
-        # take 0.60-0.77 s and 2.4-3.1 s.
-        for pattern in (r"\b(\w+\s+)*\w+\.", r"\b(\w+,)*\w+\.", r"\b(\w+-)*\w+\.",
-                        r"\b(\w+:)*\w+\.", r"(?<!\w)(\w+\s+)*\w+\."):
+        # take 0.60-0.77 s and 2.4-3.1 s. "-" and ":" as separators behave as
+        # "," does (0.60 and 0.70 s at 10,000), so the comma stands for them.
+        for pattern in (r"\b(\w+\s+)*\w+\.", r"\b(\w+,)*\w+\.", r"(?<!\w)(\w+\s+)*\w+\."):
             with self.subTest(pattern=pattern):
                 self.assertNotSafe(pattern, 0, "search")
 
@@ -289,6 +308,64 @@ class FoundByFuzzingTest(unittest.TestCase):
         # (\w{1,6}){1,6}@ already runs past 4 s at 10,000.
         self.assertNotSafe(r"(a{1,5}){1,5}b", 0, "search")
         self.assertNotSafe(r"(\w{1,6}){1,6}@", 0, "search")
+
+    def test_word_lists_of_class_words_still_rescan_at_every_word(self):
+        # Fuzz run on HEAD f82a304, static verdicts. Case 1069: re.search on
+        # "a," * 10,000 ran past 2 s. Case 1114, a word list inside a
+        # lookahead: re.search on "0" * 20,000 took 1.72 s.
+        self.assertNotSafe(r"(?<![a-c])(?:[a-c]+-)*[a-c]+:a?|(?>bc){0,2}(?<![a-c])(?:[ab]+,)+[ab]+-",
+                           0, "search")
+        self.assertNotSafe(r"(?=(?:bb)(?<![a-c])(\w*\s*){1,3}\w*-\d|(?!(a+)|\d{2,}^)a{2}?[a-c])",
+                           0, "search")
+
+    def test_nested_bounded_repeats_of_pairs_and_under_match_still_blow_up(self):
+        # Same run. Case 1254: re.search on "ab" * 10,000 ran past 2 s.
+        # Case 1477 (MULTILINE, fullmatch) and case 1598 (match): "a" * 20,000
+        # ran past 2 s.
+        self.assertNotSafe(r"((?:ab){0,5}){2,6}a\A((?:ab){1,2}){2,6}c", 0, "search")
+        self.assertNotSafe(r".{2,}(?:a{1,6}){2,5}!a{1,3}|(?<!b)(?:a{1,4}){1,2}c", re.M, "fullmatch")
+        self.assertNotSafe(r"(?>[a-c]{2,}(.{1,5}){0,6}!(?>^(\w+ )+\w+|a|c)|^([ab]+\s+){1,3}[ab]+,a"
+                           r"|(?:(?:ab){2,2}){0,4}!((?:ab){0,5}){0,5}b)c{0,2}", 0, "match")
+
+    def test_a_nested_bounded_repeat_after_a_possessive_run_grows_quadratically(self):
+        # Same run, case 2288 (DOTALL): re.search on "c" * n + "a" took
+        # 0.030 s at 10,000 characters and 0.121 s at 20,000 (x4.0).
+        self.assertNotSafe(r"(?:c)*+\A(\w{0,6}){1,5}a", re.S, "search")
+
+    def test_an_atomic_word_list_loop_is_not_called_equivalent(self):
+        # Same run, case 545: the rewrite makes each round of (\w*[ ,]+)*
+        # atomic; on "ab  ,ccc!a.0ba" re.match gives the original regs
+        # ((0, 5), (0, 4), (5, 8)) and the rewrite no match.
+        self.assertVerifiedFixAgreesOn(r"(?<![a-c])(\w*[ ,]+)*\w*,(?=(\w{1,4}){1,3}!a)", 0, "match",
+                                       "ab  ,ccc!a.0ba")
+
+    def test_a_rewrite_called_safe_does_not_hang_on_pairs(self):
+        # Same run, case 3274: the fix's residual is "safe", yet re.search on
+        # "ab" * 10,000 runs past 2 s on the rewrite.
+        self.assertResidualNotSafe(r"[a-c]bc|b{1,3}c{2,}c|(?<![ab])[ab]*((?:ab){1,6}){0,6}!", 0,
+                                   "search")
+
+    def test_static_misses_the_sweep_also_calls_safe(self):
+        # Fuzz run on HEAD f82a304 (--no-fixes, 3,500 patterns): 19 static
+        # SAFEs hung; the default check's sweep proved 13 of them and still
+        # called these SAFE. Times are the generic attack that hung:
+        # case 1890 re.search on "a-" * 10,000 past 2 s; 2362 re.fullmatch on
+        # "ab" * 49,999 + "!" 1.08 s; 2699 re.search on "ab" * 49,999 + "!"
+        # 1.56 s; 2758 re.search on "a" + " " * 19,999 past 2 s; 3084 (ASCII)
+        # re.match on "b" + "a" * 19,999 past 2 s. Case 1069 is in
+        # test_word_lists_of_class_words_still_rescan_at_every_word.
+        cases = (
+            (r"\b(?:(?>(?<![a-c])(?:\w+-)*\w+\.)\A)"
+             r"|(\A)(?>$(?:[^a]{0,2}\b^|(\w){2}\s*|\Zb)(?>b)a|bb).{2,}+", 0, "search"),
+            (r"(\W?(?:(?=ac)|\s)\Z|.+((?:ab){0,3}){1,5}b)(?:\A){2}", 0, "fullmatch"),
+            (r"c(\d{1,6}){0,4}\.|(?:(?:ab){1,3}){2,6}b", 0, "search"),
+            (r"\b(\w*\W+){1,3}\w*(a{1,5}){2,3}\.\s", 0, "search"),
+            (r"b{1,3}(?:$((?<=a)(?:[ab]{0,3}){2,2}a)++|[ab](?=a(?>b*+[ab]a+)?)|a+?b{2,}?$)*c{0,2}?\Z"
+             r"|c", re.A, "match"),
+        )
+        for pattern, flags, mode in cases:
+            with self.subTest(pattern=pattern):
+                self.assertNotSafe(pattern, flags, mode)
 
 
 def _fingerprints_in_child(cases, hash_seed: str) -> list[str]:

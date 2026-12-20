@@ -13,7 +13,9 @@ process (prove.ChildMatcher) so that a runaway match can be killed:
   not automatically a drop-in for findall or sub;
 * what a fresh static analysis still finds in the rewrite (its residual) is
   timed at a length where it is not noise, so a rewrite that only defuses the
-  measured attack never reads as linear, and rewrites can be ranked.
+  measured attack never reads as linear, and rewrites can be ranked; when
+  the analysis finds nothing, the measured sweep's generic attacks must
+  find nothing either before the residual reads "safe".
 """
 from __future__ import annotations
 
@@ -21,8 +23,9 @@ import math
 import re
 import time
 from dataclasses import dataclass, replace
+from functools import partial
 
-from .. import ambiguity
+from .. import ambiguity, sweep
 from ..generate import sample
 from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
 from ..prove import ChildMatcher, MatchRun
@@ -270,25 +273,45 @@ class Verifier:
         analysis = ambiguity.analyse(candidate, self._flags, self._mode, time_cap_s=time_cap)
         self._check_time()
         chars = max(self._attack_chars, RESIDUAL_ATTACK_CHARS)
-        if not analysis.pumps:
-            if not analysis.unsupported:
-                return Residual("safe", 0.0, 0)
-            # No static finding to time, so the original's own attacks are
-            # timed at the same length: still a measurement rewrites can be ranked by.
-            seconds = self._slowest(candidate, self._pumps, chars)
-            text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
-                    f"attack measured {_measured(seconds, chars)}")
-            return Residual(text, seconds, math.inf)
-        timed = [(self._best_time(candidate, self._attack(pump, chars)), pump)
-                 for pump in analysis.pumps]
-        seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
-        if slowest_pump.kind == FINITE:
+        if analysis.pumps:
+            timed = [(self._best_time(candidate, self._attack(pump, chars)), pump)
+                     for pump in analysis.pumps]
+            seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
+            found, degree = _static_label(analysis.pumps[0])
+            return self._timed_residual(candidate, found, degree, slowest_pump, seconds, chars)
+        if not analysis.unsupported:
+            return self._swept_residual(candidate, chars)
+        # No static finding to time, so the original's own attacks are
+        # timed at the same length: still a measurement rewrites can be ranked by.
+        seconds = self._slowest(candidate, self._pumps, chars)
+        text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
+                f"attack measured {_measured(seconds, chars)}")
+        return Residual(text, seconds, math.inf)
+
+    def _swept_residual(self, candidate: str, chars: int) -> Residual:
+        """The analysis found nothing; "safe" stands only if the measured
+        sweep's generic attacks find nothing either, since the analysis has
+        blind spots (a fuzzed rewrite it called safe ran "ab" * 10,000 past 2 s)."""
+        run_batch = partial(self._run, candidate, cpu_limit_s=sweep.SCREEN_CPU_S,
+                            stop_at_timeout=True)
+        pump = sweep.screen(candidate, self._flags, run_batch).pump
+        if pump is None:
+            return Residual("safe", 0.0, 0)
+        seconds = self._best_time(candidate, self._attack(pump, chars))
+        _, degree = _static_label(pump)
+        return self._timed_residual(candidate, f"nothing; {pump.where}", degree, pump, seconds,
+                                    chars)
+
+    def _timed_residual(self, candidate: str, found: str, degree: float, pump: Pump,
+                        seconds: float, chars: int) -> Residual:
+        """The residual of a pump timed at chars: its growth measured where
+        it can be, which then outranks the degree the finding allows."""
+        if pump.kind == FINITE:
             # A fixed input has no length to vary, so no growth can be measured.
-            growth, shown_chars = None, len(self._attack(slowest_pump, chars))
+            growth, shown_chars = None, len(self._attack(pump, chars))
         else:
-            growth = self._measured_growth(candidate, slowest_pump, chars, seconds)
+            growth = self._measured_growth(candidate, pump, chars, seconds)
             shown_chars = chars
-        found, degree = _static_label(analysis.pumps[0])
         if growth is not None:
             degree = growth   # what the real engine did outranks what the analysis allows
         return Residual(describe_residual(found, seconds, shown_chars, growth), seconds, degree)

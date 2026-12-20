@@ -49,12 +49,13 @@ FAILURE_CHECK_PUMPS = 40
 FINITE_RUNS = 2 ** 22
 MAX_FINITE_LENGTH = 200
 # Under re.search the same parses come back at every start (see
-# _per_start_blowup): from this many runs per start, an input of a fixed
+# _per_character_blowup): from this many runs per start, an input of a fixed
 # length passes SCAN_ATTACK_RUNS runs, about a second of CPython's matcher
 # (18 ns a run, measured on (a{1,5}){1,5}b), within MAX_SCAN_ATTACK_LENGTH.
 MIN_RUNS_PER_START = 2 ** 10
 SCAN_ATTACK_RUNS = 2 ** 26
 MAX_SCAN_ATTACK_LENGTH = 100_000
+MAX_PAIR_UNITS = 16        # two-character units tried for a per-character blow-up
 GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
 # Pumps re.search may start inside and still count as idle (see idle_scan_spellings):
 # a fixed number of starts costs a fixed factor, not one that grows with n.
@@ -392,7 +393,7 @@ class AttackBuilder:
         their a). A suffix that makes it fail is added when one exists."""
         shortest = self.automaton.min_width
         length = min(MAX_FINITE_LENGTH, max(len(self.automaton.positions) + 1, shortest))
-        best, busy = None, []
+        best = None
         for ch in self.readable:
             # runs that reach a position where the match may end stop there:
             # ((?:a|b)* x 40 matches at once, however many parses it has)
@@ -400,10 +401,8 @@ class AttackBuilder:
             needed = max(work.read, shortest)
             if work.total >= FINITE_RUNS and (best is None or needed < len(best)):
                 best = ch * needed
-            if work.total >= MIN_RUNS_PER_START:
-                busy.append(ch)
         if best is None:
-            return self._per_start_blowup(view, busy, length)
+            return self._per_character_blowup(view, length)
         where = "the pattern itself: no loop, but its parses multiply with its size"
         self.notes.add(f"{len(best)} characters already give the matcher over {FINITE_RUNS:,} "
                        f"ways to try: the work grows with the pattern, not with the input")
@@ -411,44 +410,68 @@ class AttackBuilder:
         # confirmed by the run count itself, whether or not the attack fails
         return Confirmed(Pump(FINITE, None, attack.prefix, "", attack.suffix, where), True, START)
 
-    def _per_start_blowup(self, view: View, candidates: list[str],
-                          window: int) -> Confirmed | None:
-        r"""Under re.search, a fixed number of parses at every start.
+    def _per_character_blowup(self, view: View, window: int) -> Confirmed | None:
+        r"""A fixed number of parses retried at every character of the input.
 
         (a{1,5}){1,5}b has no loop, but on "a" * n each start splits the next
         25 a's in 3,905 ways before failing, and re.search tries all n
         starts. The time grows linearly with n, but thousands of times over:
         100,000 a's take 7 s in CPython (doubling n doubles it, measured), so
         no degree is claimed: it is a FINITE finding whose attack is sized
-        to SCAN_ATTACK_RUNS runs. The runs per start are measured as the runs
-        a second window of the same characters adds, per character, with
-        every assertion evaluated: behind \b only the first start works, so
-        \b(a{1,5}){1,5}\b on "a" * n stays cheap and is not flagged.
-        Only characters whose first window already passed
-        MIN_RUNS_PER_START runs are measured again."""
-        if self.automaton.search_scan is None or view.scope != TOP_SCOPE:
+        to SCAN_ATTACK_RUNS runs. A loop in front does what the search scan
+        does: under fullmatch, .{2,}(?:a{1,6}){2,5}! gives back one character
+        at a time and retries the bounded repeats after each.
+
+        The runs per character are measured as the runs a second window of
+        the same unit adds, per character, with every assertion evaluated:
+        behind \b only the first start works, so \b(a{1,5}){1,5}\b on
+        "a" * n stays cheap and is not flagged. Units are single characters
+        and the pairs of characters the automaton reads in a row, since
+        ((?:ab){0,5}){2,6} only blows up on "ab" * n."""
+        if view.scope != TOP_SCOPE:
             return None
         best = None
-        for ch in candidates:
-            first = self._work(view, START, "", ch * window, live_only=True).total
-            both = self._work(view, START, "", ch * (2 * window), live_only=True).total
-            per_start = (both - first) // window
-            if per_start >= MIN_RUNS_PER_START and (best is None or per_start > best[1]):
-                best = (ch, per_start)
+        for unit in self._units():
+            repeats = -(-window // len(unit))
+            first = self._work(view, START, "", unit * repeats, live_only=True).total
+            if first < MIN_RUNS_PER_START:
+                continue
+            both = self._work(view, START, "", unit * (2 * repeats), live_only=True).total
+            per_char = (both - first) // (repeats * len(unit))
+            if per_char >= MIN_RUNS_PER_START and (best is None or per_char > best[1]):
+                best = (unit, per_char)
         if best is None:
             return None
-        ch, per_start = best
-        length = min(MAX_SCAN_ATTACK_LENGTH, -(-SCAN_ATTACK_RUNS // per_start))
-        self.notes.add(f"re.search tries every start, and each start on {ch!r} * n has about "
-                       f"{per_start:,} ways to try: the work grows linearly with the input, but "
-                       f"{per_start:,} times over ({length:,} characters give about "
-                       f"{length * per_start:,} runs)")
+        unit, per_char = best
+        length = min(MAX_SCAN_ATTACK_LENGTH, -(-SCAN_ATTACK_RUNS // per_char))
+        self.notes.add(f"every character of {unit!r} * n makes the matcher retry about "
+                       f"{per_char:,} ways: the work grows linearly with the input, but "
+                       f"{per_char:,} times over ({length:,} characters give about "
+                       f"{length * per_char:,} runs)")
         # the ending is chosen on a short stand-in: simulating the whole attack costs as much
-        sample = ch * (2 * window)
+        sample = unit * (2 * -(-window // len(unit)))
         attack = self._failing_attack(view, START, sample, "")
         ending = attack.suffix if attack and attack.prefix == sample else self._plain_ending()
-        where = "every start position of re.search: no loop, but each start has many parses"
-        return Confirmed(Pump(FINITE, None, ch * length, "", ending, where), True, START)
+        where = "every character of the input: no pump, but each retry has many parses"
+        prefix = unit * -(-length // len(unit))
+        return Confirmed(Pump(FINITE, None, prefix, "", ending, where), True, START)
+
+    def _units(self) -> list[str]:
+        """Single characters, then pairs the automaton reads one after the
+        other (one per pair of position classes, at most MAX_PAIR_UNITS)."""
+        units = list(self.readable)
+        positions = self.automaton.positions
+        skip = {START, self.automaton.search_scan}
+        for x, targets in enumerate(self.automaton.edges):
+            if x in skip:
+                continue
+            for y in targets:
+                if y in skip or len(units) >= len(self.readable) + MAX_PAIR_UNITS:
+                    continue
+                pair = self.automaton.char(positions[x].mask) + self.automaton.char(positions[y].mask)
+                if pair[0] != pair[1] and pair not in units:
+                    units.append(pair)
+        return units
 
     def slow_attack(self, view: View, position: int, pump: Pump) -> Pump:
         """The unconfirmed pump with the ending most likely to keep the matcher
@@ -583,7 +606,24 @@ class AttackBuilder:
         # log2 of each count, not of their quotient: an exponential count can
         # pass what a float holds (math.log2 takes integers of any size)
         ratio = math.log2(large.total) - math.log2(small.total) if small.total else 0.0
+        if ratio < SUPERLINEAR:
+            ratio = max(ratio, self._growth_past_a_constant(view, position, prefix, word,
+                                                            commit, small.total, large.total))
         return Growth(ratio, large.reached)
+
+    def _growth_past_a_constant(self, view: View, position: int, prefix: str, word: str,
+                                commit: bool, small: int, large: int) -> float:
+        r"""A second look before a pump is dropped as linear: the growth of what
+        each doubling adds, so that a large fixed amount of work cancels out.
+        In (?:c)*+\A(\w{0,6}){1,5}a the start before the c's splits them in
+        thousands of ways, and at 32 and 64 pumps that one start hides the
+        quadratic part (each later start reads the rest of the c's before \A
+        fails), which shows once the counts at 64 and 128 are compared too."""
+        larger = self._work(view, position, prefix, prefix + word * (4 * GROWTH_PUMPS),
+                            commit).total
+        if large <= small or larger <= large:
+            return 0.0
+        return math.log2(larger - large) - math.log2(large - small)
 
     def _work(self, view: View, position: int, prefix: str, subject: str,
               commit: bool = False, stop_at: int | None = None,
