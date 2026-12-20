@@ -43,7 +43,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000229,
+     "seconds": 0.00017,
      "killed": false,
      "fast": true
     }
@@ -115,7 +115,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -145,9 +145,9 @@
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -173,7 +173,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 1.4e-05,
+     "seconds": 9e-06,
      "killed": false,
      "fast": true
     }
@@ -208,7 +208,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -249,7 +249,7 @@
     "verified": false,
     "residual": "static: exponential; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 3e-05,
+     "seconds": 2.8e-05,
      "killed": false,
      "fast": true
     }
@@ -299,9 +299,9 @@
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.3 (436 ms at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (304 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 9e-06,
      "killed": false,
      "fast": true
     }
@@ -333,7 +333,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 9.9e-05,
+     "seconds": 0.00015,
      "killed": false,
      "fast": true
     }
@@ -365,7 +365,7 @@
    "mode": "match",
    "original": "^([-/:,#%.'\"\\s!\\w]|\\w-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))*$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 86,
+   "attack_chars": 90,
    "published_patch": {
     "pattern": "^(  # consider a style attribute value as composed of:\n[/:,#%!.\\s\\w]    # a non-newline character\n|\\w-\\w           # 3 characters in the form \\w-\\w\n|'[\\s\\w]+'\\s*    # a single quoted string of [\\s\\w]+ with trailing space\n|\"[\\s\\w]+\"       # a double quoted string of [\\s\\w]+\n|\\([\\d,%\\.\\s]+\\) # a parenthesized string of one or more digits, commas, periods, percent signs, or whitespace e.g. from 'color: hsl(30,100%,50%)''\n)*$",
     "strings": 2673,
@@ -383,9 +383,9 @@
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: exponential; measured growth ~n^1.1 (5.21 ms at 50,000 chars)",
+    "residual": "static: exponential; its attack measured 4.07 ms at 50,000 chars, too fast to fit a growth",
     "on_attack": {
-     "seconds": 1.2e-05,
+     "seconds": 9e-06,
      "killed": false,
      "fast": true
     }
@@ -411,7 +411,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -437,7 +437,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000607,
+     "seconds": 0.000534,
      "killed": false,
      "fast": true
     }
@@ -472,7 +472,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000445,
+     "seconds": 0.000369,
      "killed": false,
      "fast": true
     }
@@ -484,7 +484,7 @@
    "mode": "match",
    "original": "^https:\\/\\/[0-9A-z.]+.[0-9A-z.]+.[a-z]+\\/.*\\.json$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 1546,
+   "attack_chars": 2058,
    "published_patch": {
     "pattern": "^https:\\/\\/[0-9A-Za-z]+(\\.[0-9A-Za-z]+)*\\/[0-9A-Za-z_\\/]*\\.json$",
     "strings": 2491,

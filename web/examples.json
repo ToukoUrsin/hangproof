@@ -23,57 +23,57 @@
     "curve": [
      [
       2,
-      9.578000117471674e-06
+      9.417999990546377e-06
      ],
      [
       3,
-      8.007999895198736e-06
+      7.127000117179705e-06
      ],
      [
       5,
-      7.418999985020491e-06
+      7.009000000834931e-06
      ],
      [
       9,
-      1.771200004441198e-05
+      1.419000000169035e-05
      ],
      [
       17,
-      5.3398999853015994e-05
+      4.2190999920421746e-05
      ],
      [
       33,
-      0.0003203109999958542
+      0.0002460680000240245
      ],
      [
       65,
-      0.0017384149998633802
+      0.0015952779999679478
      ],
      [
       129,
-      0.019665741000153503
+      0.01684456299994963
      ],
      [
       257,
-      0.30934446700007356
+      0.23468060300001525
      ],
      [
       513,
-      3.940997002999893
+      3.3223855230000936
      ]
     ],
     "proven": true,
-    "growth": "~n^3.8",
+    "growth": "~n^3.6",
     "stopped": false
    },
    "fix": {
     "pattern": "(?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)++\\)*+;?+((?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)*+.*=.*+)",
     "how": "adjacent repeats: .*.* -> .* (two repeats of one class match what one repeat of both counts does); search start: (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)+ -> (?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)+ -> (?:\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\\-|\\+)++ (what follows still matches from the end of the full run); possessive: \\)* -> \\)*+ (what follows still matches from the end of the full run); possessive: ;? -> ;?+ (what follows still matches from the end of the full run); possessive: (?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)* -> (?:\\s|\\-|\\~|!|\\{\\}|\\|\\||\\+)*+ (what follows still matches from the end of the full run); possessive: .* -> .*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
-    "attack_seconds_after": 2.519500000000563e-05,
+    "attack_seconds_after": 0.0,
     "agreed": 5973,
     "disagreed": 0,
     "counterexample": null,
-    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
     "verified_for": [
      "search",
      "match",
@@ -161,63 +161,67 @@
     "curve": [
      [
       3,
-      8.415999900535098e-06
+      6.985000027270871e-06
      ],
      [
       4,
-      6.155000164653757e-06
+      4.678999857787858e-06
      ],
      [
       6,
-      4.18000013269193e-06
+      3.6779999845748534e-06
      ],
      [
       10,
-      1.0223000117548509e-05
+      3.941999921153183e-06
      ],
      [
       18,
-      6.241999926714925e-06
+      5.36600009581889e-06
      ],
      [
       34,
-      1.0692000159906456e-05
+      9.448999890082632e-06
      ],
      [
       66,
-      2.8469999961089343e-05
+      2.205300006608013e-05
      ],
      [
       130,
-      8.77330001003429e-05
+      7.138099999792757e-05
      ],
      [
       258,
-      0.00032820600017657853
+      0.0002622469999096211
      ],
      [
       514,
-      0.001231693999898198
+      0.0010108859999036213
      ],
      [
       1026,
-      0.004888850000043021
+      0.004018768000150885
      ],
      [
       2050,
-      0.019439654000052542
+      0.015684192999970037
      ],
      [
       4098,
-      0.07223398200017073
+      0.0621794599999248
      ],
      [
       8194,
-      0.2942761619999601
+      0.2447176059999947
      ],
      [
       16386,
-      1.1770426220000445
+      0.9974100129998078
+     ],
+     [
+      32770,
+      3.996504391000144
      ]
     ],
     "proven": true,
@@ -227,7 +231,7 @@
    "fix": {
     "pattern": "^[\\s\\u200c]+|(?<![\\s\\u200c])[\\s\\u200c]+$",
     "how": "search start: [\\s\\u200c]+ -> (?<![\\s\\u200c])[\\s\\u200c]+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
-    "attack_seconds_after": 0.0006150190000000014,
+    "attack_seconds_after": 6.0179999999999956e-06,
     "agreed": 5000,
     "disagreed": 0,
     "counterexample": null,
@@ -277,95 +281,95 @@
     "curve": [
      [
       3,
-      8.859999979904387e-06
+      6.93199990564608e-06
      ],
      [
       4,
-      6.4450000536453445e-06
+      5.604000079983962e-06
      ],
      [
       5,
-      6.026999926689314e-06
+      5.785999974250444e-06
      ],
      [
       6,
-      7.593999953314778e-06
+      7.431999847540283e-06
      ],
      [
       7,
-      1.4750999980606139e-05
+      1.0559000202192692e-05
      ],
      [
       8,
-      2.0305999896663707e-05
+      1.5684000118199037e-05
      ],
      [
       9,
-      2.8635000035137637e-05
+      2.4822999876050744e-05
      ],
      [
       10,
-      4.6256000132416375e-05
+      3.983400006291049e-05
      ],
      [
       11,
-      8.360100014215277e-05
+      7.36280001092382e-05
      ],
      [
       12,
-      0.00019339200002832513
+      0.00014119700017545256
      ],
      [
       13,
-      0.0003079299999626528
+      0.0002704779999476159
      ],
      [
       14,
-      0.0006390930000179651
+      0.0005505000001448934
      ],
      [
       15,
-      0.0012657110000873217
+      0.0010726420000537473
      ],
      [
       16,
-      0.0025455170000441285
+      0.0021676170001683204
      ],
      [
       17,
-      0.005006124999908934
+      0.004292726000130642
      ],
      [
       18,
-      0.010066766999898391
+      0.009112082000001465
      ],
      [
       19,
-      0.020820105999973748
+      0.017069202999891786
      ],
      [
       20,
-      0.04071814300004917
+      0.03417709800010016
      ],
      [
       21,
-      0.08155956500013417
+      0.06764798700010033
      ],
      [
       22,
-      0.17192108499989445
+      0.13875871799996276
      ],
      [
       23,
-      0.3343987939999806
+      0.278967873000056
      ],
      [
       24,
-      0.6594884020000791
+      0.5595037490002142
      ],
      [
       25,
-      1.30833656599998
+      1.0921283590000712
      ]
     ],
     "proven": true,
@@ -375,7 +379,7 @@
    "fix": {
     "pattern": "^(?>(\\w+\\s?))*$",
     "how": "atomic group: (\\w+\\s?)* -> (?>(\\w+\\s?))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
-    "attack_seconds_after": 8.016999999999053e-06,
+    "attack_seconds_after": 6.251999999998259e-06,
     "agreed": 8000,
     "disagreed": 0,
     "counterexample": null,
@@ -398,6 +402,171 @@
     ],
     "shortfall": null
    },
+   "unsupported": [],
+   "notes": []
+  }
+ },
+ {
+  "label": "Python only: the Kelvin sign",
+  "source": "",
+  "measured_at": "20 Dec 2026, CPython 3.12.3",
+  "result": {
+   "pattern": "(?i)^(?:\\u212ab|kb)+$",
+   "flags": 0,
+   "mode": "match",
+   "verdict": "hangs-proven",
+   "pumps": [
+    {
+     "kind": "exponential",
+     "degree": null,
+     "prefix": "kb",
+     "pump": "kb",
+     "suffix": "!",
+     "where": "(?:Kb|kb)+"
+    }
+   ],
+   "proof": {
+    "call": "re.match",
+    "curve": [
+     [
+      5,
+      6.856000027255504e-06
+     ],
+     [
+      7,
+      5.39000006938295e-06
+     ],
+     [
+      9,
+      5.074999990029028e-06
+     ],
+     [
+      11,
+      5.906999831495341e-06
+     ],
+     [
+      13,
+      9.254999895347282e-06
+     ],
+     [
+      15,
+      1.4080000028116046e-05
+     ],
+     [
+      17,
+      2.1653999965565163e-05
+     ],
+     [
+      19,
+      4.018999993604666e-05
+     ],
+     [
+      21,
+      7.198200000857469e-05
+     ],
+     [
+      23,
+      0.00013403000002654153
+     ],
+     [
+      25,
+      0.00027725499990083335
+     ],
+     [
+      27,
+      0.0005276670001421735
+     ],
+     [
+      29,
+      0.001058062000083737
+     ],
+     [
+      31,
+      0.0021601079999982176
+     ],
+     [
+      33,
+      0.00433401700001923
+     ],
+     [
+      35,
+      0.008597896999845034
+     ],
+     [
+      37,
+      0.017028094000124838
+     ],
+     [
+      39,
+      0.039782793999847854
+     ],
+     [
+      41,
+      0.06954912500009414
+     ],
+     [
+      43,
+      0.14195685100003175
+     ],
+     [
+      45,
+      0.27684402499994576
+     ],
+     [
+      47,
+      0.5842521429999579
+     ],
+     [
+      49,
+      1.1317454469999575
+     ]
+    ],
+    "proven": true,
+    "growth": "x2.0 per +2 chars",
+    "stopped": false
+   },
+   "fix": {
+    "pattern": "(?i)^(?:kb)+$",
+    "how": "shadowed alternative: \\u212ab -> (dropped) (kb matches the same text)",
+    "attack_seconds_after": 5.207000000000128e-06,
+    "agreed": 5772,
+    "disagreed": 0,
+    "counterexample": null,
+    "residual": "safe",
+    "verified_for": [
+     "match",
+     "search",
+     "fullmatch",
+     "finditer",
+     "search_from"
+    ],
+    "steps": [
+     {
+      "rule": "shadowed alternative",
+      "before": "\\u212ab",
+      "after": "(dropped)",
+      "reason": "kb matches the same text",
+      "exact": true
+     }
+    ],
+    "shortfall": null
+   },
+   "unsupported": [],
+   "notes": []
+  }
+ },
+ {
+  "label": "Python only: (\\d|\\w)+ is safe",
+  "source": "",
+  "measured_at": "20 Dec 2026, CPython 3.12.3",
+  "result": {
+   "pattern": "^(\\d|\\w)+$",
+   "flags": 0,
+   "mode": "match",
+   "verdict": "safe",
+   "pumps": [],
+   "proof": null,
+   "fix": null,
    "unsupported": [],
    "notes": []
   }

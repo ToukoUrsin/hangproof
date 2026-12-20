@@ -31,7 +31,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0073,
+      "attack_seconds": 0.0077,
       "attack_hangs": false
      }
     },
@@ -107,7 +107,7 @@
       "status": "flagged",
       "detail": "exponential",
       "attack_chars": 100000,
-      "attack_seconds": 0.0065,
+      "attack_seconds": 0.0054,
       "attack_hangs": false
      }
     },
@@ -170,7 +170,7 @@
      "hangproof": {
       "status": "flagged",
       "detail": "exponential",
-      "attack_chars": 66,
+      "attack_chars": 67,
       "attack_seconds": 5.0,
       "attack_hangs": true
      },
@@ -210,7 +210,7 @@
      "hangproof": {
       "status": "flagged",
       "detail": "exponential",
-      "attack_chars": 66,
+      "attack_chars": 67,
       "attack_seconds": 5.0,
       "attack_hangs": true
      },
@@ -249,7 +249,7 @@
      "hangproof": {
       "status": "flagged",
       "detail": "exponential",
-      "attack_chars": 66,
+      "attack_chars": 67,
       "attack_seconds": 5.0,
       "attack_hangs": true
      },
@@ -366,7 +366,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 32769,
-      "attack_seconds": 1.6168,
+      "attack_seconds": 1.3304,
       "attack_hangs": true
      },
      "regexploit": {
@@ -442,7 +442,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16385,
-      "attack_seconds": 1.1817,
+      "attack_seconds": 1.0422,
       "attack_hangs": true
      },
      "regexploit": {
@@ -456,7 +456,7 @@
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 16386,
-      "attack_seconds": 1.2178,
+      "attack_seconds": 1.0188,
       "attack_hangs": true
      }
     },
@@ -540,6 +540,31 @@
     }
    },
    {
+    "id": "dd-trace-query-obfuscation-cve-2026-116693",
+    "dataset": "dev",
+    "lang": "js",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "clear, but another tool's attack hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "polynomial degree 2",
+      "attack_chars": 49153,
+      "attack_seconds": 4.0357,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "clear",
+      "detail": "safe (fuzz)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
     "id": "ddtrace-query-string-obfuscation-cve-2026-116588",
     "dataset": "dev",
     "lang": "python",
@@ -551,8 +576,8 @@
      "hangproof": {
       "status": "flagged",
       "detail": "polynomial degree 2",
-      "attack_chars": 16385,
-      "attack_seconds": 1.1833,
+      "attack_chars": 49153,
+      "attack_seconds": 3.9675,
       "attack_hangs": true
      },
      "recheck": {
@@ -577,7 +602,7 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 3075,
-      "attack_seconds": 1.6717,
+      "attack_seconds": 1.3937,
       "attack_hangs": true
      },
      "recheck": {
@@ -602,14 +627,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16389,
-      "attack_seconds": 2.3052,
+      "attack_seconds": 1.841,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 100000,
-      "attack_seconds": 0.0008,
+      "attack_seconds": 0.0007,
       "attack_hangs": false
      }
     }
@@ -627,14 +652,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 16398,
-      "attack_seconds": 2.2539,
+      "attack_seconds": 1.8061,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 100000,
-      "attack_seconds": 0.0003,
+      "attack_seconds": 0.0002,
       "attack_hangs": false
      }
     }
@@ -652,7 +677,7 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 57359,
-      "attack_seconds": 3.8237,
+      "attack_seconds": 3.2379,
       "attack_hangs": true
      },
      "recheck": {
@@ -677,14 +702,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 99999,
-      "attack_seconds": 0.9257,
+      "attack_seconds": 0.8067,
       "attack_hangs": false
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial (fuzz)",
       "attack_chars": 100000,
-      "attack_seconds": 1.861,
+      "attack_seconds": 1.5457,
       "attack_hangs": true
      }
     }
@@ -701,15 +726,15 @@
      "hangproof": {
       "status": "flagged",
       "detail": "polynomial degree 3",
-      "attack_chars": 1544,
-      "attack_seconds": 1.0753,
+      "attack_chars": 3080,
+      "attack_seconds": 5.0,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "3rd degree polynomial",
       "attack_chars": 100000,
-      "attack_seconds": 0.0023,
+      "attack_seconds": 0.0015,
       "attack_hangs": false
      }
     }
@@ -740,31 +765,6 @@
     }
    },
    {
-    "id": "sqlparse-cve-2023-30608",
-    "dataset": "dev",
-    "lang": "python",
-    "mode": "search",
-    "cpython_hangs": true,
-    "recheck_wrong": null,
-    "hangproof_wrong": "its own attack does not hang CPython",
-    "tools": {
-     "hangproof": {
-      "status": "flagged",
-      "detail": "exponential",
-      "attack_chars": 99999,
-      "attack_seconds": 0.0,
-      "attack_hangs": false
-     },
-     "recheck": {
-      "status": "flagged",
-      "detail": "exponential",
-      "attack_chars": 66,
-      "attack_seconds": 5.0,
-      "attack_hangs": true
-     }
-    }
-   },
-   {
     "id": "sshpk-sshkey-re2-cve-2018-3737",
     "dataset": "dev",
     "lang": "js",
@@ -777,14 +777,14 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1029,
-      "attack_seconds": 1.4798,
+      "attack_seconds": 1.2575,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "3rd degree polynomial",
       "attack_chars": 100000,
-      "attack_seconds": 0.0003,
+      "attack_seconds": 0.0002,
       "attack_hangs": false
      }
     }
@@ -827,7 +827,7 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1048,
-      "attack_seconds": 1.677,
+      "attack_seconds": 1.4026,
       "attack_hangs": true
      },
      "recheck": {
@@ -852,14 +852,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 99995,
-      "attack_seconds": 0.3666,
+      "attack_seconds": 0.3103,
       "attack_hangs": false
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 99994,
-      "attack_seconds": 0.3687,
+      "attack_seconds": 0.3117,
       "attack_hangs": false
      }
     }
@@ -877,14 +877,14 @@
       "status": "flagged",
       "detail": "polynomial degree 6",
       "attack_chars": 70,
-      "attack_seconds": 2.497,
+      "attack_seconds": 1.9617,
       "attack_hangs": true
      },
      "recheck": {
       "status": "flagged",
       "detail": "8th degree polynomial",
       "attack_chars": 99996,
-      "attack_seconds": 0.001,
+      "attack_seconds": 0.0008,
       "attack_hangs": false
      }
     }
@@ -902,7 +902,32 @@
       "status": "flagged",
       "detail": "polynomial degree 3",
       "attack_chars": 1032,
-      "attack_seconds": 1.672,
+      "attack_seconds": 1.3912,
+      "attack_hangs": true
+     },
+     "recheck": {
+      "status": "abstain",
+      "detail": "invalid: parsing failure (at 3)",
+      "attack_chars": null,
+      "attack_seconds": null,
+      "attack_hangs": null
+     }
+    }
+   },
+   {
+    "id": "giskard-url-regex",
+    "dataset": "heldout",
+    "lang": "python",
+    "mode": "search",
+    "cpython_hangs": true,
+    "recheck_wrong": "no verdict on a regex that hangs CPython",
+    "hangproof_wrong": null,
+    "tools": {
+     "hangproof": {
+      "status": "flagged",
+      "detail": "exponential",
+      "attack_chars": 40,
+      "attack_seconds": 5.0,
       "attack_hangs": true
      },
      "recheck": {
@@ -926,8 +951,8 @@
      "hangproof": {
       "status": "flagged",
       "detail": "polynomial degree 2",
-      "attack_chars": 16443,
-      "attack_seconds": 1.0742,
+      "attack_chars": 32827,
+      "attack_seconds": 3.7189,
       "attack_hangs": true
      },
      "recheck": {
@@ -977,14 +1002,14 @@
       "status": "flagged",
       "detail": "polynomial degree 2",
       "attack_chars": 99996,
-      "attack_seconds": 0.9993,
+      "attack_seconds": 0.764,
       "attack_hangs": false
      },
      "recheck": {
       "status": "flagged",
       "detail": "2nd degree polynomial",
       "attack_chars": 57344,
-      "attack_seconds": 2.1328,
+      "attack_seconds": 1.7679,
       "attack_hangs": true
      }
     }
@@ -1016,9 +1041,9 @@
    }
   ],
   "tally": {
-   "rows": 20,
-   "hangproof_right_recheck_wrong": 15,
-   "recheck_right_hangproof_wrong": 4,
+   "rows": 21,
+   "hangproof_right_recheck_wrong": 17,
+   "recheck_right_hangproof_wrong": 3,
    "both_wrong": 1
   }
  }
