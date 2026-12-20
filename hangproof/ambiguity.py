@@ -219,6 +219,14 @@ class _PumpFinder:
         self.attacks = AttackBuilder(automaton, mode, budget, self.views[TOP_SCOPE], self.notes)
 
     def run(self) -> None:
+        scan = self.automaton.search_scan
+        if not any(position.loops for x, position in enumerate(self.automaton.positions)
+                   if x != scan):
+            # No loop but the search scan, which needs one after it to make a
+            # chain, so no pump: the pair and chain searches could only spend
+            # the budget (a list of 3,000 keywords is 9,000 positions).
+            self._finite_blowup()
+            return
         pair_graphs = self._exponential_within_share(self.views)
         if any(p.kind == EXPONENTIAL for p in self.pumps):
             return   # nothing polynomial can be steeper than a confirmed exponential pump
@@ -394,19 +402,20 @@ class _PumpFinder:
         for chain, holding, word in candidates:
             if sum(found.fails for found in confirmed) >= MAX_CONFIRMED_CHAINS:
                 break
-            if self.attacks.scan_is_idle(loops[chain[0]], word):
-                chain = chain[1:]
+            idle = self.attacks.idle_scan_spellings(loops[chain[0]], word)
+            if idle and self.attacks.is_every_spelling(idle, word):
+                chain, idle = chain[1:], frozenset()
             # a loop no string can reach (a* behind a \b that a word character
             # before it never passes) cannot start the chain; the rest still can
             while len(chain) >= 2 and not self.attacks.reachable(view.scope,
                                                                  holding[chain[0], chain[1]]):
-                chain = chain[1:]
+                chain, idle = chain[1:], frozenset()
             if len(chain) < 2:
                 continue
             start = holding[chain[0], chain[1]]
             where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
             found = self.attacks.confirm(view, POLYNOMIAL, len(chain), start, word,
-                                         self._scoped(view, where))
+                                         self._scoped(view, where), idle)
             if found is not None:
                 confirmed.append(found)
         if confirmed:

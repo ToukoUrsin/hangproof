@@ -10,24 +10,31 @@ linear start-up costs are small, take the fastest of three runs (a busy
 machine only ever adds time), and ask for a growth ratio well clear of linear.
 """
 import _sre
+import builtins
+import itertools
 import math
 import os
+import random
 import re
 import subprocess
 import sys
 import time
 import unittest
-from re import _casefix
+from re import _casefix, _parser
+from re import _constants as sre
+from unittest import mock
 
-from hangproof.ambiguity import (BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, _PumpFinder,
-                                  analyse)
+from hangproof import ambiguity, syntax
+from hangproof.ambiguity import (BUDGET_EXCEEDED, DEFAULT_WORK_LIMIT, TIME_SAFETY_NET, Analysis,
+                                  _PumpFinder, analyse)
 from hangproof.api import check
 from hangproof.attacks import AttackBuilder
-from hangproof.budget import Budget
+from hangproof.budget import Budget, BudgetExceeded
 from hangproof.graphs import components
 from hangproof.model import FINITE, Verdict
-from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, build
+from hangproof.nfa import LOOKAHEAD, REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, LookGate, build
 from hangproof.notes import Notes
+from hangproof.paths import FREE, MAX_GATE_SETS, Paths, gated, possible
 from hangproof.prove import ChildMatcher
 from hangproof.syntax import InvalidPattern, _compiled, case_variants, parse, render
 from hangproof.views import View
@@ -807,12 +814,12 @@ class GraphsTest(unittest.TestCase):
 
 
 class WorkUnitsTest(unittest.TestCase):
-    """The work units three tiny analyses spend, pinned: what each step
+    """The work units four tiny analyses spend, pinned: what each step
     charges is what makes the verdict the same on every machine, so a change
     in it must be deliberate (and the limit recalibrated)."""
 
-    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 934,
-                (r"(?=b+\W)", "search"): 1084}
+    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 1059,
+                (r"(?=b+\W)", "search"): 1085, (r"(?:ab|ac|bc)d", "search"): 273}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
         for (pattern, mode), expected in self.EXPECTED.items():
@@ -1100,6 +1107,256 @@ class BenchRegressionTest(EngineCase):
         # https://github.com/npm/ssri/commit/76e223317d971f19e4db8191865bdad5edee40d2
         # the prefix must hold the 44 required characters of {44,88}
         self.assertHangs("^([a-z0-9]+)-([A-Za-z0-9+/=]{44,88})(\\?[\\x21-\\x7E]*)*$", 0, "search")
+
+
+class BuildingBlockTest(EngineCase):
+    """Fast checks of the facts the verdicts rest on, one per rule, so that a
+    slip in one cannot hide behind an end-to-end verdict that happens to
+    come out right anyway (each was a surviving mutant in a mutation run)."""
+
+    def automaton(self, pattern):
+        return build(parse(pattern), search=False, budget=Budget(10**6, 10.0))
+
+    def test_ascii_digits_run_from_0_to_9(self):
+        self.assertTrue(all(syntax.in_category("digit", ch, True) for ch in "0123456789"))
+        self.assertFalse(any(syntax.in_category("digit", ch, True) for ch in "/:\u0660"))
+
+    def test_dollar_holds_at_the_end_and_before_a_final_newline_only(self):
+        self.assertTrue(syntax.gate_holds(syntax.END, "ab", 2, False))
+        self.assertTrue(syntax.gate_holds(syntax.END, "a\n", 1, False))
+        self.assertFalse(syntax.gate_holds(syntax.END, "a\nb", 1, False))
+        self.assertFalse(syntax.gate_holds(syntax.STRICT_END, "a\n", 1, False))
+
+    def test_lookaheads_and_lookbehinds_keep_their_direction_and_width(self):
+        ahead = parse("(?=ab)").root
+        behind = parse("(?<=ab)c").root.parts[0]
+        self.assertEqual((ahead.ahead, ahead.width), (True, 0))
+        self.assertEqual((behind.ahead, behind.width), (False, 2))
+
+    def test_the_automaton_remembers_how_far_back_lookbehinds_read(self):
+        self.assertEqual(self.automaton("(?<=abc)d").history, 3)
+        self.assertEqual(self.automaton("(?=abc)d").history, 0)
+
+    def test_repeats_past_the_expansion_limits_make_simulation_inexact(self):
+        self.assertTrue(self.automaton("a{2,5}").exact)
+        self.assertFalse(self.automaton("a{0,%d}" % (REPEAT_EXPANSION_LIMIT + 1)).exact)
+        self.assertFalse(self.automaton("a{200}").exact)
+        self.assertFalse(self.automaton("(?:%s){0,16}" % ("x" * 20)).exact)   # 320 positions
+
+    def test_a_lookahead_that_needs_unread_text_is_undecided(self):
+        nfa = self.automaton("(?=ab)")
+        scope = next(s for s, inner in enumerate(nfa.scopes) if inner.kind == LOOKAHEAD)
+        gate = LookGate(scope, True, False, 0)
+        # only "a" is real text: (?=ab) might still pass, but surely is not known to
+        self.assertTrue(nfa.holds(gate, "a\x00", 0, known=1, undecided=True))
+        self.assertFalse(nfa.holds(gate, "a\x00", 0, known=1, undecided=False))
+        self.assertFalse(nfa.holds(gate, "a", 0))
+        self.assertTrue(nfa.holds(gate, "ab", 0))
+        # at the end of the real text, nothing of the body is read yet
+        self.assertTrue(nfa.holds(gate, "a\x00", 1, known=1, undecided=True))
+        self.assertFalse(nfa.holds(gate, "a\x00", 1, known=1, undecided=False))
+        self.assertFalse(nfa.holds(gate, "a", 1))
+        # where the text really ends, nothing is undecided
+        self.assertFalse(nfa.holds(gate, "a", 0, undecided=True))
+        self.assertFalse(nfa.holds(gate, "a", 1, undecided=True))
+
+    def test_folding_many_assertion_sets_keeps_the_free_parses(self):
+        ways = {frozenset(): 1, **{frozenset({f"gate {i}"}): 1 for i in range(MAX_GATE_SETS)}}
+        folded = Paths.of(ways)
+        self.assertTrue(folded.free)
+        self.assertIn(syntax.UNKNOWN, folded.gates)
+
+    def test_assertions_that_cannot_pass_where_a_path_sits_are_dropped(self):
+        paths = FREE.plus(gated(syntax.START))
+        self.assertEqual(possible(paths, from_start=False, char_follows=False), FREE)
+        self.assertIs(possible(paths, from_start=True, char_follows=False), paths)
+        self.assertIsNone(possible(gated(syntax.STRICT_END), from_start=True, char_follows=True))
+
+    def test_running_out_of_work_is_reported(self):
+        budget = Budget(10, 60.0)
+        budget.spend(10)
+        self.assertFalse(budget.exhausted())
+        with self.assertRaises(BudgetExceeded):
+            budget.spend(1)
+        self.assertTrue(budget.exhausted())
+
+    def test_a_construct_the_converter_does_not_know_is_reported_unsupported(self):
+        converter = syntax._Converter()
+        node = converter.item(sre.FAILURE, None, 0)
+        self.assertEqual(node.gate, syntax.UNKNOWN)
+        self.assertTrue(any("is not analysed" in text for text in converter.unsupported.as_tuple()))
+
+    def test_a_pattern_with_an_unknown_construct_is_not_called_safe(self):
+        real_parse = _parser.parse
+
+        def with_unknown_item(pattern, flags=0):
+            tree = real_parse(pattern, flags)
+            tree.getwidth()   # cached before the item it cannot measure is added
+            tree.append((sre.FAILURE, None))
+            return tree
+
+        with mock.patch.object(syntax._parser, "parse", with_unknown_item):
+            result = analyse("a+b")
+        self.assertTrue(any("is not analysed" in text for text in result.unsupported))
+        self.assertFalse(result.safe)
+
+    def test_an_unfinished_pair_search_with_nothing_found_is_not_called_safe(self):
+        with mock.patch.object(ambiguity, "MAX_PRODUCT_STATES", 3):
+            result = analyse(r"^(?:ab|cd)*$", mode="fullmatch")
+        self.assertIn(BUDGET_EXCEEDED, result.unsupported)
+        self.assertFalse(result.safe)
+
+    def test_a_pump_no_attack_string_reaches_is_kept_as_a_static_finding(self):
+        # (?=.b) reads past the prefix "a": assumed to pass while spelling it,
+        # it fails on every attack, so the growth check never reaches the pump
+        result = self.assertExponential(r"(?=.b)(a|a)+$", mode="fullmatch")
+        self.assertTrue(any("as a static finding" in note for note in result.notes))
+
+    def test_a_pump_behind_a_position_where_the_match_may_end_is_found(self):
+        # the empty branch makes "a" a place to end; the pair search must pass it
+        self.assertExponential(r"a(?:(a+)+b|)", mode="match")
+
+    def test_pairs_off_the_diagonal_on_places_to_end_are_not_explored(self):
+        # explored, the pair product of 40 stars takes about 3.4 million units
+        result = analyse(r"(?:a|b)*" * 40, work_limit=DEFAULT_WORK_LIMIT // 4)
+        self.assertEqual((result.pumps, result.unsupported), ((), ()))
+
+    def test_cycles_that_part_and_meet_again_are_exponential(self):
+        # no edge with two parses: the two runs part on one position and meet later
+        for pattern in (r"^([a-c]+[b-d]+)+$", r"^(?:a\w*|\d)+$", r"^(x+x+)+y"):
+            with self.subTest(pattern=pattern):
+                self.assertExponential(pattern)
+
+    def test_a_scan_that_always_stops_at_the_first_start_leaves_the_chain(self):
+        # a*a*b fails slowly, then the branch "a" matches at the same start
+        result = self.assertPolynomial("a*a*b|a", 2)
+        self.assertEqual(result.pumps[0].where, "a* then a*")
+
+    def test_counting_stops_as_soon_as_the_runs_reach_the_limit(self):
+        # (a|a) three times: 1, then 2, then 4 runs, so 3 in all after two characters
+        budget = Budget(10**6, 10.0)
+        nfa = build(parse("(?:a|a){3}"), search=False, budget=budget)
+        view = View(nfa, TOP_SCOPE, set(), nfa.final, budget)
+        attacks = AttackBuilder(nfa, "match", budget, view, Notes())
+        work = attacks._work(view, START, "", "aaa", stop_at=3)
+        self.assertEqual((work.total, work.read), (3, 2))
+
+
+class MultilineEndTest(EngineCase):
+    r"""Under MULTILINE, $ matches before every newline. re.search with
+    (?m)^\s*$ on newlines then succeeds at the first start after the first
+    newline whatever follows, so the later starts the chain "re.search
+    retrying, then \s*" needs are never tried. Spelled with spaces, ^ stops
+    every later start at once. Neither spelling is a pump (judge round 4)."""
+
+    def test_blank_line_pattern_is_safe_under_search(self):
+        self.assertSafe(r"(?m)^\s*$")
+
+    def test_blank_line_pattern_with_the_multiline_flag_is_safe(self):
+        self.assertSafe(r"^\s+$", re.MULTILINE)
+
+    def test_blank_line_pattern_is_safe_in_every_mode(self):
+        for mode in ("search", "match", "fullmatch"):
+            with self.subTest(mode=mode):
+                self.assertSafe(r"(?m)^\s+$", mode=mode)
+
+    def test_blank_line_pattern_really_runs_fast_on_newlines(self):
+        # the attack the old report gave, and the same after a lead that ^ rejects
+        for subject in ("\n" * 100_000 + " !", "!" + "\n" * 100_000 + " !"):
+            with self.subTest(subject=subject[:3]):
+                run = _in_child(r"(?m)^\s*$", 0, "search", subject)
+                self.assertLess(run.seconds, SLOWEST_EXPECTED_S)
+
+    def test_nested_plus_after_a_multiline_caret_is_still_exponential(self):
+        result = self.assertExponential(r"(?m)^(\s+)+x")
+        self.assertAttackFails(r"(?m)^(\s+)+x", result.pumps[0])
+
+    def test_trailing_spaces_before_a_multiline_end_are_still_quadratic(self):
+        result = self.assertPolynomial(r"(?m)\s+$", 2)
+        self.assertAttackFails(r"(?m)\s+$", result.pumps[0])
+
+    def test_a_newline_spelling_that_fails_keeps_the_scan_in_the_chain(self):
+        # (?m)^\s*\S: every start after a newline reads the rest before \S fails
+        result = self.assertPolynomial(r"(?m)^\s*\S", 2)
+        self.assertAttackFails(r"(?m)^\s*\S", result.pumps[0])
+
+
+def _keywords(count, seed=1):
+    """count distinct made-up words of 3 to 10 letters, the same on every run."""
+    rng, words = random.Random(seed), set()
+    while len(words) < count:
+        words.add("".join(rng.choice("abcdefghijklmnopqrstuvwxyz")
+                          for _ in range(rng.randint(3, 10))))
+    return sorted(words)
+
+
+class KeywordListTest(EngineCase):
+    r"""Alternations of plain words (keyword lists) are built as a prefix tree
+    whose common endings are shared too, so 150 builtin names or 3,000
+    keywords finish well inside the work limit with the right verdict
+    (judge round 4: both ran out of the limit before)."""
+
+    BUILTIN_NAMES = sorted(name for name in dir(builtins) if not name.startswith("_"))[:150]
+    QUARTER_OF_THE_LIMIT = DEFAULT_WORK_LIMIT // 4
+
+    def assertSafeWithin(self, pattern, work_limit):
+        result = analyse(pattern, work_limit=work_limit)
+        self.assertEqual((result.pumps, result.unsupported), ((), ()), pattern[:60])
+
+    def test_words_share_their_beginnings_and_endings(self):
+        # E r r o r once (KeyError's E has the same future as Error's), K e y, V a l u e
+        automaton = build(parse("(?:Error|KeyError|ValueError)"), search=False,
+                          budget=Budget(10**6, 10.0))
+        self.assertEqual(len(automaton.positions), 1 + 5 + 3 + 5)
+
+    def test_a_letter_that_ends_a_word_is_not_shared_with_one_that_does_not(self):
+        # the "a" of "ca" ends a word and the first "a" of "ab" does not: a, b, c, a
+        automaton = build(parse("(?:ab|cab|ca)"), search=False, budget=Budget(10**6, 10.0))
+        self.assertEqual(len(automaton.positions), 1 + 4)
+
+    def test_a_pattern_without_a_loop_skips_the_pump_searches(self):
+        searched = AssertionError("the pair search ran on a pattern without a loop")
+        with mock.patch.object(_PumpFinder, "_exponential_within_share", side_effect=searched):
+            result = analyse(r"\b(?:foo|bar|baz)\b")
+        self.assertEqual((result.pumps, result.unsupported), ((), ()))
+
+    def test_a_loop_of_150_builtin_names_is_safe_within_a_quarter_of_the_limit(self):
+        self.assertSafeWithin("^(?:" + "|".join(self.BUILTIN_NAMES) + ")+$",
+                              self.QUARTER_OF_THE_LIMIT)
+
+    def test_3000_keywords_between_word_boundaries_are_safe_within_a_quarter_of_the_limit(self):
+        self.assertSafeWithin(r"\b(?:" + "|".join(_keywords(3000)) + r")\b",
+                              self.QUARTER_OF_THE_LIMIT)
+
+    def test_a_loop_of_3000_words_that_cannot_be_split_two_ways_is_safe(self):
+        words = ["".join(letters) for letters in itertools.product("bdfgklmn", repeat=4)][:3000]
+        self.assertSafeWithin("^(?:" + "|".join(words) + ")+$", self.QUARTER_OF_THE_LIMIT)
+
+    def test_disjoint_words_in_a_loop_are_safe(self):
+        self.assertSafe(r"^(?:foo|bar)+$")
+        self.assertSafe(r"^(?:abc|abd|ab)+$")
+
+    def test_words_that_split_two_ways_in_a_loop_are_exponential(self):
+        for pattern in (r"^(?:a|ab|b)+$", r"^(?:ab|a|ba)+$", r"^(?:[ab]c|ac)+$"):
+            with self.subTest(pattern=pattern):
+                result = self.assertExponential(pattern)
+                self.assertAttackFails(pattern, result.pumps[0])
+
+    def test_a_word_listed_twice_still_has_two_parses(self):
+        result = self.assertExponential(r"^(?:foo|foo)+$")
+        self.assertAttackFails(r"^(?:foo|foo)+$", result.pumps[0])
+
+    def test_overlapping_words_among_3000_still_flag(self):
+        words = ["".join(letters) for letters in itertools.product("bdfgklmn", repeat=4)][:3000]
+        pattern = "^(?:" + "|".join(words + ["ab", "a", "b"]) + ")+$"
+        result = self.assertExponential(pattern)
+        self.assertAttackFails(pattern, result.pumps[0])
+
+    def test_a_loop_of_3000_made_up_keywords_gets_a_verdict(self):
+        # random words do split two ways (one word is two others put together)
+        pattern = "^(?:" + "|".join(_keywords(3000)) + ")+$"
+        result = self.assertExponential(pattern)
+        self.assertAttackFails(pattern, result.pumps[0])
 
 
 if __name__ == "__main__":

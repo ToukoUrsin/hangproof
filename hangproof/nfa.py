@@ -235,6 +235,28 @@ def _unrolled_size(node) -> int:
     return 0
 
 
+class _WordNode:
+    """A letter of the prefix tree of a word list (see _Builder._word_list)."""
+    __slots__ = ("text", "ends", "children")
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.ends = 0                            # words that end with this letter
+        self.children: dict[int, _WordNode] = {}  # next letters, by mask
+
+
+def _words(node: Alt) -> list[tuple[CharSet, ...]] | None:
+    """The options of an alternation as words of character sets, if every
+    option is a plain sequence of characters (keywords, say); else None."""
+    words = []
+    for option in node.options:
+        parts = option.parts if isinstance(option, Seq) else (option,)
+        if not all(isinstance(part, Char) for part in parts):
+            return None
+        words.append(tuple(part.charset for part in parts))
+    return words
+
+
 @dataclass
 class _Fragment:
     """Glushkov sets of a sub-pattern: positions that can come first and last
@@ -333,6 +355,9 @@ class _Builder:
         if isinstance(node, Seq):
             return self._sequence([self.fragment(part) for part in node.parts])
         if isinstance(node, Alt):
+            words = _words(node)
+            if words is not None:
+                return self._word_list(words)
             return self._alternation([self.fragment(option) for option in node.options])
         if isinstance(node, Group):
             return self.fragment(node.body)
@@ -350,6 +375,63 @@ class _Builder:
         if isinstance(node, Conditional):
             return self._conditional(node)
         raise TypeError(f"unexpected node {node!r}")
+
+    def _word_list(self, words: list[tuple[CharSet, ...]]) -> _Fragment:
+        """An alternation of words, one character set per letter, as the
+        smallest automaton with the same parses: words share the positions of
+        a common beginning (a prefix tree), and of a common ending (two letters
+        with the same character set, ending as many words and followed by the
+        same positions, are one position).
+
+        Why: keyword lists are common regexes, and as a flat alternation every
+        word gets positions of its own. After "A" every word that starts with
+        A is a run of its own, every word's last letter is a position of its
+        own, and the pair search grows with the square of the list (150
+        builtin names ran out of the work limit). Merging changes no count
+        the analysis relies on: a string still has one parse per word it
+        spells (a word listed twice, two), since merged positions have the
+        same future, and the order of the words only decides which parse the
+        matcher tries first, which no count depends on."""
+        roots, empty = {}, 0
+        for word in words:
+            if not word:
+                empty += 1
+                continue
+            level = roots
+            for charset in word:
+                node = level.setdefault(self._mask(charset), _WordNode(charset.text))
+                level = node.children
+            node.ends += 1
+        first, last = self._word_positions(roots)
+        return _Fragment(first, last, Paths.of({frozenset(): min(2, empty)}) if empty else None)
+
+    def _word_positions(self, roots: dict) -> tuple[dict[int, Paths], dict[int, Paths]]:
+        """Positions for the prefix tree below roots, children before parents
+        (walked without recursion: a word can be thousands of letters long),
+        one per distinct (character set, words ended, positions next)."""
+        scope = self.scope_stack[-1]
+        shared: dict[tuple, int] = {}
+        position_of: dict[int, int] = {}
+        last: dict[int, Paths] = {}
+        stack = [(mask, node, False) for mask, node in roots.items()]
+        while stack:
+            self.budget.check()
+            mask, node, children_done = stack.pop()
+            if not children_done:
+                stack.append((mask, node, True))
+                stack.extend((m, child, False) for m, child in node.children.items())
+                continue
+            following = frozenset(position_of[id(child)] for child in node.children.values())
+            ends = min(2, node.ends)
+            key = (mask, ends, following)
+            if key not in shared:
+                x = shared[key] = self._position(mask, node.text, tuple(self.loops))
+                for y in sorted(following):
+                    self._add_edge(x, y, scope, FREE)
+                if ends:
+                    last[x] = Paths.of({frozenset(): ends})
+            position_of[id(node)] = shared[key]
+        return {position_of[id(node)]: FREE for node in roots.values()}, last
 
     def _conditional(self, node: Conditional) -> _Fragment:
         """Both branches are allowed (a superset of what can match), and every

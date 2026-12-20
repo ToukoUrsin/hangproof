@@ -49,6 +49,9 @@ FAILURE_CHECK_PUMPS = 40
 FINITE_RUNS = 2 ** 22
 MAX_FINITE_LENGTH = 200
 GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
+# Pumps re.search may start inside and still count as idle (see idle_scan_spellings):
+# a fixed number of starts costs a fixed factor, not one that grows with n.
+IDLE_SCAN_PUMPS = 1
 SUPERLINEAR = 1.5          # log2 of the growth when n doubles: 1 is linear, 2 quadratic
 
 
@@ -120,7 +123,8 @@ class AttackBuilder:
         return list(chosen.values())
 
     def confirm(self, view: View, kind: str, degree: int | None, position: int,
-                 word: tuple[int, ...], where: str) -> Confirmed | None:
+                 word: tuple[int, ...], where: str,
+                 idle_scan: frozenset = frozenset()) -> Confirmed | None:
         """The candidate as a Pump, and whether its attack makes the match
         fail; None if it is dropped.
 
@@ -130,20 +134,25 @@ class AttackBuilder:
         prefix and suffix that make the match fail is preferred; the degree
         claimed is the smaller of the chain length and the measured growth.
         Without any assertion in the pattern counting runs would only repeat
-        the product search, so the growth check is skipped."""
+        the product search, so the growth check is skipped. Under the
+        spellings in idle_scan the chain's first loop, the search scan, adds
+        nothing (see idle_scan_spellings), so they claim one degree less."""
         prefix = self._prefix(view.scope, position)
         if prefix is None:
             return None
         unconfirmed, reached = None, False
         for spelling in self._spellings(word):
+            claimed = degree - 1 if spelling in idle_scan else degree
+            if kind == POLYNOMIAL and claimed < 2:
+                reached = True   # analysed, and the scan stops before the pumps matter
+                continue
             attack = self._failing_attack(view, position, prefix, spelling)
-            claimed = degree
             if self.automaton.assertions:
                 growth = self._growth(view, position, attack.prefix if attack else prefix,
                                       spelling)
                 reached = reached or growth.reached
                 if kind == POLYNOMIAL:
-                    claimed = min(degree, round(growth.log2_ratio))
+                    claimed = min(claimed, round(growth.log2_ratio))
                 if growth.log2_ratio < SUPERLINEAR or (kind == POLYNOMIAL and claimed < 2):
                     continue
             if attack is not None:
@@ -171,37 +180,44 @@ class AttackBuilder:
             return 0.0   # only atomic groups make the two counts differ
         return self._growth(view, position, pump.prefix, pump.pump, commit=True).log2_ratio
 
-    def scan_is_idle(self, component: frozenset, word: tuple[int, ...]) -> bool:
-        """Whether the search scan adds no degree to this chain.
+    def idle_scan_spellings(self, component: frozenset, word: tuple[int, ...]) -> frozenset:
+        r"""The spellings of word under which the search scan adds no degree
+        to this chain.
 
         re.search moves to the next start only when the current one fails, so
         the scan costs a factor n only if the starts inside the pumps are
         reached. They are not if, whatever comes before the pumps (every lead,
-        see _leads), however the pump is spelled and whatever follows it
-        (every ending, see _endings), the match succeeds at a start before
-        the pumps. Decided only when leads and endings are complete and
-        simulation is exact, since a simulated match must then be a real one.
+        see _leads) and whatever follows them (every ending, see _endings),
+        the match succeeds at a start before the pumps or inside the first
+        IDLE_SCAN_PUMPS of them: in (?m)^\s*$ spelled with newlines, after a
+        lead "!" the start after the first newline succeeds. Decided only
+        when leads and endings are complete and simulation is exact, since a
+        simulated match must then be a real one. Spellings are told apart
+        because assertions are: spelled with spaces, the same pump never
+        gets past ^ at a later start, which the growth check sees by itself.
         """
         if self.automaton.search_scan not in component or not self.automaton.exact:
-            return False
-        spellings = self._spellings(word)
-        # no lead first: it usually settles the question without the full list
-        if not all(self._first_start_wins(spelling, "") for spelling in spellings):
-            return False
-        leads, complete = self._leads()
-        if not complete or not all(self._first_start_wins(spelling, lead)
-                                   for spelling in spellings for lead in leads[1:]):
-            return False
-        self.notes.add(f"re.search succeeds before reaching {self.spell(word)!r} * n whatever "
-                       f"surrounds it, so trying later starts adds nothing")
-        return True
+            return frozenset()
+        idle = set()
+        for spelling in self._spellings(word):
+            # no lead first: it usually settles the question without the full list
+            if not self._first_start_wins(spelling, ""):
+                continue
+            leads, complete = self._leads()
+            if complete and all(self._first_start_wins(spelling, lead) for lead in leads[1:]):
+                idle.add(spelling)
+        return frozenset(idle)
+
+    def is_every_spelling(self, spellings: frozenset, word: tuple[int, ...]) -> bool:
+        """Are these all the spellings of word that are tried?"""
+        return spellings.issuperset(self._spellings(word))
 
     def _first_start_wins(self, spelling: str, lead: str) -> bool:
-        """Does every ending let the match succeed at a start inside lead (or
-        right after it), so that re.search never retries inside the pumps?"""
+        """Does every ending let the match succeed at a start inside lead or
+        the first pumps, so that re.search never retries further in?"""
         body = lead + spelling * FAILURE_CHECK_PUMPS
         alive = self._run(self.top_view, {START}, body + "\x00", 0, len(body), True,
-                          last_start=len(lead))
+                          last_start=len(lead) + len(spelling) * IDLE_SCAN_PUMPS)
         if alive is None:
             return True   # it succeeded within the pumps already
         if not all(self._succeeds_from(self.top_view, alive, body, ending)
@@ -418,7 +434,8 @@ class AttackBuilder:
         commit = any(scope.kind == ATOMIC for scope in self.automaton.scopes)
         def runs_per_success(ending):
             work = self._work(view, position, prefix, body + ending, commit)
-            return work.total / (1 + work.succeeded), -len(ending)
+            # in logarithms: counts of exponential pumps pass what a float holds
+            return math.log2(1 + work.total) - math.log2(1 + work.succeeded), -len(ending)
 
         return Attack(prefix, max(endings, key=runs_per_success))
 
@@ -515,7 +532,9 @@ class AttackBuilder:
         reached and whose count stays linear cannot hang it."""
         small = self._work(view, position, prefix, prefix + word * GROWTH_PUMPS, commit)
         large = self._work(view, position, prefix, prefix + word * (2 * GROWTH_PUMPS), commit)
-        ratio = math.log2(large.total / small.total) if small.total else 0.0
+        # log2 of each count, not of their quotient: an exponential count can
+        # pass what a float holds (math.log2 takes integers of any size)
+        ratio = math.log2(large.total) - math.log2(small.total) if small.total else 0.0
         return Growth(ratio, large.reached)
 
     def _work(self, view: View, position: int, prefix: str, subject: str,

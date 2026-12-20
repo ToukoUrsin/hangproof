@@ -208,9 +208,9 @@ hangproof/graphs.py on triples):
 
 Two loops linked by " ": a chain of length 2, so time ~n^2. On " " * n the matcher starts at
 each of the n positions, and each start reads the rest of the spaces before `$` fails.
-`_chain` finds the longest chain one word links. `AttackBuilder.scan_is_idle` checks that the
-search really reaches the later starts (it would not if the pattern always matched at the
-first one).
+`_chain` finds the longest chain one word links. `AttackBuilder.idle_scan_spellings` checks, spelling by
+spelling, that the search really reaches the later starts (it would not if the pattern always
+matched at the first one, or right after the first pump).
 
 ### Step 4: the attack and its growth
 
