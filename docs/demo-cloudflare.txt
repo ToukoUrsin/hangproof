@@ -1,26 +1,26 @@
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.54 s on a 513-character input (polynomial, degree 4)
+HANGS: re.search took 3.93 s on a 513-character input (polynomial, degree 4)
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
 attack   re.search(P, '"' * 512 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 curve        chars        time
                ...  (2 shorter inputs not shown)
                  5   < 0.01 ms
-                 9     0.01 ms
-                17     0.04 ms
-                33     0.19 ms
+                 9     0.02 ms
+                17     0.05 ms
+                33     0.23 ms
                 65        2 ms
-               129       17 ms
-               257      244 ms
-               513      3.54 s  <- hang
-growth   ~n^3.7
+               129       20 ms
+               257      271 ms
+               513      3.93 s  <- hang
+growth   ~n^3.6
 fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)'''
          1. adjacent repeats: .*.* -> .*
          2. search start: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|mat...
          3. possessive: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)...
          4. possessive: \)* -> \)*+
          ... 3 more steps (--json has every step)
-         evidence: the attack now runs in 0.02 ms; same result as the original on all 5,973 test strings
+         evidence: the attack now runs in 0.03 ms; same result as the original on all 5,973 test strings
          drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split
          not a drop-in for: a search from a later pos
          residual worst case: static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted: defuses this attack, still not linear
