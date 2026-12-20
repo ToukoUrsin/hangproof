@@ -131,7 +131,7 @@ Every item below is a test you can find by its name. Every `re` call on an attac
 ## Testing the tester
 
 - **Differential fuzzing** (`python3 -m bench.fuzz`): random patterns with lookarounds, atomic groups and possessive repeats. Every pattern called safe is attacked with generic attacks; every verified fix is re-checked against the original on a fresh, larger sample. Each run's false verdicts were fixed at the root and kept as regression tests (`FoundByFuzzingTest`): 6 in the first run, 6 more in a 5,000-pattern run. The latest run on the current code (5,000 patterns, 1,223,264 attacks on the 3,556 called safe, 23,443,983 fresh strings for 480 verified fixes) found no crash, no nondeterminism, no pattern wrongly called safe and no wrong fix. Results: `bench/fuzz.json`.
-- **Mutation testing** (`python3 -m bench.mutation`): the source is changed one operator or constant at a time and the fast tests must catch it. A first sample of 100 mutants scored 0.82; the surviving mutants pointed at untested lines, and each of those now has a test that kills it. Results: `bench/mutation.json`.
+- **Mutation testing** (`python3 -m bench.mutation`): the source is changed one operator or constant at a time and the fast tests must catch it. The latest sample of 300 mutants scored 0.8 (240 killed); the surviving mutants that point at untested lines are listed in `bench/mutation.json`, and earlier samples' survivors each got a test that kills them. Results: `bench/mutation.json`.
 
 ## What it does not handle
 
