@@ -111,7 +111,8 @@ class DemoServerTest(unittest.TestCase):
         self.assertTrue(body["unfinished"])
         self.assertEqual(body["finish_command"],
                          "python3 -m hangproof check --mode search -- '^\\s*\\S*\\s*$'")
-        self.assertTrue(body["notes"][0].startswith("unfinished: the demo server stopped measuring"))
+        self.assertTrue(
+            body["notes"][0].startswith("unfinished: the demo server stopped measuring"))
         self.assertNotIn("proof not run: this is a static finding only", body["notes"])
         self.assertFalse(again.get("remembered", False), "an unfinished answer is not remembered")
 
@@ -119,6 +120,32 @@ class DemoServerTest(unittest.TestCase):
         status, body = self.post({"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False})
         self.assertEqual(status, 200)
         self.assertEqual((body["unfinished"], body["finish_command"]), (False, None))
+
+    def test_the_fix_request_reuses_the_measured_verdict(self):
+        payload = {"pattern": "^(a+)+$", "mode": "fullmatch"}
+        _, quick = self.post({**payload, "fix": False})
+        status, full = self.post({**payload, "fix": True})
+        self.assertEqual((status, quick["verdict"]), (200, "hangs-proven"))
+        # A second proof would time new runs; the very same curve shows it was reused.
+        self.assertEqual(full["proof"], quick["proof"])
+        self.assertIsNotNone(full["fix"])
+
+    def test_with_nothing_remembered_the_fix_request_proves_as_before(self):
+        status, full = self.post({"pattern": "^(a+)+$", "mode": "fullmatch", "fix": True})
+        self.assertEqual((status, full["verdict"]), (200, "hangs-proven"))
+        self.assertTrue(full["proof"]["curve"])
+        self.assertIsNotNone(full["fix"])
+
+    def test_a_fix_search_past_the_limit_keeps_the_measured_verdict(self):
+        payload = {"pattern": "^(a+)+$", "mode": "fullmatch"}
+        _, quick = self.post({**payload, "fix": False})
+        with mock.patch.object(server, "MEASURE_DEADLINE_S", 0.01):
+            status, full = self.post({**payload, "fix": True})
+        self.assertEqual(status, 200)
+        self.assertEqual((full["verdict"], full["proof"]), (quick["verdict"], quick["proof"]))
+        self.assertFalse(full["unfinished"])
+        self.assertIsNone(full["fix"])
+        self.assertIn("the fix search did not finish", full["notes"][-1])
 
     def test_the_same_request_is_answered_from_memory(self):
         payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}

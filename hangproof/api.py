@@ -255,6 +255,20 @@ def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[P
                    notes=tuple(notes))
 
 
+def add_fix(result: Result) -> Result:
+    """result, measured without a fix search, with the fix search run now.
+
+    For a caller that showed the measured verdict first and asks for the fix
+    afterwards (the demo page): the pumps and the proof are reused, so the
+    proof is not run twice. Results that cannot hang, or already have a fix,
+    are returned unchanged.
+    """
+    if result.verdict not in (Verdict.CAN_HANG, Verdict.HANGS_PROVEN) or result.fix is not None:
+        return result
+    return _with_fix(result, result.pattern, result.flags, result.mode, result.pumps,
+                     result.proof, list(result.notes), find_fix=True)
+
+
 def check_worst(pattern: str, flags: int, modes: Iterable[str], prove: bool = True,
                 fix: bool = True, budget_s: float = 1.0) -> Result:
     """Check one pattern under several call modes and return the most dangerous result.

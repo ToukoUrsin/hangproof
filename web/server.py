@@ -139,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             started = time.perf_counter()
             try:
-                body = _run_check(request)
+                body = _run_check(_with_measured_verdict(request))
             except RuntimeError:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
                                 {"error": "The check failed on the server. Try the command-line tool."})
@@ -203,6 +203,23 @@ class Handler(BaseHTTPRequestHandler):
         # Fly collects stdout; keep one short line per request and never log patterns,
         # which are visitor input.
         print(f"{self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}", flush=True)
+
+
+def _with_measured_verdict(request: dict) -> dict:
+    """A fix request, with the verdict the quick request already measured, when remembered.
+
+    The page asks for the verdict first and the fix second; the second need
+    not prove the hang again, so its time goes to the fix search. With nothing
+    remembered (a cold cache, or an unfinished measurement), it proves as before.
+    """
+    if not request["fix"]:
+        return request
+    quick = _remembered((request["pattern"], request["mode"], request["flags"], False))
+    if quick is None or quick.get("verdict") not in ("hangs-proven", "can-hang"):
+        return request
+    measured = {key: value for key, value in quick.items()
+                if key not in ("remembered", "elapsed_s")}
+    return {**request, "measured": measured}
 
 
 def _run_check(request: dict) -> dict | None:

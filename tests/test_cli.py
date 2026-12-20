@@ -418,6 +418,28 @@ class SourceNotationTest(unittest.TestCase):
         self.assertIn("check -- '-'\"'\"'a$'", note)
 
 
+class AddFixTest(unittest.TestCase):
+    def test_the_fix_search_reuses_the_pumps_and_proof_without_proving_again(self):
+        measured = a_result(Verdict.HANGS_PROVEN, proof=PROVEN)
+        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0)
+        with ExitStack() as stack:
+            stages = stub_pipeline(stack, fix=rewrite)
+            result = api.add_fix(measured)
+        stages["prove"].assert_not_called()
+        search = stages["search"].call_args
+        self.assertEqual(search.args[3], measured.pumps)
+        self.assertEqual(search.kwargs["attack_chars"], PROVEN.curve[-1][0])
+        self.assertEqual((result.verdict, result.proof, result.fix),
+                         (Verdict.HANGS_PROVEN, PROVEN, rewrite))
+
+    def test_a_result_that_cannot_hang_is_returned_unchanged(self):
+        safe = a_result(Verdict.SAFE, pumps=())
+        with ExitStack() as stack:
+            stages = stub_pipeline(stack)
+            self.assertIs(api.add_fix(safe), safe)
+        stages["search"].assert_not_called()
+
+
 class CheckWorstTest(unittest.TestCase):
     def test_the_most_dangerous_mode_wins_and_only_it_is_proved(self):
         # (a|a)* is the textbook case: instant under search, exponential under fullmatch.

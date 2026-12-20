@@ -20,11 +20,11 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from enum import Enum
 
-from hangproof.api import check
-from hangproof.model import Result, Verdict
+from hangproof.api import add_fix, check
+from hangproof.model import Proof, Pump, Result, Verdict
 
 # The flag letters the command line takes, for the command that finishes a check.
 _FLAG_LETTERS = {"A": re.ASCII, "I": re.IGNORECASE, "M": re.MULTILINE, "S": re.DOTALL,
@@ -35,7 +35,10 @@ _STATIC_ONLY_NOTE = "proof not run: this is a static finding only"
 def main() -> None:
     request = json.loads(sys.stdin.read())
     if "--measure" in sys.argv[1:]:
-        sys.stdout.write(_document(_check(request, measure=True)))
+        sys.stdout.write(_document(_measure(request)))
+        return
+    if request.get("measured") is not None:
+        sys.stdout.write(_fix_for_measured(request))
         return
     started = time.monotonic()
     static = _check(request, measure=False)
@@ -58,6 +61,46 @@ def _check(request: dict, measure: bool) -> Result:
     return check(request["pattern"], flags=request.get("flags", 0), mode=request["mode"],
                  budget_s=request["budget_s"], prove=measure,
                  fix=measure and request.get("fix", True), pasted=True)
+
+
+def _measure(request: dict) -> Result:
+    # The page's fix request after a measured verdict brings that verdict along:
+    # then only the fix search runs, and the proof is not repeated.
+    if request.get("measured") is not None:
+        return add_fix(_result_from(request["measured"]))
+    return _check(request, measure=True)
+
+
+def _fix_for_measured(request: dict) -> str:
+    """The fix search for a verdict the quick request already measured, within the limit."""
+    answer = _measured_in_child(request, request["measure_s"])
+    if answer is not None:
+        return answer
+    measured = _result_from(request["measured"])
+    stopped = (f"the fix search did not finish within the demo server's "
+               f"{request['measure_s']:g} s; run {finish_command(request)} for a fix")
+    return _document(replace(measured, notes=(*measured.notes, stopped)))
+
+
+def _result_from(document: dict) -> Result:
+    """The Result a measured answer's JSON was written from (its fix left out)."""
+    proof = document["proof"]
+    if proof is not None:
+        proof = _build(Proof, {**proof, "curve": tuple(tuple(run) for run in proof["curve"])})
+    return _build(Result, {
+        **document,
+        "verdict": Verdict(document["verdict"]),
+        "pumps": tuple(_build(Pump, pump) for pump in document["pumps"]),
+        "proof": proof,
+        "fix": None,
+        "unsupported": tuple(document["unsupported"]),
+        "notes": tuple(document["notes"]),
+    })
+
+
+def _build(cls, data: dict):
+    # Derived keys the JSON adds (severity, attack_length, ...) are not fields.
+    return cls(**{field.name: data[field.name] for field in fields(cls) if field.name in data})
 
 
 def _measured_in_child(request: dict, limit_s: float) -> str | None:
