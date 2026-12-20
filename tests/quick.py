@@ -134,6 +134,7 @@ SLOW = frozenset((
     "test_fuzz_quick.OracleTest.test_quadratic_growth_is_measured_before_it_reaches_a_second",  # 4.1 s
     "test_mutation_gaps.EquivalentMutantTableTest",  # class: enumerates every mutant of four files, 5.5 s
     "test_prove.ChildMatcherTest.test_a_cpu_limit_times_out_at_exactly_that_cost",  # 1.4 s
+    "test_prove.ProveTest.test_proves_cubic_under_match",  # 3-5 s: a cubic proof at a 0.5 s budget
     "test_sweep.CheckWorstSweepsTest.test_a_hang_the_analysis_misses_in_every_mode_is_still_found",  # 10 s
     "test_sweep.HarmlessLoopTest.test_loops_whose_every_attack_matches_and_stays_linear_are_safe",  # 20 s
     "test_sweep.LinearButSlowTest.test_a_large_fixed_cost_at_every_start_is_a_degree_one_pump",  # 1.3 s
