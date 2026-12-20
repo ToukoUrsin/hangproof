@@ -31,6 +31,8 @@ from hangproof.sre_tree import accepts, parse_tree
 # Enough strings to find the disagreements below every time, few enough to
 # keep the file fast; suggest() itself defaults to 5000.
 TEST_SAMPLES = 2500
+# A re call on an attack string runs in a child process killed after this long.
+CHILD_TIMEOUT_S = 10.0
 
 
 def pump(prefix, repeated, suffix, kind="exponential"):
@@ -89,8 +91,11 @@ class GeneratorTest(unittest.TestCase):
         self.assertEqual(len(set(strings)), 300)
         self.assertIn("", strings)
         self.assertIn("aaa!", strings, "the attack at small sizes")
-        outcomes = {re.fullmatch(r"^(\w+\s?)*$", text) is None for text in strings}
-        self.assertEqual(outcomes, {True, False})
+        # The sample holds the attack itself, so re runs in a child it can kill.
+        with ChildMatcher() as child:
+            runs = child.run(r"^(\w+\s?)*$", 0, "fullmatch", strings, CHILD_TIMEOUT_S)
+        self.assertTrue(all(run.answered for run in runs))
+        self.assertEqual({run.regs is None for run in runs}, {True, False})
 
     def test_a_pattern_with_few_matching_strings_still_yields_thousands(self):
         # ^(a|a)*$ has four short walks; chained edits around them reach 2,500.
