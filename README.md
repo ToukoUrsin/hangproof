@@ -14,24 +14,24 @@ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
 Real output (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
 
 ```
-HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
+HANGS: re.fullmatch took 1.15 s on a 23-character input (exponential); severe: under 1,000 characters of input are enough
 pattern  P = r'^(\w+\s?)*$'
-attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
+attack   re.fullmatch(P, '_' + 'a' * 21 + '!')
 where    (\w+\s?)*
 curve        chars        time
-               ...  (15 shorter inputs not shown)
-                18        9 ms
-                19       18 ms
-                20       36 ms
-                21       72 ms
-                22      143 ms
-                23      288 ms
-                24      578 ms
-                25      1.16 s  <- hang
+               ...  (13 shorter inputs not shown)
+                16       10 ms
+                17       19 ms
+                18       39 ms
+                19       74 ms
+                20      143 ms
+                21      272 ms
+                22      580 ms
+                23      1.15 s  <- hang
 growth   x2.0 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
-         1. atomic group (tested, not proven): (\w+\s?)* -> (?>(\w+\s?))*
-         evidence: the attack now runs in < 0.01 ms; same result as the original on all 8,000 test strings
+         1. atomic group: (\w+\s?)* -> (?>(\w+\s?))*
+         evidence: the attack now runs in 0.05 ms; same result as the original on all 5,000 test strings
          drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split, a search from a later pos
          residual worst case: safe
 ```
@@ -50,25 +50,25 @@ At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a
 python3 -m hangproof demo cloudflare      # also: demo stackoverflow
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 384 double quotes and an exclamation mark keep `re.search` busy for seconds (3.36 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix:
+Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 384 double quotes and an exclamation mark keep `re.search` busy for seconds (3.37 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.36 s on a 385-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
+HANGS: re.search took 3.37 s on a 385-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
 attack   re.search(P, '"' * 384 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 curve        chars        time
                ...  (2 shorter inputs not shown)
-                 5     0.03 ms
+                 5     0.02 ms
                  9     0.06 ms
                 17     0.16 ms
-                33     0.79 ms
+                33     0.77 ms
                 65        6 ms
-               129       60 ms
-               257      744 ms
-               385      3.36 s  <- hang
-growth   ~n^3.5
+               129       62 ms
+               257      749 ms
+               385      3.37 s  <- hang
+growth   ~n^3.7
 partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack above, but it is not a fix
          not a fix, do not copy: r'''(?<!["'\]\}\\\d`\-\+])(?:["'\]\}\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\-\+])++\)*+;?+((?:[\s\-\~!]|\{\}|\|\||\+)*+.*=.*+)'''
          1. single-character alternatives: "|'|\]|\}|\\|\d -> ["'\]\}\\\d]
@@ -76,7 +76,7 @@ partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack abo
          3. single-character alternatives: \s|\-|\~|! -> [\s\-\~!]
          4. adjacent repeats: .*.* -> .*
          ... 6 more steps (--json has every step)
-         residual worst case: static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
+         residual worst case: static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted: defuses this attack, still not linear
 ```
 
 ## What it does

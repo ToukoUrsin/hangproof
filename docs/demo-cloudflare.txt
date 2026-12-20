@@ -1,26 +1,24 @@
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.51 s on a 513-character input (polynomial, degree 4)
+HANGS: re.search took 3.37 s on a 385-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
-attack   re.search(P, '"' * 512 + '!')
+attack   re.search(P, '"' * 384 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 curve        chars        time
                ...  (2 shorter inputs not shown)
-                 5   < 0.01 ms
-                 9     0.01 ms
-                17     0.04 ms
-                33     0.20 ms
-                65        2 ms
-               129       17 ms
-               257      244 ms
-               513      3.51 s  <- hang
+                 5     0.02 ms
+                 9     0.06 ms
+                17     0.16 ms
+                33     0.77 ms
+                65        6 ms
+               129       62 ms
+               257      749 ms
+               385      3.37 s  <- hang
 growth   ~n^3.7
-fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)'''
-         1. adjacent repeats: .*.* -> .*
-         2. search start: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|mat...
-         3. possessive: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)...
-         4. possessive: \)* -> \)*+
-         ... 3 more steps (--json has every step)
-         evidence: the attack now runs in < 0.01 ms; same result as the original on all 5,973 test strings
-         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split
-         not a drop-in for: a search from a later pos
-         residual worst case: static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
+partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack above, but it is not a fix
+         not a fix, do not copy: r'''(?<!["'\]\}\\\d`\-\+])(?:["'\]\}\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\-\+])++\)*+;?+((?:[\s\-\~!]|\{\}|\|\||\+)*+.*=.*+)'''
+         1. single-character alternatives: "|'|\]|\}|\\|\d -> ["'\]\}\\\d]
+         2. single-character alternatives: `|\-|\+ -> [`\-\+]
+         3. single-character alternatives: \s|\-|\~|! -> [\s\-\~!]
+         4. adjacent repeats: .*.* -> .*
+         ... 6 more steps (--json has every step)
+         residual worst case: static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted: defuses this attack, still not linear
