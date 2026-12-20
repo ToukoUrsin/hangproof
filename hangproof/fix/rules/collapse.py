@@ -13,7 +13,7 @@ from re import _constants as C
 
 from ...sre_tree import Tree, children, scoped_flags, with_children
 from ...model import FixStep
-from ..firstchars import FirstSets
+from ...firstchars import FirstSets
 from ..tree import BACKREFERENCES, Rewrite, contains_op, is_fixed_string, is_open_single_repeat, \
     is_open_star, repeat_counts
 from ..writer import write_node, write_sequence

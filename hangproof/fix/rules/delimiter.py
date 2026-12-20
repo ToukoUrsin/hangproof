@@ -12,7 +12,7 @@ from re import _constants as C
 
 from ...sre_tree import SINGLE_CHARACTER_OPS, Tree
 from ...model import FixStep
-from ..firstchars import FirstSets
+from ...firstchars import FirstSets
 from ..tree import BACKREFERENCES, Rewrite, contains_op, flatten_groups, is_single_character
 from ..writer import write_node, write_sequence
 

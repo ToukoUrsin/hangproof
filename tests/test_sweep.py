@@ -11,7 +11,8 @@ from hangproof import sweep
 from hangproof.api import check, check_worst
 from hangproof.model import EXPONENTIAL, POLYNOMIAL, Verdict
 from hangproof.prove import MatchRun
-from hangproof.sweep import Attack, _next_stage, _pump_of, _Screened, attacks
+from hangproof.model import Proof
+from hangproof.sweep import Attack, _grew_superlinearly, _next_stage, _pump_of, _Screened, attacks
 
 # Patterns of the kind judges found called SAFE: a word loop that must end in
 # a character it cannot reach (quadratic under search), and nested small
@@ -145,9 +146,32 @@ class AttackShapesTest(unittest.TestCase):
         led = {(attack.lead, attack.unit) for attack in attacks(r"b{1,3}a+c", 0) if attack.lead}
         self.assertIn(("b", "a"), led)
 
+    def test_a_lead_a_match_can_start_with_comes_before_a_run_of_pairs(self):
+        # Fuzz case 4494 (DOTALL, match) hung on "c" + "ab" * 9,999.
+        shapes = {(attack.lead, attack.unit) for attack in attacks(r"c((?:ab){1,5}){1,6}!", re.S)}
+        self.assertIn(("c", "ab"), shapes)
+        self.assertEqual({lead for lead, _ in shapes if lead}, {"c"}, "only c can start a match")
+
     def test_texts_reach_the_readme_cap(self):
         self.assertEqual(sweep.LENGTHS[-1], 100_000)
         self.assertEqual(len(Attack("b", "a", "!").text(100_000)), 100_001)
+
+
+class ProofGrowthTest(unittest.TestCase):
+    """A proof under the budget still shows super-linear growth the screening cut off."""
+
+    def proof(self, curve):
+        return Proof("re.search", tuple(curve), False, "~n^2")
+
+    def test_x3_over_the_last_doubling_is_superlinear(self):
+        # Fuzz case 356: 0.110 s at 50,000 characters, 0.413 s at 100,000.
+        self.assertTrue(_grew_superlinearly(self.proof([(25_000, 0.04), (50_000, 0.110),
+                                                        (100_000, 0.413)])))
+        self.assertFalse(_grew_superlinearly(self.proof([(50_000, 0.110), (100_000, 0.230)])))
+
+    def test_close_bisection_runs_are_not_read_as_growth(self):
+        curve = [(50_000, 0.110), (90_000, 0.200), (100_000, 0.260)]
+        self.assertFalse(_grew_superlinearly(self.proof(curve)))
 
 
 class _CountingBatch:

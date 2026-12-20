@@ -367,6 +367,13 @@ class FoundByFuzzingTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertNotSafe(pattern, flags, mode)
 
+    def test_a_lead_character_before_a_nested_bounded_pair_repeat(self):
+        # Full fuzz, 5,000 patterns, HEAD 54e7e0c, case 4494 (DOTALL):
+        # re.match on "c" + "ab" * 9,999 ran past 2 s.
+        self.assertNotSafe(r"c((?>a\d{0,2}\w){2,}|(?>c|(?<=a)\b([a-c]+[ ,]+)*[a-c]+-)\W"
+                           r"|((?:ba{0,2}+[bc])(b{2,}+)c{1,3}?[ab]{2,}?)c{1,3}+)((?:ab){1,5}){1,6}!",
+                           re.S, "match")
+
 
 def _fingerprints_in_child(cases, hash_seed: str) -> list[str]:
     """hash_seed_fingerprint for each case, computed in a fresh interpreter whose

@@ -1,5 +1,7 @@
 """Which characters a part of a pattern needs where it starts.
 
+Shared by the fixer's rules and by the measured sweep, which starts its
+attacks with characters a match can start with.
 Two rules (possessive repeats, folding optionals between stars) are exact only
 when one part of the pattern cannot start with a character another part
 consumed. This module answers that question over the engine's sample
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 from re import _constants as C
 
-from ..sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree, accepts, sample_alphabet, scoped_flags
+from .sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree, accepts, sample_alphabet, scoped_flags
 
 
 class FirstSets:

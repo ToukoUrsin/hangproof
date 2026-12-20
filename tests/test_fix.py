@@ -17,7 +17,7 @@ import unittest
 from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
-from hangproof.fix.firstchars import FirstSets
+from hangproof.firstchars import FirstSets
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
 from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,

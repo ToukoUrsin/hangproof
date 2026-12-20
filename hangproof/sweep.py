@@ -6,8 +6,8 @@ times a fixed family of generic attacks in the same CPU-limited child the
 prover uses: a lead, a unit repeated, then a character that makes the match
 fail. Units are built from one character of each class the pattern tells
 apart (from the engine's alphabet): each alone, each pair, each word
-character joined by each separator class, and a lead character before a
-run of another.
+character joined by each separator class; and a lead character a match can
+start with goes before a run of another character or of a pair.
 
 Every attack is first timed on short texts (up to EARLY_CHARS); longer
 texts, up to the README's 100,000 characters, only for the attacks whose
@@ -25,6 +25,7 @@ from functools import partial
 from itertools import permutations
 from re import _constants as C
 
+from .firstchars import FirstSets
 from .model import EXPONENTIAL, POLYNOMIAL, Proof, Pump
 from .prove import FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, polynomial_degree, prove
 from .sre_tree import (SINGLE_CHARACTER_OPS, accepts, children, parse_tree, sample_alphabet,
@@ -59,7 +60,7 @@ MAX_REPRESENTATIVES = 6
 # tells apart is joined to every word character.
 SEPARATORS = (",", "-", ":", ".", " ", "\n")
 KILLERS = ("", "!", "\n")
-MAX_ATTACKS = 400
+MAX_ATTACKS = 800
 PROOF_DEADLINE_S = 20.0
 FOUND_BY_SWEEP = "found by the measured sweep, not by the analysis"
 # How a report names a proven hang whose time grows only linearly (a pump of
@@ -188,9 +189,30 @@ def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
     pump = screening.pump
     proof = prove(pattern, flags, mode, pump, budget_s=budget_s, cap_chars=MAX_CHARS,
                   deadline_s=PROOF_DEADLINE_S)
-    if proof.proven or screening.suspect.superlinear:
+    if proof.proven or screening.suspect.superlinear or _grew_superlinearly(proof):
         return Sweep(screening.attacks, _with_measured_degree(pump, proof), proof)
     return Sweep(screening.attacks)   # heavy, but linear and under the budget at MAX_CHARS
+
+
+def _grew_superlinearly(proof: Proof) -> bool:
+    """Whether the proof's last doubling grew at least SUPERLINEAR_RATIO.
+
+    The screening stops an attack at SCREEN_CPU_S, which can be before a
+    quadratic term outgrows the linear one (fuzz case 356: x3.7 only from
+    50,000 to 100,000 characters); the proof's runs go on to MAX_CHARS.
+    Its runs are long, so one doubling is not noise the way a short
+    screening run is.
+    """
+    points = sorted((chars, seconds) for chars, seconds in proof.curve if seconds >= NOISE_FLOOR_S)
+    if not points:
+        return False
+    longer, later = points[-1]
+    # The bisection's runs lie close together, where noise would pass for growth.
+    halves = [(chars, seconds) for chars, seconds in points if chars * 2 <= longer]
+    if not halves:
+        return False
+    shorter, earlier = halves[-1]
+    return (later / earlier) ** (math.log(2) / math.log(longer / shorter)) >= SUPERLINEAR_RATIO
 
 
 def screen(pattern: str, flags: int, run_batch, budget_s: float = HANG_S,
@@ -248,19 +270,36 @@ def _extended(screened: _Screened, run_batch, lengths: tuple[int, ...]) -> _Scre
 def attacks(pattern: str, flags: int) -> list[Attack]:
     """Every shape with every killer, at most MAX_ATTACKS. The shapes: a run
     of one character; a word character joined by a separator; a pair of
-    characters; a lead character before a run of another."""
+    characters; a lead character before a run of another, or of a pair."""
     tree = parse_tree(pattern, flags)
     nodes = list(dict.fromkeys(_character_nodes(tree.items, tree.flags)))
     representatives = _one_per_class(sample_alphabet(tree), nodes)[:MAX_REPRESENTATIVES]
     separators = _one_per_class(SEPARATORS, nodes)
     words = [ch for ch in representatives if ch.isalnum() or ch == "_"]
+    pairs = [first + second for first, second in permutations(representatives, 2)]
+    starters = _starters(tree, representatives)
     shapes = [("", ch) for ch in representatives]
     shapes += [("", word + separator) for word in words for separator in separators]
-    shapes += [("", first + second) for first, second in permutations(representatives, 2)]
-    shapes += [(lead, run) for lead, run in permutations(representatives, 2)]
+    shapes += [("", pair) for pair in pairs]
+    shapes += [(lead, run) for lead in starters or representatives
+               for run in representatives if run != lead]
+    # Six leads before thirty pairs would be most of the attacks; a pair run
+    # is led only by characters known to start a match.
+    shapes += [(lead, pair) for lead in starters or () for pair in pairs]
     found = [Attack(lead, unit, killer) for lead, unit in dict.fromkeys(shapes)
              for killer in KILLERS]
     return found[:MAX_ATTACKS]
+
+
+def _starters(tree, representatives: list[str]) -> list[str] | None:
+    """The representatives a match can start with: behind any other lead
+    the attempt at that start fails at once (fuzz case 4494 needs its c
+    before "ab" * n). None when that depends on more than one character
+    (an anchor such as \\b decides) or the pattern can match empty."""
+    first, nullable = FirstSets(tree).sequence(tree.items, tree.flags)
+    if first is None or nullable:
+        return None
+    return [ch for ch in representatives if ch in first]
 
 
 def _one_per_class(chars, nodes) -> list[str]:

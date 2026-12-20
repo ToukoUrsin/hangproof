@@ -13,7 +13,7 @@ from itertools import combinations
 from re import _constants as C
 
 from ...sre_tree import REPEATS, SINGLE_CHARACTER_OPS, Tree, scoped_flags
-from ..firstchars import FirstSets
+from ...firstchars import FirstSets
 from ...model import FixStep
 from ..tree import BACKREFERENCES, Rewrite, alternatives_of, contains_op, flatten_groups, \
     is_single_character

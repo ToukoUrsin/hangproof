@@ -9,8 +9,8 @@ say why no safe rewrite was found.
 
 Layout: rules/ holds one module per rewrite rule with its proof of
 exactness; writer.py turns a rewritten tree back into pattern text;
-verify.py gathers the evidence; tree.py and firstchars.py are the shared
-tree helpers. The key decision lives here: rewrites that keep meaning by
+verify.py gathers the evidence; tree.py holds the shared tree helpers (and
+hangproof/firstchars.py the character sets the rules compare). The key decision lives here: rewrites that keep meaning by
 construction are tried before the atomic group, which does not.
 """
 from __future__ import annotations

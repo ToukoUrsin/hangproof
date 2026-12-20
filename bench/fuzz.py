@@ -104,6 +104,7 @@ CONFIRM_KILL_S = 2 * HANG_SECONDS
 # ratio means nothing; a linear match of 20,000 characters takes well under it.
 GROWTH_FLOOR_S = 0.05
 SUPERLINEAR_RATIO = 3.0
+QUIET_RUNS = 3
 
 # How long Matcher.close() waits for its reader thread after the kill.
 READER_JOIN_S = 1.0
@@ -159,6 +160,9 @@ class Finding:
     kind: str
     case: Case
     detail: str
+    # For a growth finding made while other workers loaded the machine: the
+    # (pattern, shape, detail prefix) to time again alone before it counts.
+    retime: tuple | None = None
 
 
 # --- the pattern generator --------------------------------------------------
@@ -591,6 +595,7 @@ class AttackReport:
     attacks: int
     hang: str | None      # a confirmed run of HANG_SECONDS or more
     growth: str | None    # else: the slowest attack's time grew super-linearly with its length
+    growth_shape: tuple | None = None   # the attack whose growth that is
 
 
 def attack_generically(pattern: str, flags: int, mode: str, matcher: Matcher,
@@ -609,37 +614,40 @@ def attack_generically(pattern: str, flags: int, mode: str, matcher: Matcher,
         confirmed = confirmed_seconds(pattern, flags, mode, shape_text(shape))
         if confirmed >= HANG_SECONDS:
             return AttackReport(len(rows), f"re.{mode} took {confirmed:.2f} s on {_spell(shape)}", None)
-    growth = None
     if slowest_first and slowest_first[0][0] >= GROWTH_FLOOR_S:
-        growth = superlinear_growth(pattern, flags, mode, slowest_first[0][1])
-    return AttackReport(len(rows), None, growth)
+        shape = slowest_first[0][1]
+        growth = superlinear_growth(pattern, flags, mode, shape)
+        if growth:
+            return AttackReport(len(rows), None, growth, shape)
+    return AttackReport(len(rows), None, None)
 
 
-def superlinear_growth(pattern: str, flags: int, mode: str, shape) -> str | None:
+def superlinear_growth(pattern: str, flags: int, mode: str, shape, runs: int = 2) -> str | None:
     """How the attack's time grew from half its length to its full length,
     when it grew by SUPERLINEAR_RATIO or more; else None.
 
     A linear matcher doubles its time when the input doubles, a quadratic
     one quadruples it. A SAFE verdict promises the former, so a measured
     ratio of 3 or more breaks it even before any run reaches a second.
+    Each length is timed runs times and the fastest run kept.
     """
     head, unit, count, tail = shape
     half = (head, unit, count // 2, tail)
-    long_s = _best_of_two(pattern, flags, mode, shape_text(shape))
+    long_s = _best_of(runs, pattern, flags, mode, shape_text(shape))
     if long_s < GROWTH_FLOOR_S:
         return None
-    short_s = _best_of_two(pattern, flags, mode, shape_text(half))
+    short_s = _best_of(runs, pattern, flags, mode, shape_text(half))
     if long_s < SUPERLINEAR_RATIO * short_s:
         return None
     return (f"re.{mode} took {short_s:.3f} s on {_spell(half)} and {long_s:.3f} s on "
             f"{_spell(shape)}: x{long_s / short_s:.1f} for twice the length")
 
 
-def _best_of_two(pattern: str, flags: int, mode: str, text: str) -> float:
+def _best_of(runs: int, pattern: str, flags: int, mode: str, text: str) -> float:
     """At a few hundredths of a second one busy tick is a large share of a
-    run, so a growth ratio is taken from the faster of two runs at each length."""
+    run, so a growth ratio is taken from the fastest of several runs."""
     return min(time_call(pattern, flags, mode, text, kill_seconds=CONFIRM_KILL_S).seconds
-               for _ in range(2))
+               for _ in range(runs))
 
 
 def _spell(shape) -> str:
@@ -795,18 +803,20 @@ def fix_findings(case: Case, result: Result, sample_size: int, matcher: Matcher)
         attacked = attack_generically(fix.pattern, case.flags, case.mode, matcher)
         stats["generic_attacks"] = attacked.attacks
         findings += _attack_findings(attacked, case, ("false_safe_in_fix", "superlinear_safe_in_fix"),
-                                     f"rewrite {fix.pattern!r}: ")
+                                     fix.pattern, f"rewrite {fix.pattern!r}: ")
     return stats, findings
 
 
-def _attack_findings(attacked: AttackReport, case: Case, kinds: tuple[str, str],
+def _attack_findings(attacked: AttackReport, case: Case, kinds: tuple[str, str], pattern: str,
                      prefix: str = "") -> list[Finding]:
-    """A Finding of kinds[0] for a confirmed hang, or of kinds[1] for super-linear growth."""
+    """A Finding of kinds[0] for a confirmed hang, or of kinds[1] for
+    super-linear growth of pattern's attack, to be timed again alone."""
     hang_kind, growth_kind = kinds
     if attacked.hang:
         return [Finding(hang_kind, case, prefix + attacked.hang)]
     if attacked.growth:
-        return [Finding(growth_kind, case, prefix + attacked.growth)]
+        return [Finding(growth_kind, case, prefix + attacked.growth,
+                        retime=(pattern, attacked.growth_shape, prefix))]
     return []
 
 
@@ -818,7 +828,8 @@ def _safe_findings(attacked: AttackReport, case: Case, report: dict) -> list[Fin
     stands. So a static miss is checked again with the defaults, and only if
     that also says SAFE is the promise itself broken.
     """
-    static = _attack_findings(attacked, case, ("static_false_safe", "static_superlinear_safe"))
+    static = _attack_findings(attacked, case, ("static_false_safe", "static_superlinear_safe"),
+                              case.pattern)
     if not static:
         return []
     try:
@@ -829,7 +840,7 @@ def _safe_findings(attacked: AttackReport, case: Case, report: dict) -> list[Fin
     if swept.verdict is not Verdict.SAFE:
         return static
     return static + _attack_findings(attacked, case, ("false_safe_after_sweep",
-                                                      "superlinear_safe_after_sweep"))
+                                                      "superlinear_safe_after_sweep"), case.pattern)
 
 
 def _fix_attack_shape(pump) -> tuple[str, str, int, str]:
@@ -969,11 +980,40 @@ def run(cases: list[Case], workers: int, sample_size: int, check_fixes: bool, ch
             if len(reports) % max(1, len(cases) // 10) == 0 and len(reports) < len(cases):
                 print(f"fuzz: {len(reports)}/{len(cases)} cases", file=sys.stderr, flush=True)
                 checkpoint(sorted(reports, key=lambda done: done["case"]["number"]))
+    for report in reports:
+        _confirm_growth_alone(report)
     checkpoint(sorted(reports, key=lambda done: done["case"]["number"]))
 
 
+def _confirm_growth_alone(report: dict) -> None:
+    """Keep only the growth findings that hold when timed alone; a case left
+    with no static miss also loses its default-check verdict."""
+    retimed = (_retimed_alone(finding) for finding in report["findings"])
+    report["findings"] = [finding for finding in retimed if finding is not None]
+    if not any(finding.kind.startswith("static_") for finding in report["findings"]):
+        report.pop("verdict_after_sweep", None)
+
+
+def _retimed_alone(finding: Finding) -> Finding | None:
+    """A growth finding timed again with the pool closed, best of QUIET_RUNS
+    at each length; None when the growth was the load of the other workers.
+
+    Eight workers timing at once can make a linear match look quadratic: one
+    measured x3.7 that a quiet machine timed at x2.1.
+    """
+    if finding.retime is None:
+        return finding
+    pattern, shape, prefix = finding.retime
+    growth = superlinear_growth(pattern, finding.case.flags, finding.case.mode, shape, QUIET_RUNS)
+    if growth is None:
+        return None
+    return dataclasses.replace(finding, detail=prefix + growth, retime=None)
+
+
 def summarise(reports: list[dict], command: str, seconds: float, planned: int) -> dict:
-    findings = [finding for report in reports for finding in report["findings"]]
+    """Counts and counterexamples; a growth finding counts only once timed again alone."""
+    every = [finding for report in reports for finding in report["findings"]]
+    findings = [finding for finding in every if finding.retime is None]
     by_kind = Counter(finding.kind for finding in findings)
     fixes = [report["fix"] for report in reports if report["fix"]]
     checked = [fix for fix in fixes if fix["verified"]]
@@ -991,6 +1031,7 @@ def summarise(reports: list[dict], command: str, seconds: float, planned: int) -
         "static_misses_after_sweep": dict(Counter(report["verdict_after_sweep"] for report in reports
                                                   if "verdict_after_sweep" in report)),
         **{kind: by_kind[kind] for kind in FINDING_KINDS},
+        "growth_awaiting_quiet_retiming": len(every) - len(findings),
     }
     counts["false_fix"] = counts["false_fix_disagrees"] + counts["false_fix_slow"]
     examples = {kind: [_example(finding) for finding in findings if finding.kind == kind][:EXAMPLES_PER_KIND]

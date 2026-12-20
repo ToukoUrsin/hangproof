@@ -12,7 +12,7 @@ from re import _constants as C
 
 from ...model import FixStep
 from ...sre_tree import REPEATS, Tree, children, scoped_flags
-from ..firstchars import FirstSets
+from ...firstchars import FirstSets
 from ..tree import (Rewrite, contains_op, flatten_groups, is_single_character, node_at,
                     repeat_sites, replace_at)
 from ..writer import write_node

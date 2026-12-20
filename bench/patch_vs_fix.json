@@ -7,12 +7,12 @@
   "patch_changes_results_share": 0.824,
   "patch_fast_on_original_attack": 15,
   "original_attack_measured": 16,
-  "hangproof_fix_found": 12,
+  "hangproof_fix_found": 11,
   "hangproof_fix_verified": 11,
-  "hangproof_fix_changes_results_on_these_strings": 1,
+  "hangproof_fix_changes_results_on_these_strings": 0,
   "hangproof_verified_fix_changes_results_on_these_strings": 0,
-  "hangproof_fix_fast_on_original_attack": 12,
-  "hangproof_fix_attack_measured": 12
+  "hangproof_fix_fast_on_original_attack": 11,
+  "hangproof_fix_attack_measured": 11
  },
  "fast_seconds": 0.01,
  "seed": "patch-vs-fix",
@@ -43,7 +43,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000173,
+     "seconds": 0.00017,
      "killed": false,
      "fast": true
     }
@@ -95,7 +95,7 @@
    "mode": "search",
    "original": "^#+ (?:\\.?(?:\\d|[ixv])+)*\\s*(?:$|\\n\\s*)",
    "original_verdict": "hangs-proven",
-   "attack_chars": 28,
+   "attack_chars": 27,
    "published_patch": {
     "pattern": "^#+ (?:[\\d+\\.]+|[ixv\\.]+)?\\s*(?:$|\\n\\s*)",
     "strings": 2868,
@@ -115,7 +115,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 2e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -145,7 +145,7 @@
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.2 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.3 (over 0.5 s at 50,000 chars)",
     "on_attack": {
      "seconds": 7e-06,
      "killed": false,
@@ -185,7 +185,7 @@
    "mode": "search",
    "original": "-\\*-\\s*([^\\r\\n]*?)\\s*-\\*-",
    "original_verdict": "hangs-proven",
-   "attack_chars": 2053,
+   "attack_chars": 1541,
    "published_patch": {
     "pattern": "-\\*-\\s*(?:(\\S[^\\r\\n]*?)([\\r\\n]\\s*)?)?-\\*-",
     "strings": 2676,
@@ -206,7 +206,7 @@
     "pattern": "\\-\\*\\-\\s*+([^\\x0d\\x0a]*?)\\s*+\\-\\*\\-",
     "how": "possessive: \\s* -> \\s*+ (what follows still matches from the end of the full run); possessive: \\s* -> \\s*+ (nothing after it can start with a character it matches)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
      "seconds": 6e-06,
      "killed": false,
@@ -220,11 +220,11 @@
    "mode": "search",
    "original": "(?:.*,)*[ \t]*([^ \t]+)[ \t]+realm=([\"'])(.*?)\\2",
    "original_verdict": "hangs-proven",
-   "attack_chars": 46,
+   "attack_chars": 44,
    "published_patch": {
     "pattern": "(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\\2",
-    "strings": 2842,
-    "differ": 1728,
+    "strings": 2499,
+    "differ": 1511,
     "example": "\u000bm \trEALm=",
     "original_gives": null,
     "other_gives": [
@@ -232,28 +232,7 @@
      10
     ]
    },
-   "hangproof_fix": {
-    "strings": 2842,
-    "differ": 64,
-    "example": ", \t,   \tREaLm=\"\"",
-    "original_gives": [
-     0,
-     16
-    ],
-    "other_gives": [
-     1,
-     16
-    ],
-    "pattern": "(?>.*,)*[\\ \\x09]*([^\\ \\x09]+)[\\ \\x09]+realm=([\"'])(.*?)(?:\\2)",
-    "how": "atomic group: (?:.*,)* -> (?>.*,)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round); NOT equivalent: on the counterexample the original gives span (0, 13), groups [(2, 4), (11, 12), (12, 12)], the rewrite gives span (0, 13), groups [(0, 4), (11, 12), (12, 12)]",
-    "verified": false,
-    "residual": "static: exponential; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
-    "on_attack": {
-     "seconds": 3.7e-05,
-     "killed": false,
-     "fast": true
-    }
-   }
+   "hangproof_fix": null
   },
   {
    "id": "cleo-table-cell-tag-cve-2022-42966",
@@ -299,9 +278,9 @@
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (196 ms at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^1.8 (265 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 5e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -333,7 +312,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 8.7e-05,
+     "seconds": 8.4e-05,
      "killed": false,
      "fast": true
     }
@@ -383,9 +362,9 @@
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: exponential; its attack measured 4.66 ms at 50,000 chars, too fast to fit a growth",
+    "residual": "static: exponential; its attack measured 0 ms at 50,000 chars, too fast to fit a growth",
     "on_attack": {
-     "seconds": 1.2e-05,
+     "seconds": 8e-06,
      "killed": false,
      "fast": true
     }
@@ -411,7 +390,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
@@ -437,7 +416,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000466,
+     "seconds": 0.000527,
      "killed": false,
      "fast": true
     }
@@ -472,7 +451,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000316,
+     "seconds": 0.00041,
      "killed": false,
      "fast": true
     }
