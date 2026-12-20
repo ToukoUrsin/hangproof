@@ -6,8 +6,8 @@ own syntax tree (ast) so it always parses: a comparison flipped (< to <=,
 with "or", a condition negated, a return value replaced by None, or a
 statement inside a function dropped. A seeded sample of every such site in
 hangproof/*.py and hangproof/fix/**/*.py is tested against the fast part of
-the suite (FAST_MODULES without SLOW_TESTS and LOAD_SENSITIVE_TESTS), each
-mutant in its own copy of the checkout, several at once. A mutant is killed when any test fails or
+the suite (the quick tier, tests/quick.py), each mutant in its own copy of
+the checkout, several at once. A mutant is killed when any test fails or
 the run passes its time limit; one that survives is a bug the suite would
 not catch, or a change that means the same (an equivalent mutant), and is
 listed with its file, line and change so that a reader can tell which.
@@ -34,60 +34,18 @@ import sys
 import tempfile
 import threading
 import time
-import unittest
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from tests.quick import SLOW, quick_tests
+
 ROOT = Path(__file__).resolve().parent.parent
 TARGETS = ("hangproof/*.py", "hangproof/fix/**/*.py")
 MUTATION_SEED = 20261219
 
-# The tests that exercise the analysis, the proof, the fixer, the scanner, the
-# scan --diff rewriter and the command line, and finish in seconds.
-FAST_MODULES = ("tests.test_model", "tests.test_engine", "tests.test_fix", "tests.test_prove",
-                "tests.test_scan", "tests.test_diff", "tests.test_cli")
-# Left out because each takes a second or more (measured on 2 vCPU,
-# 2026-12-19): most time CPython's re on a real hang or wait out a deadline.
-# The analysis and the fixer they reach are covered by the fast tests of the
-# same modules.
-SLOW_TESTS = (
-    "tests.test_engine.BenchRegressionTest",             # 14 advisory hangs, 0.6-19.5 s each
-    "tests.test_engine.DeterminismTest.test_heaviest",   # 3.3 s
-    "tests.test_engine.DeterminismTest.test_running_out_of_work",   # 1.4 s
-    "tests.test_engine.SearchLeadTest.test_quadratic_lead_attack_really_grows",   # 1.1 s
-    "tests.test_engine.ExponentialTest.test_exponential_pump_hangs_the_real_matcher",   # 0.7 s
-    "tests.test_cli.CommandLineVerdictTest.test_the_cloudflare_demo",   # two tests, 4.7 s each
-    "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_hang_is_measured",   # 0.8 s
-    "tests.test_cli.CommandLineUsageTest.test_wrong_calls",   # 1.2 s, argument errors only
-    "tests.test_fix.TimeBoundTest",   # 3 tests, 2-11.6 s each: the fixer's deadlines
-    "tests.test_engine.AttackShapeAndWorkLimitTest",   # times real hangs in-process, one ran past 100 s
-    # Measured 2026-12-20 on 2 vCPU, all over a second; without them the fast
-    # part runs in about 16 s instead of 109 s.
-    "tests.test_fix.SuggestTest.test_known_hangs_get_a_verified_fast_rewrite",   # 29.0 s
-    "tests.test_engine.LookaheadAndCycleChoiceTest.test_an_unreachable_cycle",   # 22.6 s
-    "tests.test_fix.SuggestTest.test_too_slow_an_original",   # 7.2 s
-    "tests.test_fix.FlagshipTest.test_cloudflare_2019",   # 4.9 s
-    "tests.test_engine.FiniteBlowupTest.test_russ_cox_pattern_is_proven",   # 4.3 s
-    "tests.test_diff.DiffCommandTest.test_the_diff_applies",   # 4.3 s
-    "tests.test_engine.BranchPriorityAndReachTest.test_a_later_branch",   # 4.1 s
-    "tests.test_engine.BranchPriorityAndReachTest.test_an_alternative_that_matches",   # 4.1 s
-    "tests.test_fix.CallShapeTest.test_an_anchored_collapse",   # 2.6 s
-    "tests.test_fix.FixedInputFixTest.test_a_finite_pump_gets_a_fix",   # 2.4 s
-    "tests.test_engine.LookaroundEvaluationTest.test_cloudflare_rewrite_keeps",   # 1.9 s
-    "tests.test_engine.BranchPriorityAndReachTest.test_an_atomic_loop_that_reads",   # 1.5 s
-    "tests.test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_loop_rereads",   # 1.5 s
-    "tests.test_fix.SuggestTest.test_a_tested_not_proven_rewrite",   # 1.4 s
-    "tests.test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_inside_an_atomic",   # 1.1 s
-)
-# Left out because they load the machine themselves to test that the answer
-# does not depend on load; with every copy of the suite running at once they
-# failed (2026-12-20, 8 copies on 8 vCPU), which would kill mutants by noise.
-LOAD_SENSITIVE_TESTS = (
-    "tests.test_fix.MachineIndependenceTest",
-)
 # A mutant can make a loop run for ever; it is stopped at this many times the
 # unmutated suite's time (with a floor for a slow start), and counts as killed.
 TIME_LIMIT_FACTOR = 3.0
@@ -262,19 +220,9 @@ def mutated_source(source: str, mutant: Mutant) -> str:
 # --- running the suite against a mutant --------------------------------------
 
 def fast_test_ids() -> list[str]:
-    """Every test in FAST_MODULES whose id does not start with an entry of
-    SLOW_TESTS or LOAD_SENSITIVE_TESTS."""
-    left_out = SLOW_TESTS + LOAD_SENSITIVE_TESTS
-    suite = unittest.TestLoader().loadTestsFromNames(FAST_MODULES)
-    return [test.id() for test in _flatten(suite) if not test.id().startswith(left_out)]
-
-
-def _flatten(suite):
-    for item in suite:
-        if isinstance(item, unittest.TestSuite):
-            yield from _flatten(item)
-        else:
-            yield item
+    """The quick tier's tests (tests/quick.py): the same tests a developer
+    runs on every edit, so the score says how much of a break those catch."""
+    return [test.id() for test in quick_tests()]
 
 
 @dataclass(frozen=True)
@@ -440,8 +388,7 @@ def summarise(mutants: list[Mutant], outcomes: list[Outcome | None], sites: Coun
         "python": platform.python_version(),
         "seconds": round(seconds, 1),
         "complete": len(rows) == len(mutants),
-        "tests": {"modules": list(FAST_MODULES), "excluded_as_slow": list(SLOW_TESTS),
-                  "excluded_as_load_sensitive": list(LOAD_SENSITIVE_TESTS),
+        "tests": {"tier": "python3 -m unittest tests.quick", "left_out_as_slow": len(SLOW),
                   "failing_unmutated": list(baseline.failing), "count": len(used),
                   "unmutated_seconds": round(baseline.seconds, 1)},
         "possible_mutants": sum(sites.values()),
