@@ -38,8 +38,9 @@ measured growth. This module only searches and ranks.
 from __future__ import annotations
 
 import itertools
+import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from . import syntax
@@ -466,9 +467,21 @@ class _PumpFinder:
         are kept (never called safe) but ranked after them, with the ending
         most likely to keep the matcher busy."""
         if found.fails:
-            self.pumps.append(found.pump)
+            self.pumps.append(self._with_bound(found.position, found.pump))
         else:
-            self.unconfirmed.append(self.attacks.slow_attack(view, found.position, found.pump))
+            pump = self.attacks.slow_attack(view, found.position, found.pump)
+            self.unconfirmed.append(self._with_bound(found.position, pump))
+
+    def _with_bound(self, position: int, pump: Pump) -> Pump:
+        """The pump with the repeat count after which it stops growing, when
+        every loop around its position is a counted repeat built as a loop:
+        (?:a|b|...|ab|cd|ef){1,16}x is too large to unroll 16 times, so its
+        pump looks exponential, but 16 repeats is all it can ever take."""
+        loops = self.automaton.positions[position].loops
+        bounds = self.automaton.loop_bounds
+        if not loops or any(loop not in bounds for loop in loops):
+            return pump
+        return replace(pump, bound=math.prod(bounds[loop] for loop in loops))
 
     def found(self) -> tuple[Pump, ...]:
         """Steepest first: every exponential pump before any polynomial one,

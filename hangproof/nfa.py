@@ -23,7 +23,7 @@ the automaton reads are the samples of alphabet.py.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import reduce
 
 from . import syntax
@@ -94,6 +94,9 @@ class NFA:
     conditional: frozenset[int]  # positions inside a conditional (?(1)...): no pump crosses them
     min_width: int               # fewest characters a match needs; sre refuses shorter inputs
     notes: tuple[str, ...]
+    # loops (by their text in Position.loops) that are counted repeats x{m,n}
+    # built as unbounded, with their n: a pump in them stops growing there
+    loop_bounds: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._bit = {ch: 1 << i for i, ch in enumerate(self.alphabet)}
@@ -313,6 +316,7 @@ class _Builder:
         self.scope_exit: dict[int, dict[int, Paths]] = {}
         self.scope_empty: dict[int, Paths | None] = {}
         self.loops: list[str] = []
+        self.loop_bounds: dict[str, int] = {}
         self.notes = Notes()
         self.masks: dict[CharSet, int] = {}
         self.exact = True
@@ -502,6 +506,8 @@ class _Builder:
         iteration that matched nothing, so empty parses never loop."""
         fragments = [self.fragment(node.body) for _ in range(max(lo, 1) - 1)]
         self.loops.append(render(node))
+        if node.hi is not None:
+            self.loop_bounds[render(node)] = node.hi
         loop = self.fragment(node.body)
         self.loops.pop()
         self.link(loop.last, loop.first)
@@ -592,7 +598,7 @@ class _Builder:
                    history=self.history,
                    assertions=any(p.gates for p in self._all_paths(final)),
                    conditional=frozenset(self.conditional), min_width=min_width,
-                   notes=self.notes.as_tuple())
+                   notes=self.notes.as_tuple(), loop_bounds=dict(self.loop_bounds))
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()

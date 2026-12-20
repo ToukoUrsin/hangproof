@@ -78,6 +78,25 @@ def _worse_with_hint(as_given: Result, meant: Result, hint: Hint) -> Result:
 
 def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
            budget_s: float) -> Result:
+    return _never_safe_unless_analysed(
+        _measured(pattern, flags, mode, run_proof, find_fix, budget_s))
+
+
+def _never_safe_unless_analysed(result: Result) -> Result:
+    r"""SAFE only when every construct was analysed. A part the analysis
+    could not follow (a backreference, a conditional, a stopped analysis)
+    may hide a hang that no attack we tried reaches, so the verdict is then
+    UNSUPPORTED, even when the attacks measured stayed linear: ((a+)+)\2
+    was called SAFE because its pump's attack matched, while \2 was never
+    analysed. A measured hang (HANGS_PROVEN) and a static finding
+    (CAN_HANG) stand as they are: they already say it is not safe."""
+    if result.verdict is Verdict.SAFE and result.unsupported:
+        return replace(result, verdict=Verdict.UNSUPPORTED)
+    return result
+
+
+def _measured(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
+              budget_s: float) -> Result:
     base = Result(pattern=pattern, flags=flags, mode=mode, verdict=Verdict.SAFE)
 
     compile_error = _compile_error(pattern, flags)

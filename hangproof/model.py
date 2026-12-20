@@ -22,6 +22,14 @@ POLYNOMIAL = "polynomial"
 FINITE = "finite"
 
 
+# Result.severity of a proven hang, from the length of input the proof needed:
+# a hang on a short input is reachable through nearly any input field, one
+# that needs tens of thousands of characters only where long inputs get in.
+SEVERE = "severe"
+NEEDS_LONG_INPUT = "needs-long-input"
+SEVERE_INPUT_CHARS = 1_000
+
+
 class Verdict(str, enum.Enum):
     SAFE = "safe"
     CAN_HANG = "can-hang"            # static finding; no measured proof (yet)
@@ -38,6 +46,10 @@ class Pump:
     pump: str
     suffix: str
     where: str                # human-readable location in the pattern
+    # The repeat count after which the pump stops growing, when its loop is a
+    # counted repeat x{m,n} the analysis treated as unbounded (n too large to
+    # unroll): the blow-up is then fixed, at most what n repeats give.
+    bound: int | None = None
 
     def attack(self, n: int) -> str:
         return self.prefix + self.pump * n + self.suffix
@@ -109,3 +121,19 @@ class Result:
     fix: Fix | None = None
     unsupported: tuple[str, ...] = ()
     notes: tuple[str, ...] = field(default_factory=tuple)
+
+    @property
+    def attack_length(self) -> int | None:
+        """Characters of the input the proof rests on; None unless proven."""
+        if self.verdict is not Verdict.HANGS_PROVEN or not self.proof or not self.proof.curve:
+            return None
+        return self.proof.curve[-1][0]
+
+    @property
+    def severity(self) -> str | None:
+        """SEVERE when the proof needed at most SEVERE_INPUT_CHARS characters,
+        NEEDS_LONG_INPUT when it needed more; None unless proven."""
+        length = self.attack_length
+        if length is None:
+            return None
+        return SEVERE if length <= SEVERE_INPUT_CHARS else NEEDS_LONG_INPUT

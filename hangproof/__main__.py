@@ -152,13 +152,24 @@ def _dash_pattern(argv: list[str]) -> str | None:
     return None
 
 
+EPILOG = """\
+exit codes: 0 safe, 1 hang proven by a measured run, 2 usage error or invalid
+pattern, 3 unsupported or not fully analysed, 4 can hang (not proven)
+
+severity of a proven hang (exit 1), in the JSON of check --json:
+  "severity": "severe"            the proof needed at most 1,000 characters
+  "severity": "needs-long-input"  it needed more; "attack_length" says how many
+A CI gate that blocks only severe hangs:
+  python3 -m hangproof check --json P | python3 -c \\
+    'import json, sys; sys.exit(json.load(sys.stdin)["severity"] == "severe")'
+"""
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="python3 -m hangproof",
                      description="Find regular expressions that can hang Python's re, "
                                  "prove the hang by measuring it, and prove a fix.",
-                     epilog="exit codes: 0 safe, 1 hang proven by a measured run, 2 usage "
-                            "error or invalid pattern, 3 unsupported or not fully analysed, "
-                            "4 can hang (not proven)")
+                     epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     check = commands.add_parser("check", help="check one pattern",

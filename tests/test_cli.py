@@ -39,6 +39,9 @@ PROVEN = Proof("re.search", ((21, 0.01), (31, 1.5)), True, "x2.0 per +2 chars")
 # Under the budget at the length cap, but growing: still a CAN_HANG, never SAFE.
 UNPROVEN = Proof("re.search", ((50_000, 0.05), (100_000, 0.2)), False, "~n^2.0")
 
+# The severity every proven headline ends with when the proof needed a short input.
+SEVERE = "severe: under 1,000 characters of input are enough"
+
 
 def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=(),
                   fix_stopped_after=None) -> dict:
@@ -470,7 +473,7 @@ class TextReportTest(unittest.TestCase):
         stopped = Proof("re.search", ((131, 0.02), (257, 10.0)), True, "~n^3.1", stopped=True)
         text = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=stopped))
         self.assertEqual(text.splitlines()[0], "HANGS: re.search ran for over 10 s (stopped) "
-                                               "on a 257-character input (exponential)")
+                                               "on a 257-character input (exponential); " + SEVERE)
         self.assertNotIn("took", text)
         self.assertIn("      257       >10 s  <- hang (stopped at the limit)", text)
         document = report.result_to_json(a_result(Verdict.HANGS_PROVEN, proof=stopped))
@@ -491,7 +494,7 @@ class TextReportTest(unittest.TestCase):
         text = report.render_text(result, width=100)
         self.assertEqual(text.splitlines()[0],
                          "HANGS: re.fullmatch took 1.31 s on this 25-character input (finite "
-                         "blow-up: the work grows with the pattern, not the input)")
+                         "blow-up: the work grows with the pattern, not the input); " + SEVERE)
         self.assertEqual(report.attack_code(result),
                          "re.fullmatch(P, 'aaaaaaaaaaaaaaaaaaaaaaaa!')")
         self.assertNotIn("* n", text)
@@ -510,7 +513,7 @@ class TextReportTest(unittest.TestCase):
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]
         self.assertEqual(
-            first, "HANGS: re.search took 1.50 s on a 31-character input (exponential)")
+            first, "HANGS: re.search took 1.50 s on a 31-character input (exponential); " + SEVERE)
 
     def test_the_attack_line_is_python_that_rebuilds_the_slowest_measured_input(self):
         pump = Pump("polynomial", 5, '""', '"', "\n", "group 1")
@@ -722,8 +725,8 @@ class ColourTest(unittest.TestCase):
 
 
 class JsonReportTest(unittest.TestCase):
-    KEYS = {"schema", "pattern", "flags", "flag_names", "mode", "verdict", "pumps", "attack",
-            "proof", "fix", "candidate", "unsupported", "notes"}
+    KEYS = {"schema", "pattern", "flags", "flag_names", "mode", "verdict", "severity",
+            "attack_length", "pumps", "attack", "proof", "fix", "candidate", "unsupported", "notes"}
 
     def test_keys_are_stable_for_every_verdict(self):
         for verdict in Verdict:

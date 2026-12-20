@@ -12,13 +12,14 @@ import re
 import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
-from .model import EXPONENTIAL, FINITE, Fix, FixStep, Proof, Pump, Result, Verdict
+from .model import (EXPONENTIAL, FINITE, SEVERE, SEVERE_INPUT_CHARS, Fix, FixStep, Proof, Pump,
+                    Result, Verdict)
 from .sweep import LINEAR_BUT_SLOW
 
 # 2: a rewrite that failed verification moved from "fix" to "candidate", so a
 # consumer that applies "fix" can never apply an unverified one.
 # 3: a scan records the paths it was given ("paths"), since it takes several.
-JSON_SCHEMA_VERSION = 3
+JSON_SCHEMA_VERSION = 4
 
 # The longest curve that stays a "tiny table"; the earliest rows are the least
 # interesting because they all run in microseconds.
@@ -148,7 +149,12 @@ def result_to_json(result: Result) -> dict:
     flags        int, the re flag bits; flag_names lists them by name
     mode         "search" | "match" | "fullmatch"
     verdict      "safe" | "can-hang" | "hangs-proven" | "unsupported" | "invalid"
-    pumps        [{kind, degree, prefix, pump, suffix, where}], the attack first
+    severity     null | "severe" | "needs-long-input", for hangs-proven only: severe when
+                 the proof needed at most 1,000 characters of input
+    attack_length  null | int, characters of the input the proof rests on (hangs-proven)
+    pumps        [{kind, degree, prefix, pump, suffix, where, bound}], the attack first;
+                 bound is null, or the repeat count of a counted repeat x{m,n} after
+                 which that pump stops growing
     attack       str | null, Python that reproduces the attack against P
     proof        null | {call, curve: [[chars, seconds], ...], proven, growth, stopped}; stopped
                  means the last run was killed at the time limit, its seconds a lower bound
@@ -169,6 +175,8 @@ def result_to_json(result: Result) -> dict:
         "flag_names": flag_names(result.flags),
         "mode": result.mode,
         "verdict": result.verdict.value,
+        "severity": result.severity,
+        "attack_length": result.attack_length,
         "pumps": [_pump_to_json(pump) for pump in result.pumps],
         "attack": attack_code(result),
         "proof": _proof_to_json(result.proof),
@@ -241,7 +249,7 @@ def _headline_parts(result: Result) -> tuple[str, str]:
         # A finite blow-up has one fixed attack, not a family of growing ones.
         article = "this" if result.pumps[0].kind == FINITE else "a"
         return "HANGS", (f"{result.proof.call} {timing} on {article} {chars:,}-character "
-                         f"input ({growth})")
+                         f"input ({growth}); {_severity_text(result)}")
     if result.pumps[0].kind == FINITE or result.pumps[0].degree == 1:
         return "CAN HANG", f"{growth}, under {call}; not proven by a measured run"
     return "CAN HANG", f"{growth} backtracking under {call}; not proven by a measured run"
@@ -393,7 +401,20 @@ def _residual_text(residual: str) -> str:
     return f"{residual}: defuses this attack, still not linear"
 
 
+def _severity_text(result: Result) -> str:
+    if result.severity == SEVERE:
+        return f"severe: under {SEVERE_INPUT_CHARS:,} characters of input are enough"
+    return f"needs long input: about {result.attack_length:,} characters"
+
+
 def _growth_kind(pump: Pump) -> str:
+    if pump.bound is not None:
+        return (f"{_unbounded_growth_kind(pump)} up to {pump.bound:,} repeats, then fixed: "
+                f"a blow-up bounded by the repeat count")
+    return _unbounded_growth_kind(pump)
+
+
+def _unbounded_growth_kind(pump: Pump) -> str:
     if pump.kind == EXPONENTIAL:
         return "exponential"
     if pump.kind == FINITE:
@@ -453,7 +474,7 @@ def _scan_summary(checked, skipped, files_scanned: int) -> str:
 
 def _pump_to_json(pump: Pump) -> dict:
     return {"kind": pump.kind, "degree": pump.degree, "prefix": pump.prefix,
-            "pump": pump.pump, "suffix": pump.suffix, "where": pump.where}
+            "pump": pump.pump, "suffix": pump.suffix, "where": pump.where, "bound": pump.bound}
 
 
 def _proof_to_json(proof: Proof | None) -> dict | None:

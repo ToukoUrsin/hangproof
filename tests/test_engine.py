@@ -1422,6 +1422,107 @@ class CoarseFallbackTest(EngineCase):
         self.assertNotIn(ambiguity.COARSE_NOTE, result.notes)
 
 
+class NeverSafeUnlessAnalysedTest(EngineCase):
+    r"""A pattern with a backreference or a conditional is never SAFE (exit 0):
+    it ends HANGS_PROVEN when a measured proof exists, else UNSUPPORTED
+    (exit 3), even when the attacks tried stayed linear (judge round 7:
+    ((a+)+)\2 printed SAFE while listing \2 as not analysed)."""
+
+    PATTERNS = (r"((a+)+)\2", r"(?:(a)\1)+$", r"(?P<x>a+)+(?P=x)", r"(a)?(?(1)a|b)",
+                r"(a+)+(?(1)a|b)", r"(a)(b)\2+\1")
+
+    def test_backreferences_and_conditionals_never_end_safe(self):
+        for pattern in self.PATTERNS:
+            for mode in ("search", "fullmatch"):
+                with self.subTest(pattern=pattern, mode=mode):
+                    result = check(pattern, 0, mode, prove=True, fix=False)
+                    self.assertIn(result.verdict, (Verdict.HANGS_PROVEN, Verdict.UNSUPPORTED))
+                    self.assertTrue(result.unsupported)
+
+    def test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop(self):
+        run = subprocess.run([sys.executable, "-m", "hangproof", "check", "--no-fix",
+                              r"((a+)+)\2"], capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 3, run.stdout)
+        self.assertTrue(run.stdout.startswith("UNSUPPORTED"), run.stdout)
+
+    def test_a_safe_result_with_an_unanalysed_part_becomes_unsupported(self):
+        from hangproof.api import _never_safe_unless_analysed
+        from hangproof.model import Result
+        unanalysed = Result("x", 0, "search", Verdict.SAFE, unsupported=("backreference \\1",))
+        self.assertIs(_never_safe_unless_analysed(unanalysed).verdict, Verdict.UNSUPPORTED)
+        analysed = Result("x", 0, "search", Verdict.SAFE)
+        self.assertIs(_never_safe_unless_analysed(analysed).verdict, Verdict.SAFE)
+
+
+class SeverityTest(unittest.TestCase):
+    """Every proven hang says how long an input it needed: severe at most
+    1,000 characters, needs-long-input above (judge round 7: \\d+$ needs
+    65,537 characters for 1 s and printed the same as a 24-character
+    exponential blow-up). Verdicts and exit codes do not change."""
+
+    @staticmethod
+    def proven(chars):
+        from hangproof.model import Proof, Pump, Result
+        pump = Pump("polynomial", 2, "", "0", "!", "re.search retrying, then \\d+")
+        proof = Proof("re.search", ((chars // 2, 0.3), (chars, 1.2)), True, "~n^2.0")
+        return Result(r"\d+$", 0, "search", Verdict.HANGS_PROVEN, pumps=(pump,), proof=proof)
+
+    def test_severity_follows_the_length_the_proof_needed(self):
+        from hangproof.model import NEEDS_LONG_INPUT, SEVERE
+        self.assertEqual((self.proven(1_000).severity, self.proven(1_000).attack_length),
+                         (SEVERE, 1_000))
+        self.assertEqual(self.proven(1_001).severity, NEEDS_LONG_INPUT)
+
+    def test_only_a_proven_hang_has_a_severity(self):
+        from dataclasses import replace
+        unproven = replace(self.proven(10), verdict=Verdict.CAN_HANG)
+        self.assertEqual((unproven.severity, unproven.attack_length), (None, None))
+
+    def test_severity_is_in_the_json_and_the_first_line(self):
+        from hangproof import report
+        document = report.result_to_json(self.proven(65_537))
+        self.assertEqual((document["severity"], document["attack_length"]),
+                         ("needs-long-input", 65_537))
+        first = report.render_text(self.proven(65_537)).splitlines()[0]
+        self.assertIn("needs long input: about 65,537 characters", first)
+        self.assertIn("severe:", report.render_text(self.proven(24)).splitlines()[0])
+
+    def test_the_help_says_how_a_ci_gate_reads_the_severity(self):
+        run = subprocess.run([sys.executable, "-m", "hangproof", "--help"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertIn('"severity": "needs-long-input"', run.stdout)
+
+
+class BoundedRepeatLabelTest(EngineCase):
+    """A pump in a counted repeat too large to unroll grows only up to its
+    bound: labelled as such, not as plain exponential (judge round 7)."""
+
+    PATTERN = "(?:a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|ab|cd|ef){1,16}x"
+
+    def test_the_pump_carries_the_repeat_bound(self):
+        from hangproof import report
+        pump = self.assertExponential(self.PATTERN).pumps[0]
+        self.assertEqual(pump.bound, 16)
+        result = check(self.PATTERN, 0, "search", prove=False, fix=False)
+        self.assertIn("up to 16 repeats", report.render_text(result).splitlines()[0])
+        self.assertEqual(report.result_to_json(result)["pumps"][0]["bound"], 16)
+
+    def test_a_pump_in_an_unbounded_loop_has_no_bound(self):
+        self.assertIsNone(self.assertExponential(r"^(a+)+$").pumps[0].bound)
+
+
+class GrowthWordingTest(unittest.TestCase):
+    def test_a_proof_run_stopped_at_the_limit_is_not_called_too_fast(self):
+        # judge round 7: (?:[a-z]{0,16}[0-9]{0,16}){0,16}$ said "too fast to fit"
+        # about runs whose proof was killed at 10 s on 35 characters
+        from hangproof.prove import describe_growth
+        text = describe_growth("exponential", [], 2, stopped_at=10.0)
+        self.assertTrue(text.startswith("not fitted: the proof run was stopped at the 10 s limit"),
+                        text)
+        self.assertNotIn("too fast", text)
+        self.assertIn("too fast", describe_growth("exponential", [], 2))
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first

@@ -27,7 +27,11 @@ def main() -> None:
     result = check(request["pattern"], flags=request.get("flags", 0), mode=request["mode"],
                    budget_s=request["budget_s"], fix=request.get("fix", True),
                    pasted=True)  # a visitor pastes text, so check the regex it probably wraps too
-    sys.stdout.write(json.dumps(asdict(result), default=_plain))
+    document = asdict(result)
+    # derived fields asdict leaves out: how long an input the proof needed
+    document["severity"] = result.severity
+    document["attack_length"] = result.attack_length
+    sys.stdout.write(json.dumps(document, default=_plain))
 
 
 if __name__ == "__main__":

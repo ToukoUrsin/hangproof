@@ -526,6 +526,11 @@ def describe_growth(kind: str, curve, pump_chars: int, stopped_at: float | None 
     """
     slow = [(chars, seconds) for chars, seconds in curve if seconds >= NOISE_FLOOR_S]
     points = slow[-FIT_POINTS:]
+    if len({chars for chars, _ in points}) < 2 and stopped_at is not None:
+        # the runs were not too fast: the one that proved it was killed at the limit
+        return (f"not fitted: the proof run was stopped at the {stopped_at:g} s limit (its time is "
+                f"a lower bound), and fewer than 2 shorter runs took over "
+                f"{NOISE_FLOOR_S * 1000:g} ms, too few to fit a curve")
     if len({chars for chars, _ in points}) < 2:
         text = f"too fast to fit (fewer than 2 runs over {NOISE_FLOOR_S * 1000:g} ms)"
     elif kind == EXPONENTIAL:
