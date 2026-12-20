@@ -16,6 +16,9 @@ hangproof does not control:
   fresh interpreter, is a FALSE SAFE. Short of that, if the slowest attack
   takes three times as long at 20,000 characters as at 10,000, the pattern
   is SUPERLINEAR: SAFE promises linear time, and that growth is quadratic.
+  These attacks hit the static SAFE (prove=False); each one they break is
+  checked again with the default check, whose measured sweep runs before a
+  SAFE stands, and only a SAFE that survives it is a broken promise.
 * A verified fix. The rewrite and the original are compared again on 50,000
   fresh strings (another seed, plus strings hangproof's own sampler never
   makes: every short string over the alphabet, random strings, and one or two
@@ -119,7 +122,7 @@ ANALYSIS_LIMIT_S = TIME_SAFETY_NET_S + 2.0
 # A whole case (two analyses, a fix with its own verification, the
 # attacks) that runs longer than this is reported as stuck.
 CASE_LIMIT_S = 300.0
-EXAMPLES_PER_KIND = 5
+EXAMPLES_PER_KIND = 20
 FUZZ_SEED = 20261219
 # Two hash seeds for the same analyses: str hashing decides set and dict
 # order, the most likely source of results that differ between runs.
@@ -127,10 +130,16 @@ HASH_SEEDS = ("1", "2")
 
 FINDING_KINDS = ("crash", "nondeterministic", "nondeterministic_across_hash_seeds",
                  "over_time_limit", "stuck", "invalid_mismatch", "unanalysed_called_safe",
-                 "false_safe", "superlinear_safe", "false_fix_disagrees", "false_fix_slow",
+                 "static_false_safe", "static_superlinear_safe",
+                 "false_safe_after_sweep", "superlinear_safe_after_sweep",
+                 "false_fix_disagrees", "false_fix_slow",
                  "false_safe_in_fix", "superlinear_safe_in_fix",
                  # the fuzz's own matcher process died on this case: no verdict either way
                  "matcher_error")
+# A static SAFE (check with prove=False, the CLI's --no-prove) that the default
+# check, with its measured sweep, no longer calls SAFE: reported, but not a
+# broken promise of the default check.
+STATIC_ONLY_KINDS = ("static_false_safe", "static_superlinear_safe")
 
 
 @dataclass(frozen=True)
@@ -785,17 +794,42 @@ def fix_findings(case: Case, result: Result, sample_size: int, matcher: Matcher)
     if fix.residual == "safe":
         attacked = attack_generically(fix.pattern, case.flags, case.mode, matcher)
         stats["generic_attacks"] = attacked.attacks
-        findings += _attack_findings(attacked, case, "_in_fix", f"rewrite {fix.pattern!r}: ")
+        findings += _attack_findings(attacked, case, ("false_safe_in_fix", "superlinear_safe_in_fix"),
+                                     f"rewrite {fix.pattern!r}: ")
     return stats, findings
 
 
-def _attack_findings(attacked: AttackReport, case: Case, kind_suffix: str = "",
+def _attack_findings(attacked: AttackReport, case: Case, kinds: tuple[str, str],
                      prefix: str = "") -> list[Finding]:
+    """A Finding of kinds[0] for a confirmed hang, or of kinds[1] for super-linear growth."""
+    hang_kind, growth_kind = kinds
     if attacked.hang:
-        return [Finding("false_safe" + kind_suffix, case, prefix + attacked.hang)]
+        return [Finding(hang_kind, case, prefix + attacked.hang)]
     if attacked.growth:
-        return [Finding("superlinear_safe" + kind_suffix, case, prefix + attacked.growth)]
+        return [Finding(growth_kind, case, prefix + attacked.growth)]
     return []
+
+
+def _safe_findings(attacked: AttackReport, case: Case, report: dict) -> list[Finding]:
+    """What the generic attacks broke of a static SAFE, and whether the full check breaks it too.
+
+    check(prove=False) is the analysis alone; the default check, which is
+    what hangproof promises, also runs a measured sweep before a SAFE
+    stands. So a static miss is checked again with the defaults, and only if
+    that also says SAFE is the promise itself broken.
+    """
+    static = _attack_findings(attacked, case, ("static_false_safe", "static_superlinear_safe"))
+    if not static:
+        return []
+    try:
+        swept = check(case.pattern, case.flags, case.mode, fix=False)
+    except Exception:   # a crash of the full check is a crash like any other
+        return static + [Finding("crash", case, "check(): " + traceback.format_exc(limit=-4))]
+    report["verdict_after_sweep"] = swept.verdict.value
+    if swept.verdict is not Verdict.SAFE:
+        return static
+    return static + _attack_findings(attacked, case, ("false_safe_after_sweep",
+                                                      "superlinear_safe_after_sweep"))
 
 
 def _fix_attack_shape(pump) -> tuple[str, str, int, str]:
@@ -821,8 +855,9 @@ def _slowest_attack_on(rewrite: str, case: Case, pumps, matcher: Matcher) -> flo
 
 # --- one case, end to end -----------------------------------------------------
 
-def examine(case: Case, sample_size: int = FRESH_SAMPLE) -> dict:
-    """Every check that applies to one case; the report is plain JSON."""
+def examine(case: Case, sample_size: int = FRESH_SAMPLE, check_fixes: bool = True) -> dict:
+    """Every check that applies to one case (the fix checks only with
+    check_fixes); the report is plain JSON."""
     static = static_findings(case)
     result, findings = static.result, list(static.findings)
     report = {"case": dataclasses.asdict(case), "findings": findings, "attacks": 0, "fix": None,
@@ -836,8 +871,8 @@ def examine(case: Case, sample_size: int = FRESH_SAMPLE) -> dict:
             if result.verdict is Verdict.SAFE:
                 attacked = attack_generically(case.pattern, case.flags, case.mode, matcher)
                 report["attacks"] = attacked.attacks
-                findings += _attack_findings(attacked, case)
-            elif result.verdict is Verdict.CAN_HANG:
+                findings += _safe_findings(attacked, case, report)
+            elif result.verdict is Verdict.CAN_HANG and check_fixes:
                 report["fix"] = _fix_report(case, sample_size, matcher, findings)
     except ChildProcessError as error:
         # The oracle failed, not hangproof: the case is listed, the run goes on.
@@ -876,11 +911,11 @@ def _examine_with_time_limit(job) -> dict:
     re call; those all run in Matcher's killable child, so the alarm always
     lands. SIGALRM exists only on POSIX, where the full fuzz runs.
     """
-    case, sample_size = job
+    case, sample_size, check_fixes = job
     signal.signal(signal.SIGALRM, _raise_stuck)
     signal.setitimer(signal.ITIMER_REAL, CASE_LIMIT_S)
     try:
-        return examine(case, sample_size)
+        return examine(case, sample_size, check_fixes)
     except _Stuck:
         return {"case": dataclasses.asdict(case), "verdict": "stuck", "attacks": 0, "fix": None,
                 "budget_stop": False, "fingerprint": "stuck",
@@ -912,27 +947,32 @@ def _pool(workers: int, hash_seed: str):
         return context.Pool(workers)
 
 
-def run(cases: list[Case], workers: int, sample_size: int) -> list[dict]:
-    """Every case examined under one hash seed and fingerprinted under another."""
+def run(cases: list[Case], workers: int, sample_size: int, check_fixes: bool, checkpoint) -> None:
+    """Every case examined under one hash seed and fingerprinted under another.
+
+    checkpoint(reports) gets the reports so far, in case order, after every
+    tenth of the cases and at the end, so a run stopped from outside still
+    leaves its results behind.
+    """
     with _pool(workers, HASH_SEEDS[1]) as pool:
         others = pool.map(hash_seed_fingerprint, cases, chunksize=8)
     reports: list[dict] = []
     with _pool(workers, HASH_SEEDS[0]) as pool:
-        jobs = [(case, sample_size) for case in cases]
+        jobs = [(case, sample_size, check_fixes) for case in cases]
         for report in pool.imap_unordered(_examine_with_time_limit, jobs):
+            case = cases[report["case"]["number"]]
+            if report["fingerprint"] not in ("stuck", others[case.number]):
+                report["findings"].append(Finding("nondeterministic_across_hash_seeds", case,
+                                                  f"PYTHONHASHSEED {HASH_SEEDS[0]} and {HASH_SEEDS[1]} "
+                                                  f"give different Results"))
             reports.append(report)
-            if len(reports) % max(1, len(cases) // 10) == 0:
+            if len(reports) % max(1, len(cases) // 10) == 0 and len(reports) < len(cases):
                 print(f"fuzz: {len(reports)}/{len(cases)} cases", file=sys.stderr, flush=True)
-    reports.sort(key=lambda report: report["case"]["number"])
-    for case, report, other in zip(cases, reports, others):
-        if report["fingerprint"] not in ("stuck", other):
-            report["findings"].append(Finding("nondeterministic_across_hash_seeds", case,
-                                              f"PYTHONHASHSEED {HASH_SEEDS[0]} and {HASH_SEEDS[1]} "
-                                              f"give different Results"))
-    return reports
+                checkpoint(sorted(reports, key=lambda done: done["case"]["number"]))
+    checkpoint(sorted(reports, key=lambda done: done["case"]["number"]))
 
 
-def summarise(reports: list[dict], arguments: dict, seconds: float) -> dict:
+def summarise(reports: list[dict], command: str, seconds: float, planned: int) -> dict:
     findings = [finding for report in reports for finding in report["findings"]]
     by_kind = Counter(finding.kind for finding in findings)
     fixes = [report["fix"] for report in reports if report["fix"]]
@@ -947,15 +987,17 @@ def summarise(reports: list[dict], arguments: dict, seconds: float) -> dict:
         "fixes_checked": len(checked),
         "fix_strings_compared": sum(fix["compared"] for fix in checked),
         "fix_strings_undecided": sum(fix["undecided"] for fix in checked),
+        # what the default check, with its sweep, says of each static miss
+        "static_misses_after_sweep": dict(Counter(report["verdict_after_sweep"] for report in reports
+                                                  if "verdict_after_sweep" in report)),
         **{kind: by_kind[kind] for kind in FINDING_KINDS},
     }
     counts["false_fix"] = counts["false_fix_disagrees"] + counts["false_fix_slow"]
     examples = {kind: [_example(finding) for finding in findings if finding.kind == kind][:EXAMPLES_PER_KIND]
                 for kind in FINDING_KINDS if by_kind[kind]}
-    return {"command": "python3 -m bench.fuzz " + " ".join(f"--{k.replace('_', '-')} {v}"
-                                                         for k, v in arguments.items()),
+    return {"command": command,
             "python": platform.python_version(), "seconds": round(seconds, 1),
-            "counts": counts, "counterexamples": examples}
+            "complete": len(reports) == planned, "counts": counts, "counterexamples": examples}
 
 
 def _example(finding: Finding) -> dict:
@@ -969,17 +1011,26 @@ def main(argv=None) -> int:
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--sample", type=int, default=FRESH_SAMPLE,
                         help="fresh strings per verified fix (default %(default)s)")
+    parser.add_argument("--no-fixes", action="store_true",
+                        help="skip the fix checks: verdicts and the attacks on SAFE only")
     parser.add_argument("--out", type=Path, default=Path(__file__).with_name("fuzz.json"))
     args = parser.parse_args(argv)
     start = time.perf_counter()
     cases = generate_cases(args.seed, args.patterns)
-    reports = run(cases, args.workers, args.sample)
-    arguments = {"patterns": args.patterns, "seed": args.seed, "workers": args.workers,
-                 "sample": args.sample}
-    summary = summarise(reports, arguments, time.perf_counter() - start)
-    args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps(summary["counts"], indent=2))
-    broken = sum(summary["counts"][kind] for kind in FINDING_KINDS)
+    command = (f"python3 -m bench.fuzz --patterns {args.patterns} --seed {args.seed} "
+               f"--workers {args.workers} --sample {args.sample}"
+               + (" --no-fixes" if args.no_fixes else ""))
+    summaries = []
+
+    def checkpoint(reports: list[dict]) -> None:
+        summary = summarise(reports, command, time.perf_counter() - start, len(cases))
+        args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        summaries.append(summary)
+
+    run(cases, args.workers, args.sample, not args.no_fixes, checkpoint)
+    final = summaries[-1]
+    print(json.dumps(final["counts"], indent=2))
+    broken = sum(final["counts"][kind] for kind in FINDING_KINDS if kind not in STATIC_ONLY_KINDS)
     return 1 if broken else 0
 
 
