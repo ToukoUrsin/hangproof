@@ -43,7 +43,11 @@
   .pill.hangs { color: var(--hang); background: var(--hang-bg); }
   .pill.safe { color: var(--safe); background: var(--safe-bg); }
   .pill.other { color: var(--warn); background: var(--warn-bg); }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pill.small { font-size: 11px; padding: 2px 8px; }
+  .pill.severe { color: var(--hang); background: var(--hang-bg); }
+  .pill.long-input { color: var(--warn); background: var(--warn-bg); }
+  #rejected summary { cursor: pointer; color: var(--warn); font-size: 14px; }
   .payoff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font: 600 clamp(24px, 5vw, 32px)/1.2 var(--mono); margin: 14px 0 2px; }
   .payoff .before { color: var(--hang); }
   .payoff .after { color: var(--safe); }
@@ -110,13 +114,13 @@
   </form>
 
   <section class="result" id="result" aria-live="polite" hidden>
-    <div class="pills"><span class="pill" id="pill"></span><span class="pill safe" id="fixpill" hidden>Fix: verified</span></div>
+    <div class="pills"><span class="pill" id="pill"></span><span class="pill small" id="severitypill" hidden></span><span class="pill safe" id="fixpill" hidden>Fix: verified</span></div>
     <p class="headline" id="headline"></p>
     <div id="payoffBlock" hidden><p class="payoff"><span class="before" id="before"></span><span class="arrow">→</span><span class="after" id="after"></span></p><p class="payoff-label">the same attack string, before and after the fix</p></div>
     <p class="sub" id="sub"></p>
     <div id="attackBlock"><h2>Reproduce it</h2><div class="codebox"><pre id="attack"></pre><button type="button" class="copy" data-copy="attack">Copy</button></div></div>
     <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" role="img"></svg><div class="legend"><span><i style="background:#b42318"></i>original</span><span id="legendFix"><i style="background:#067647"></i>after the fix</span></div></div>
-    <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div>
+    <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div id="fixBody"><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div><details id="rejected" hidden><summary>A rewrite was tried and rejected: not a fix, do not copy it (show it and why)</summary></details></div>
     <div id="notesBlock"><h2>Notes</h2><ul class="notes" id="notes"></ul></div>
     <p class="cached" id="cached" hidden></p>
   </section>
@@ -205,7 +209,28 @@ function drawCurve(curve, fixSeconds) {
   svg.setAttribute("aria-label", "Match time grows from " + duration(curve[0][1]) + " to " + duration(maxY) + " as the input grows to " + maxX + " characters");
 }
 
+// The engine's severity of a hang (the field is new: older answers, such as the
+// cached examples, lack it, so a missing or unknown value shows no badge).
+const SEVERITY_BADGES = {
+  "severe": ["severe", "Severe"],
+  "needs-long-input": ["long-input", "Needs long input"],
+};
+
+function severityBadge(r) {
+  const badge = $("severitypill");
+  const known = typeof r.severity === "string" ? SEVERITY_BADGES[r.severity] : undefined;
+  badge.hidden = !known;
+  if (known) {
+    badge.className = "pill small " + known[0];
+    badge.textContent = known[1];
+    badge.title = Number.isInteger(r.attack_length)
+      ? "The measured hang needed an input of " + r.attack_length.toLocaleString() + " characters."
+      : "";
+  }
+}
+
 function verdictPill(r) {
+  severityBadge(r);
   const pill = $("pill");
   const hangs = r.verdict === "hangs-proven" || r.verdict === "can-hang";
   pill.className = "pill " + (hangs ? "hangs" : r.verdict === "safe" ? "safe" : "other");
@@ -276,8 +301,8 @@ function render(r, cachedNote) {
   }
   $("fixBlock").hidden = !fix;
   if (fix) {
+    placeFixBody(!verified);
     $("fix").textContent = fix.pattern;
-    $("fixTitle").textContent = verified ? "Fix" : "Rejected rewrite (not a fix, do not copy)";
     $("fixCopy").hidden = !verified;
     const residual = fix.residual === "safe"
       ? " A fresh analysis of the fix finds no catastrophic backtracking left."
@@ -303,6 +328,19 @@ function render(r, cachedNote) {
   $("cached").hidden = !cachedNote;
   $("cached").textContent = cachedNote || "";
   $("result").hidden = false;
+}
+
+// A rejected rewrite still hangs or changes what the regex matches: it goes behind a
+// closed details element, so nobody copies it by mistake from an open block.
+function placeFixBody(rejected) {
+  $("fixTitle").hidden = rejected;
+  $("rejected").hidden = !rejected;
+  if (rejected) {
+    $("rejected").open = false;
+    $("rejected").appendChild($("fixBody"));
+  } else {
+    $("fixTitle").after($("fixBody"));
+  }
 }
 
 // People paste regexes with their source notation still on. Offer the regex they meant,
@@ -331,9 +369,36 @@ function flagLetters() {
   return [...document.querySelectorAll(".flags input:checked")].map(box => box.value).join("");
 }
 
-// Keep what the visitor typed in the address, so a reload or a shared link shows it again.
+// The address holds the pattern, mode and flags of every check, so a reload, a
+// shared link or the Back button shows that check again.
+function stateFromHash() {
+  const saved = new URLSearchParams(location.hash.slice(1));
+  if (!saved.has("p")) return null;
+  const savedMode = saved.get("mode");
+  return {
+    pattern: saved.get("p"),
+    mode: ["search", "match", "fullmatch"].includes(savedMode) ? savedMode : "search",
+    flags: saved.get("flags") || "",
+  };
+}
+
+function applyState(state) {
+  $("pattern").value = state.pattern;
+  setMode(state.mode);
+  for (const box of document.querySelectorAll(".flags input")) box.checked = state.flags.includes(box.value);
+  growTextarea();
+  showHint();
+}
+
+// Each new check is a history entry of its own, so Back returns to the previous one.
 function remember(pattern) {
-  history.replaceState(null, "", "#" + new URLSearchParams({ p: pattern, mode, flags: flagLetters() }).toString());
+  const hash = "#" + new URLSearchParams({ p: pattern, mode, flags: flagLetters() }).toString();
+  if (location.hash !== hash) history.pushState(null, "", hash);
+}
+
+function clearError() {
+  $("error").hidden = true;
+  $("error").textContent = "";
 }
 
 async function post(body) {
@@ -343,8 +408,11 @@ async function post(body) {
   return answer;
 }
 
-async function runCheck(event) {
+// fromHistory: the check was asked for by the address (a reload, a link, Back),
+// which already holds it, so no new history entry is made.
+async function runCheck(event, fromHistory = false) {
   if (event) event.preventDefault();
+  clearError();
   const pattern = $("pattern").value;
   if (pattern.length > 2000) {
     $("result").hidden = true;
@@ -360,8 +428,7 @@ async function runCheck(event) {
     $("error").hidden = false;
     return;
   }
-  remember(pattern);
-  $("error").hidden = true;
+  if (!fromHistory) remember(pattern);
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
   $("result").classList.add("stale");
@@ -376,7 +443,7 @@ async function runCheck(event) {
     render(quick, "");
     if (quick.verdict === "hangs-proven" || quick.verdict === "can-hang") {
       $("fixBlock").hidden = false;
-      $("fixTitle").textContent = "Fix";
+      placeFixBody(false);
       $("fix").textContent = "Searching for a rewrite and testing it...";
       $("fixline").textContent = "";
       $("fixCopy").hidden = true;
@@ -401,13 +468,26 @@ async function runCheck(event) {
   }
 }
 
-function showExample(ex) {
+function showExample(ex, fromHistory = false) {
+  clearError();
   for (const box of document.querySelectorAll(".flags input")) box.checked = false;
   $("pattern").value = ex.result.pattern;
   growTextarea();
   showHint();
   setMode(ex.result.mode);
+  if (!fromHistory) remember(ex.result.pattern);
   render(ex.result, "Cached from " + ex.measured_at + " · press Check to measure it again live.");
+}
+
+// The check an address asks for: a cached example when it is one, else a live check.
+function showState(state, examples) {
+  const example = examples.find(ex => ex.result.pattern === state.pattern && ex.result.mode === state.mode && !state.flags);
+  if (example) {
+    showExample(example, true);
+  } else {
+    applyState(state);
+    runCheck(null, true);
+  }
 }
 
 async function init() {
@@ -430,16 +510,17 @@ async function init() {
     chip.addEventListener("click", () => showExample(ex));
     $("chips").appendChild(chip);
   }
-  const saved = new URLSearchParams(location.hash.slice(1));
-  if (saved.has("p")) {
-    $("pattern").value = saved.get("p");
-    setMode(["search", "match", "fullmatch"].includes(saved.get("mode")) ? saved.get("mode") : "search");
-    for (const box of document.querySelectorAll(".flags input")) box.checked = (saved.get("flags") || "").includes(box.value);
-    growTextarea();
-    showHint();
+  window.addEventListener("popstate", () => {
+    const state = stateFromHash();
+    if (state) showState(state, examples);
+    else if (examples.length) showExample(examples[0], true);
+  });
+  const saved = stateFromHash();
+  if (saved) {
+    showState(saved, examples);
   } else if (examples.length && $("pattern").value === "") {
     // Do not overwrite anything the visitor typed while the examples were loading.
-    showExample(examples[0]);
+    showExample(examples[0], true);
   }
 }
 init();
