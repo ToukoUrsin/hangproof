@@ -346,6 +346,13 @@ async function post(body) {
 async function runCheck(event) {
   if (event) event.preventDefault();
   const pattern = $("pattern").value;
+  if (pattern.length > 2000) {
+    $("result").hidden = true;
+    $("error").className = "error";
+    $("error").textContent = "This demo checks patterns up to 2,000 characters; the command-line tool accepts up to 100,000.";
+    $("error").hidden = false;
+    return;
+  }
   if (pattern === "") {
     $("result").hidden = true;
     $("error").className = "error";
@@ -373,7 +380,13 @@ async function runCheck(event) {
       $("fix").textContent = "Searching for a rewrite and testing it...";
       $("fixline").textContent = "";
       $("fixCopy").hidden = true;
-      render(await post(request), "");
+      try {
+        render(await post(request), "");
+      } catch (fixErr) {
+        // The verdict above was measured and stays; only the fix search failed.
+        $("fix").textContent = "";
+        $("fixline").textContent = "The fix search could not run on the demo server just now (" + fixErr.message + ") The verdict above stands; the command-line tool runs the fix search on your machine.";
+      }
     }
   } catch (err) {
     // Never leave an earlier pattern's result under an input it does not belong to.

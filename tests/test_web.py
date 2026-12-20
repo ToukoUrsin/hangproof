@@ -31,6 +31,7 @@ class DemoServerTest(unittest.TestCase):
 
     def setUp(self):
         server._recent_requests.clear()
+        server._answers.clear()
 
     def post(self, payload, raw=None):
         data = raw if raw is not None else json.dumps(payload).encode("utf-8")
@@ -98,10 +99,17 @@ class DemoServerTest(unittest.TestCase):
         self.assertEqual(status, 504)
         self.assertIn("command-line tool", body["error"])
 
+    def test_the_same_request_is_answered_from_memory(self):
+        payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}
+        self.post(payload)
+        status, body = self.post(payload)
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("remembered"))
+
     def test_one_client_is_rate_limited(self):
         with mock.patch.object(server, "REQUESTS_PER_MINUTE", 1):
             self.post({"pattern": "a"})
-            status, body = self.post({"pattern": "a"})
+            status, body = self.post({"pattern": "b"})
         self.assertEqual(status, 429)
         self.assertIn("minute", body["error"])
 

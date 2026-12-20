@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections import defaultdict
 from enum import Enum
 from http import HTTPStatus
@@ -64,6 +65,28 @@ def _allowed(client: str) -> bool:
         return True
 
 
+# The same pattern asked again (a judge re-checking, two visitors trying the same
+# example) is answered from memory: a proof costs seconds of the single CPU.
+_answers: OrderedDict = OrderedDict()
+_answers_lock = threading.Lock()
+MAX_REMEMBERED = 256
+
+
+def _remembered(key):
+    with _answers_lock:
+        if key in _answers:
+            _answers.move_to_end(key)
+            return _answers[key]
+    return None
+
+
+def _remember(key, body) -> None:
+    with _answers_lock:
+        _answers[key] = body
+        while len(_answers) > MAX_REMEMBERED:
+            _answers.popitem(last=False)
+
+
 def _refund(client: str) -> None:
     with _rate_lock:
         if _recent_requests.get(client):
@@ -94,6 +117,11 @@ class Handler(BaseHTTPRequestHandler):
         if error:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": error})
             return
+        key = (request["pattern"], request["mode"], request["flags"], request["fix"])
+        cached = _remembered(key)
+        if cached is not None:
+            self._send_json(HTTPStatus.OK, {**cached, "remembered": True})
+            return
         client = self.headers.get("Fly-Client-IP") or self.client_address[0]
         if not _allowed(client):
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS,
@@ -118,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                     "so the check was stopped. Run the command-line tool on your own machine for the full answer.")})
                 return
             body["elapsed_s"] = round(time.perf_counter() - started, 3)
+            if "error" not in body:
+                _remember(key, body)
             self._send_json(HTTPStatus.OK, body)
         finally:
             _analysis_lock.release()
