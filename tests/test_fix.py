@@ -19,10 +19,11 @@ from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
-from hangproof.fix.verify import CALL_SHAPES, Residual, Verifier, describe_residual
+from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,
+                                  describe_residual)
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
-from hangproof.model import FINITE, Fix, FixStep, Pump
+from hangproof.model import FINITE, POLYNOMIAL, Fix, FixStep, Pump
 from hangproof.prove import MatchRun
 from hangproof.sre_tree import accepts, parse_tree
 
@@ -160,7 +161,8 @@ class PossessiveRewriteTest(unittest.TestCase):
     def test_disjoint_follower_makes_the_repeat_possessive(self):
         cases = [
             (r"\d+x", r"\d++x"), (r'[^"]*"', r'[^"]*+"'), (r"(?i)a+B", r"(?i)a++B"),
-            (r"(?:a+b)+c", r"(?:a++b)+c"), (r"[a-z]+\d", r"[a-z]++\d"), (r"a+$", r"a++$"),
+            (r"(?:a+b)+c", r"(?:a++b)+c"), (r"(?:ba+)+c", r"(?:ba++)+c"),
+            (r"[a-z]+\d", r"[a-z]++\d"), (r"a+$", r"a++$"),
             (r"a*\Z", r"a*+\Z"),
         ]
         for pattern, expected in cases:
@@ -316,6 +318,12 @@ class SearchStartRewriteTest(unittest.TestCase):
     def test_an_empty_alternative_keeps_its_place(self):
         self.assertEqual(rewritten(search_start_rewrite, r"(?:|a+)b", "search"), r"(?:|(?<!a)a+)b")
 
+    def test_one_character_rounds_are_found_through_plain_groups_only(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"(?:(a)|bc)+x", "search"),
+                         r"(?<!a)(?:(a)|bc)+x")
+        # A group that changes flags changes what its character matches.
+        self.assertIsNone(rewritten(search_start_rewrite, r"(?:(?-i:a)|bc)+x", "search", flags=re.I))
+
     def test_backreferences_rule_out_the_guard(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"(a+)\1", "search"))
 
@@ -353,6 +361,11 @@ class AtomicRewritesTest(unittest.TestCase):
         self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
                          [r"(?=(?:a(?:b|))+b)x(?>c(?:d|))+"])
         self.assertEqual(atomic_rewrites(parse_tree(r"(?!(?:ab|a)+c)x", 0)), [])
+
+    def test_a_repeat_inside_a_group_is_rewritten_in_place(self):
+        tree = parse_tree(r"(y(?:ab|a)+)", 0)
+        self.assertEqual([write_pattern(r.items, tree) for r in atomic_rewrites(tree)],
+                         [r"(y(?>a(?:b|))+)"])
 
     def test_single_character_repeats_have_no_choices(self):
         self.assertEqual(atomic_rewrites(parse_tree(r"^a*[ab]+$", 0)), [])
@@ -600,7 +613,43 @@ class MeasuredGrowthTest(unittest.TestCase):
         self.assertIn("too fast to fit a growth", self.residual_text(0.0004))
 
 
+class AttackStringTest(unittest.TestCase):
+    def test_a_growing_attack_has_at_least_one_pump(self):
+        self.assertEqual(Verifier._attack(Pump(POLYNOMIAL, 2, "", "ab", "!", "t"), 3), "ab!")
+        self.assertEqual(Verifier._attack(Pump(POLYNOMIAL, 2, "", "ab", "!", "t"), 0), "ab!")
+
+    def test_a_finite_attack_is_fixed_whatever_the_length(self):
+        self.assertEqual(Verifier._attack(Pump(FINITE, None, "x", "y", "z", "t"), 50_000), "xz")
+
+
+class _ByLengthChild:
+    """Stands in for ChildMatcher: over 40,000 chars a call takes 0.6 s (past
+    the limit), below that exactly the noise floor."""
+
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None,
+            cpu_limit_s=None):
+        return [MatchRun(0.6 if len(text) > 40_000 else RESIDUAL_FLOOR_S, None) for text in texts]
+
+
+class NoiseFloorTest(unittest.TestCase):
+    def test_a_run_exactly_at_the_noise_floor_still_counts(self):
+        verifier = Verifier(r"\s+$", 0, "search", (pump("", " ", "x"),), 50, 0, 50, _ByLengthChild())
+        self.assertIn("measured growth ~n^0.0", verifier.residual(r"\s+$").text)
+
+
+class _StoppingVerifier:
+    """A verifier whose residual measurement always runs into the work limit."""
+
+    def residual(self, pattern):
+        raise OutOfWork
+
+
 class BestSoFarTest(unittest.TestCase):
+    def test_a_residual_the_limit_cut_off_is_reported_not_measured(self):
+        choice = _Choice()
+        choice.offer_unverified(Fix("r", "how", 0.001, 10, 1))
+        self.assertEqual(choice.final(_StoppingVerifier()).residual, NOT_MEASURED)
+
     """What the fix search returns when its deadline strikes first."""
 
     def test_nothing_checked_is_nothing_returned(self):

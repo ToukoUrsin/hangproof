@@ -10,7 +10,8 @@ import time
 import unittest
 
 from hangproof.model import FINITE, Pump
-from hangproof.prove import (FIXED_INPUT, OVERSHOOT_FACTOR, ChildMatcher, Run, _bisect,
+from hangproof.prove import (FIXED_INPUT, OVERSHOOT_FACTOR, ChildMatcher, MatchRun, Run, _bisect,
+                             _within,
                              choose_proof_run, describe_growth, exponential_ratio,
                              polynomial_degree, prove, pump_counts)
 
@@ -130,6 +131,18 @@ class ChildMatcherTest(unittest.TestCase):
         self.assertEqual(run.cost, 0.2)
         self.assertLess(elapsed, 5.0)
         self.assertEqual(after.regs, ((0, 1),))
+
+    def test_a_crash_under_a_cpu_limit_is_still_a_crash(self):
+        with ChildMatcher() as child:
+            run = child.run("(", 0, "search", ["a"], 5.0, cpu_limit_s=0.5)[0]
+        self.assertTrue(run.crashed)
+
+    def test_a_finished_call_over_its_cpu_limit_is_timed_out_at_the_limit(self):
+        # Where no kernel timer stops a call (Windows), the parent marks it.
+        over = MatchRun(0.3, ((0, 1),), cpu_seconds=0.3)
+        self.assertEqual((_within(over, 0.1).timed_out, _within(over, 0.1).cost), (True, 0.1))
+        self.assertIs(_within(over, None), over)
+        self.assertIs(_within(over, 0.5), over)
 
     def test_stop_at_timeout_leaves_the_rest_unrun(self):
         with ChildMatcher() as child:
@@ -333,6 +346,10 @@ class ChooseProofRunTest(unittest.TestCase):
     def test_a_completed_overshoot_beats_a_kill(self):
         runs = [Run(4, 4, 0.05), Run(8, 8, 0.9), Run(9, 9, 10.0, killed=True)]
         self.assertEqual(choose_proof_run(runs, 0.1), Run(8, 8, 0.9))
+
+    def test_a_run_at_exactly_four_times_the_budget_still_lands(self):
+        runs = [Run(4, 4, 0.05), Run(5, 5, 0.4), Run(6, 6, 0.5)]
+        self.assertEqual(choose_proof_run(runs, 0.1), Run(5, 5, 0.4))
 
     def test_a_kill_is_the_last_resort(self):
         runs = [Run(1, 49, 0.3, killed=True)]
