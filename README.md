@@ -50,35 +50,33 @@ At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a
 python3 -m hangproof demo cloudflare      # also: demo stackoverflow
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.51 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
+Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 384 double quotes and an exclamation mark keep `re.search` busy for seconds (3.36 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.51 s on a 513-character input (polynomial, degree 4)
+HANGS: re.search took 3.36 s on a 385-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
-attack   re.search(P, '"' * 512 + '!')
+attack   re.search(P, '"' * 384 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 curve        chars        time
                ...  (2 shorter inputs not shown)
-                 5   < 0.01 ms
-                 9     0.01 ms
-                17     0.04 ms
-                33     0.20 ms
-                65        2 ms
-               129       17 ms
-               257      244 ms
-               513      3.51 s  <- hang
-growth   ~n^3.7
-fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|`|\-|\+)++\)*+;?+((?:\s|\-|\~|!|\{\}|\|\||\+)*+.*=.*+)'''
-         1. adjacent repeats: .*.* -> .*
-         2. search start: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|mat...
-         3. possessive: (?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)...
-         4. possessive: \)* -> \)*+
-         ... 3 more steps (--json has every step)
-         evidence: the attack now runs in < 0.01 ms; same result as the original on all 5,973 test strings
-         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split
-         not a drop-in for: a search from a later pos
-         residual worst case: static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
+                 5     0.03 ms
+                 9     0.06 ms
+                17     0.16 ms
+                33     0.79 ms
+                65        6 ms
+               129       60 ms
+               257      744 ms
+               385      3.36 s  <- hang
+growth   ~n^3.5
+partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack above, but it is not a fix
+         not a fix, do not copy: r'''(?<!["'\]\}\\\d`\-\+])(?:["'\]\}\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\-\+])++\)*+;?+((?:[\s\-\~!]|\{\}|\|\||\+)*+.*=.*+)'''
+         1. single-character alternatives: "|'|\]|\}|\\|\d -> ["'\]\}\\\d]
+         2. single-character alternatives: `|\-|\+ -> [`\-\+]
+         3. single-character alternatives: \s|\-|\~|! -> [\s\-\~!]
+         4. adjacent repeats: .*.* -> .*
+         ... 6 more steps (--json has every step)
+         residual worst case: static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
 ```
 
 ## What it does
@@ -88,7 +86,7 @@ fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|f
 1. **Finds the attack.** It analyses the pattern *as CPython's own parser compiles it* (`re._parser`), builds the backtracking automaton and looks for exponential (EDA) and polynomial (IDA, degree k) ambiguity, then constructs a prefix, a pump and a suffix that force the engine to try every path.
 2. **Measures "safe" too.** When the analysis finds nothing, a SAFE verdict still has to survive a bounded sweep of generic attacks (runs of each character class the pattern tells apart, word-plus-separator units, pairs, a lead character before a run, up to 100,000 characters) timed in the real engine. A hang the analysis missed is then reported as proven, with a note that the sweep found it.
 3. **Proves it.** It runs the attack in a separate Python process against the real `re` module, growing the input until a run takes longer than the budget (1 s by default), and prints the measured curve and a reproduction you can paste into a Python prompt. **It never says "hangs" without a measured run.**
-4. **Tests the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left. It does not always find one: about half of the hangs it proves get a verified rewrite, and for the rest it says that none was found or shows the rejected candidate with its counterexample.
+4. **Tests the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left. It does not always find one: about half of the hangs it proves get a verified rewrite, and for the rest it says that none was found, shows the rejected candidate with its counterexample, or shows a partial rewrite that defuses the attack found but still hangs on a longer input (the Cloudflare regex's best rewrite is one).
 
 `python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, checks it, and measures the ones it flags. `--diff` turns the verified fixes into a patch.
 

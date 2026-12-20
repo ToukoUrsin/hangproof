@@ -22,7 +22,9 @@ Each rule has tests that fail if it is broken (named here by file).
   things hold. The attack string no longer hangs it. It agrees with the original on
   thousands of generated strings, in every call shape it is offered for. A fresh analysis
   states its remaining worst case. A rewrite that fails is shown as a rejected candidate,
-  never in the fix slot; JSON gives it a separate `candidate` key.
+  never in the fix slot; JSON gives it a separate `candidate` key. A rewrite that means the
+  same and defuses the attack found, but that the prover still finds hanging on a longer
+  input, is labelled a partial with that length (the Cloudflare regex's best rewrite is one).
   (`tests/test_fix.py`, `tests/test_cli.py`)
 - **A scan never hides what it did not look at.** Patterns built at run time, flags it
   cannot resolve, and files it cannot read or parse are listed as skipped, with the
