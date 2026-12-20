@@ -18,9 +18,12 @@ from hangproof.ambiguity import analyse
 from hangproof.budget import Budget
 from hangproof.fix import NOT_MEASURED, _Choice, suggest
 from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessive_rewrite
-from hangproof.fix.verify import Residual, Verifier
+from hangproof.firstchars import FirstSets
+from hangproof.fix.tree import flatten_groups
+from hangproof.fix.verify import Residual, Verifier, _static_label, _visible
 from hangproof.fix.writer import write_node, write_pattern
-from hangproof.model import EXPONENTIAL, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result, Verdict
+from hangproof.model import (EXPONENTIAL, FINITE, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result,
+                             Verdict)
 from hangproof.prove import ChildMatcher, MatchRun
 from hangproof.scan import scan
 from hangproof.sweep import (EXPONENTIAL_CHARS, MAX_CHARS, Attack, _extended, _pump_of,
@@ -217,6 +220,39 @@ class ScanSkipTest(unittest.TestCase):
         self.assertIn("(line 3)", skipped["broken.py"].reason)
         self.assertEqual({item.line for item in skipped.values()}, {0})
 
+
+
+class FixHelpersTest(unittest.TestCase):
+    # firstchars.FirstSets._branch: "nullable or alternative_nullable" -> "and".
+    def test_an_alternation_with_an_empty_alternative_can_match_empty(self):
+        for pattern, nullable in (("(?:a|)", True), ("(?:a|b)", False)):
+            with self.subTest(pattern=pattern):
+                tree = parse_tree(pattern, 0)
+                self.assertEqual(FirstSets(tree).sequence(tree.items, tree.flags)[1], nullable)
+
+    # fix.tree.flatten_groups: "not av[1] and not av[2]" with av[1] -> av[2].
+    def test_a_group_that_adds_a_flag_is_not_opened_up(self):
+        self.assertEqual(flatten_groups(parse_tree("(?i:a)b", 0).items)[0][0], C.SUBPATTERN)
+        self.assertEqual(flatten_groups(parse_tree("(?:a)b", 0).items)[0][0], C.LITERAL)
+
+    # fix.verify._static_label: the exponential test negated, the finite label
+    # replaced by None.
+    def test_each_kind_of_pump_has_its_label_and_degree(self):
+        def label(kind, degree=None):
+            return _static_label(Pump(kind, degree, "", "a", "!", "test"))
+        self.assertEqual(label(EXPONENTIAL), (EXPONENTIAL, math.inf))
+        self.assertEqual(label(FINITE), ("finite (one fixed input, set by the pattern's size)", 0))
+        self.assertEqual(label(POLYNOMIAL, 3), ("polynomial, degree 3", 3))
+
+    # fix.verify._visible: "with_groups or run.regs is None" -> "and", and the
+    # None test for each answer of finditer negated.
+    def test_what_a_caller_sees_with_and_without_groups(self):
+        one = MatchRun(0.0, ((0, 2), (1, 2)))
+        each = MatchRun(0.0, (((0, 2), (1, 2)), None))
+        self.assertEqual(_visible(one, True, "search"), ((0, 2), (1, 2)))
+        self.assertEqual(_visible(one, False, "search"), (0, 2))
+        self.assertIsNone(_visible(MatchRun(0.0, None), False, "search"))
+        self.assertEqual(_visible(each, False, "finditer"), ((0, 2), None))
 
 
 class MostDangerousModeTest(unittest.TestCase):

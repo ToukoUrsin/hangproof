@@ -72,6 +72,17 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "its one caller is an if: None and False are both false",
     ("hangproof/syntax.py", "_lowering_classes", "@lru_cache(maxsize=1)", "1 -> 0"):
         "maxsize=0 turns the cache off: the same table is rebuilt on every call, only slower",
+    ("hangproof/fix/rules/collapse.py", "_collapse_node", "return alternatives[0]", "0 -> -1"):
+        "guarded by len(alternatives) == 1: alternatives[-1] is alternatives[0]",
+    ("hangproof/fix/rules/collapse.py", "_hoist",
+     "hoisted = [body[0], (C.MAX_REPEAT, (low, high, body[1:]))]", "0 -> -1"):
+        "an earlier return leaves only bodies with body[0] == body[-1], so the two are equal",
+    ("hangproof/fix/rules/collapse.py", "_is_repeatable_group", "return False",
+     "return False -> return None"):
+        "its one caller is an elif: None and False are both false",
+    ("hangproof/fix/rules/alternation.py", "_unwrapped", "return body[0][1][0], body[0][1][3]",
+     "0 -> -1"):
+        "guarded by len(body) == 1: body[-1] is body[0]",
     ("hangproof/ambiguity.py", "_ordered_pairs", "if component[0] in loop_of:", "0 -> -1"):
         "the components are _loops' strongly connected components: every member of a loop "
         "component is in loop_of and no member of another is, so [0] and [-1] agree",
