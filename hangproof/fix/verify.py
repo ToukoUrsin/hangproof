@@ -28,7 +28,7 @@ from functools import partial
 from .. import ambiguity, sweep
 from ..generate import sample
 from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
-from ..prove import ChildMatcher, MatchRun, prove
+from ..prove import CAP_CHARS, ChildMatcher, MatchRun, prove
 from .tree import describe_step
 
 # All limits below are on a call's CPU time, which does not stretch when
@@ -291,18 +291,19 @@ class Verifier:
                 f"attack measured {_measured(seconds, chars)}")
         return Residual(text, seconds, math.inf, slowest_pump)
 
-    def hang_length(self, candidate: str, residual: Residual) -> int | None:
-        """The input length at which the rewrite still hangs by the README's
-        definition (a run past sweep.HANG_S on at most the prover's input
-        cap), proved by the prover on the residual's attack; None if the
-        proof does not get there.
+    def hang_shortfall(self, candidate: str, residual: Residual) -> str | None:
+        """Why the rewrite is not a fix although it means the same, or None:
+        it still hangs by the README's definition (a run past sweep.HANG_S on
+        at most the prover's input cap), proved by the prover on the
+        residual's attack; or the proof stopped short of the cap, so that
+        nothing vouches for it.
 
         Timing the residual at one length can understate it many times over
         (a quadratic rewrite at 50,000 characters is a quarter of itself at
         100,000), so a rewrite is only a fix once the same proof that found
-        the hang fails to find one in it. A residual under a millisecond is
-        not proved further: even quartic growth stays far below a second at
-        twice the length.
+        the hang runs to the cap without finding one in it. A residual under
+        a millisecond is not proved further: even quartic growth stays far
+        below a second at twice the length.
         """
         if residual.pump is None or residual.seconds < RESIDUAL_FLOOR_S:
             return None
@@ -311,7 +312,14 @@ class Verifier:
         proof = prove(candidate, self._flags, self._mode, residual.pump, budget_s=sweep.HANG_S,
                       deadline_s=remaining)
         self._check_time()
-        return proof.curve[-1][0] if proof.proven else None
+        reached = max(chars for chars, _ in proof.curve) if proof.curve else 0
+        if proof.proven:
+            return f"partial: defuses the found attack, still hangs at {reached:,} chars"
+        # The prover only stops growing the input early when its time runs out.
+        if 2 * reached <= CAP_CHARS:
+            return (f"not measured: the hang check stopped at {reached:,} chars, short of the "
+                    f"{CAP_CHARS:,}-char cap")
+        return None
 
     def _swept_residual(self, candidate: str, chars: int) -> Residual:
         """The analysis found nothing; "safe" stands only if the measured

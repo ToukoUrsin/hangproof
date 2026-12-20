@@ -4,8 +4,8 @@ A rewrite is only offered with evidence (verify.py): the attack that hung must
 now run in under 10 ms, the old and new patterns must agree on thousands of
 generated strings, and what a fresh analysis still finds in the rewrite is
 measured and reported as its residual. A rewrite in which the prover still
-finds a hang is never the fix: it is shown, labelled partial, only when
-nothing better exists. A candidate that is fast but disagrees
+finds a hang, or whose hang check stops short of the input cap, is never the
+fix: it is shown, with that shortfall, only when nothing better exists. A candidate that is fast but disagrees
 is still returned, with verified False and a counterexample, so a report can
 say why no safe rewrite was found.
 
@@ -147,12 +147,12 @@ def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> Non
             continue
         try:
             remaining = verifier.residual(candidate)
-            hang_chars = verifier.hang_length(candidate, remaining)
+            shortfall = verifier.hang_shortfall(candidate, remaining)
         except SearchStopped:
             choice.offer_unmeasured(fix)
             raise
-        if hang_chars is not None:
-            choice.offer_partial(fix, remaining, hang_chars)
+        if shortfall is not None:
+            choice.offer_partial(fix, remaining, shortfall)
         elif choice.offer_verified(fix, remaining):
             return
 
@@ -175,12 +175,12 @@ class _Choice:
             self.best, self.best_residual = replace(fix, residual=remaining.text), remaining
         return remaining.text == "safe"
 
-    def offer_partial(self, fix: Fix, remaining: Residual, hang_chars: int) -> None:
+    def offer_partial(self, fix: Fix, remaining: Residual, shortfall: str) -> None:
         """A rewrite that means the same and defuses the attack found, yet
-        still hangs: never the fix (its shortfall makes it unverified), but
-        shown when nothing better is found."""
+        still hangs, or whose hang check could not finish: never the fix
+        (its shortfall makes it unverified), but shown when nothing better
+        is found."""
         if self.partial_residual is None or remaining.outranks(self.partial_residual):
-            shortfall = f"partial: defuses the found attack, still hangs at {hang_chars:,} chars"
             self.partial = replace(fix, residual=remaining.text, shortfall=shortfall)
             self.partial_residual = remaining
 

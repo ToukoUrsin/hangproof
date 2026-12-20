@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
@@ -25,7 +26,7 @@ from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Resi
                                   describe_residual)
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
-from hangproof.model import FINITE, POLYNOMIAL, Fix, FixStep, Pump
+from hangproof.model import FINITE, POLYNOMIAL, Fix, FixStep, Proof, Pump
 from hangproof.prove import ChildMatcher, MatchRun
 from hangproof.sre_tree import accepts, parse_tree
 
@@ -838,11 +839,35 @@ class StillHangingRewriteTest(unittest.TestCase):
     def test_a_partial_never_outranks_a_rewrite_that_no_longer_hangs(self):
         choice = _Choice()
         hanging = Residual("static: polynomial, degree 2", 0.5, 2)
-        choice.offer_partial(Fix("p", "how", 0.001, 3000, 0), hanging, 16_385)
+        choice.offer_partial(Fix("p", "how", 0.001, 3000, 0), hanging,
+                             "partial: defuses the found attack, still hangs at 16,385 chars")
         self.assertEqual(choice.best_so_far().shortfall,
                          "partial: defuses the found attack, still hangs at 16,385 chars")
         choice.offer_verified(Fix("v", "how", 0.001, 3000, 0), Residual("static: x", 0.9, 1))
         self.assertEqual(choice.best_so_far().pattern, "v")
+
+
+class HangCheckTest(unittest.TestCase):
+    """The prover's verdict on a rewrite, stubbed: proven, cut short, or clear to the cap."""
+
+    def shortfall(self, curve, proven):
+        verifier = Verifier(r"\s+$", 0, "search", (pump("", " ", "x"),), 50, 0, 50, _ByLengthChild())
+        residual = Residual("static: polynomial, degree 2", 0.5, 2, pump("", " ", "x"))
+        with mock.patch("hangproof.fix.verify.prove",
+                        return_value=Proof("re.search", tuple(curve), proven, "")):
+            return verifier.hang_shortfall(r"\s+$", residual)
+
+    def test_a_proven_hang_makes_a_partial(self):
+        self.assertEqual(self.shortfall([(1_000, 0.01), (2_000, 1.5)], True),
+                         "partial: defuses the found attack, still hangs at 2,000 chars")
+
+    def test_a_check_cut_short_vouches_for_nothing(self):
+        self.assertEqual(self.shortfall([(1_000, 0.01), (8_000, 0.4)], False),
+                         "not measured: the hang check stopped at 8,000 chars, short of the "
+                         "100,000-char cap")
+
+    def test_a_check_that_reached_the_cap_clears_the_rewrite(self):
+        self.assertIsNone(self.shortfall([(50_000, 0.2), (100_000, 0.4)], False))
 
 
 class BestSoFarTest(unittest.TestCase):
