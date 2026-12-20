@@ -38,7 +38,7 @@ fix      P = r'^(?>(\w+\s?))*$'
 
 - **It proves what it claims.** On 191 regexes from published ReDoS advisories it proved a hang with a measured run on 184 (recheck's attacks, replayed in Python, on 170), and all 268 times it printed HANGS in the bench, an independent re-measurement confirmed the hang.
 - **It finds them in real code.** On 31 old PyPI releases that shipped a published ReDoS regex, `scan` found the advisory regex at its exact file and line in 24 and proved all 24 hangs.
-- **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 11 of those advisories, and none of the 11 changed a single result on strings it had never seen.
+- **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 11 of the 17 (8 of them among those 14), and none of the 11 changed a single result on strings it had never seen.
 
 Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.fly.dev**
 
@@ -80,7 +80,7 @@ $ python3 -m hangproof scan src/configobj/validate.py --diff
 - **Large bounded repeats** (e.g. `{1,1000}`) are analysed as unbounded, with a note; the measured proof still runs the real pattern.
 - **The static degree is an upper bound.** The proof measures the real growth; some pumps are reported as "unconfirmed" when no attack makes the whole match fail, and they are never used to call a pattern safe.
 - **Nesting deeper than 200 groups** is refused as not analysed (Python's own recursion limit is near 1,000 frames).
-- **Proof times are CPU times:** the CPU seconds CPython's re spent on the attack in a separate child process, so a busy machine does not inflate them or change a verdict. The analysis' own 10 s safety net also counts CPU time. The fix search's limits are on CPU time and counted work, so its decisions do not depend on load either.
+- **Proof times are CPU times:** the CPU seconds CPython's re spent on the attack in a separate child process, so a busy machine does not inflate them or change a verdict. The analysis' own 10 s safety net also counts CPU time. The fix search's limits are on CPU time and counted work; only its 60 s wall-clock safety net, which a very slow or overloaded machine can reach, depends on load, and the output says when it fired.
 - **Analysis budget.** A pattern whose analysis runs out of its work budget is reported as not fully analysed, never as safe.
 - **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists. The fix search stops after a fixed amount of work (150,000 test-string runs), or at a 60 s safety net on a very slow machine, and says which.
 - **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time, passed through a wrapper function or stored in a lexer's token table is not seen.
