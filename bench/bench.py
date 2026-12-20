@@ -189,6 +189,12 @@ def claims_summary(scored: list[dict]) -> dict:
         "hangs_proven_claims": len(claimed),
         "confirmed_by_bench": len(claimed) - len(unconfirmed),
         "unconfirmed_ids": unconfirmed,
+        # The fix search on each claimed hang (ours.claim): rewrites that mean
+        # the same and no longer hang, those whose every step has a proof, and
+        # those that mean the same but still hang.
+        "verified_fixes": sum(r["hangproof_claim"].get("fix") == "verified" for r in claimed),
+        "exact_fixes": sum(bool(r["hangproof_claim"].get("fix_exact")) for r in claimed),
+        "partial_fixes": sum(r["hangproof_claim"].get("fix") == "partial" for r in claimed),
         "seconds_with_proof": {
             "median": stats.median([r["hangproof_claim"]["seconds"] for r in scored]),
             "total": stats.rounded(sum(r["hangproof_claim"]["seconds"] for r in scored), 1),
