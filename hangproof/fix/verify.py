@@ -28,7 +28,7 @@ from functools import partial
 from .. import ambiguity, sweep
 from ..generate import sample
 from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
-from ..prove import CAP_CHARS, ChildMatcher, MatchRun, prove
+from ..prove import CALLS, CAP_CHARS, ChildMatcher, MatchRun, prove
 from .tree import describe_step
 
 # All limits below are on a call's CPU time, which does not stretch when
@@ -62,9 +62,16 @@ UNPROVEN_SAMPLES = 8_000
 # disagreement, large enough that the pipe is not the cost.
 COMPARE_CHUNK = 500
 # Every way the comparison is made, and how a report names a missing one.
-CALL_SHAPES = ("search", "match", "fullmatch", "finditer", "search_from")
+# match and fullmatch from a later pos are checked once the timing child can
+# make those calls (prove.CALLS); a use the scan cannot trace needs them all.
+_FROM_SHAPES = tuple(shape for shape in ("match_from", "fullmatch_from") if shape in CALLS)
+CALL_SHAPES = ("search", "match", "fullmatch", "finditer", "search_from") + _FROM_SHAPES
 SHAPE_WORDS = {"search": "re.search", "match": "re.match", "fullmatch": "re.fullmatch",
-               "finditer": "finditer/findall/sub/split", "search_from": "a search from a later pos"}
+               "finditer": "finditer/findall/sub/split", "search_from": "a search from a later pos",
+               "match_from": "a match from a later pos",
+               "fullmatch_from": "a fullmatch from a later pos"}
+# The shapes whose answer is one result per start position.
+_PER_POSITION = ("finditer", "search_from", "match_from", "fullmatch_from")
 # Attacks the analysis still finds in a rewrite are timed at least this long:
 # at the few hundred characters where an exponential original hangs, a
 # quadratic residual still looks instant.
@@ -538,7 +545,7 @@ def _visible(run: MatchRun, with_groups: bool, shape: str):
     (for finditer and search_from, that of each answer in turn)."""
     if with_groups or run.regs is None:
         return run.regs
-    if shape in ("finditer", "search_from"):
+    if shape in _PER_POSITION:
         return tuple(None if regs is None else regs[0] for regs in run.regs)
     return run.regs[0]
 
