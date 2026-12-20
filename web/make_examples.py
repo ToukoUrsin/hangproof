@@ -23,6 +23,8 @@ EXAMPLES = [
     ("Stack Overflow, 20 Jul 2016", r"^[\s\u200c]+|[\s\u200c]+$", "search",
      "https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016"),
     (r"Nested repeat ^(\w+\s?)*$", r"^(\w+\s?)*$", "fullmatch", ""),
+    ("Python only: the Kelvin sign", r"(?i)^(?:\u212ab|kb)+$", "match", ""),
+    (r"Python only: (\d|\w)+ is safe", r"^(\d|\w)+$", "match", ""),
     ("A safe regex", r"^[a-z0-9]+(?:-[a-z0-9]+)*$", "fullmatch", ""),
 ]
 

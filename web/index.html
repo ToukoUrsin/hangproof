@@ -258,8 +258,9 @@ function render(r, cachedNote) {
   const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0 && !fix.shortfall;
   $("fixpill").hidden = !verified;
   const fullFix = verified && fix.residual === "safe";
+  const byTestingOnly = verified && (fix.steps || []).some(step => step.exact === false);
   $("fixpill").className = "pill " + (fullFix ? "safe" : "other");
-  $("fixpill").textContent = fullFix ? "Fix: verified, no hang left" : "Fix: defuses this attack";
+  $("fixpill").textContent = !fullFix ? "Fix: defuses this attack" : byTestingOnly ? "Fix: tested, no hang left" : "Fix: verified, no hang left";
   $("payoffBlock").hidden = !(proven && verified);
   if (proven && verified) {
     $("before").textContent = duration(last[1]);
@@ -278,7 +279,7 @@ function render(r, cachedNote) {
     $("fixCopy").hidden = !verified;
     const residual = fix.residual === "safe"
       ? " A fresh analysis of the fix finds no catastrophic backtracking left."
-      : fix.residual ? " Still left in the fix: " + fix.residual.split(":")[0] + "." : "";
+      : fix.residual ? " Still left in the fix: " + fix.residual.replace(/[.\s]+$/, "") + "." : "";
     const shapeWords = {search: "re.search", match: "re.match", fullmatch: "re.fullmatch", finditer: "finditer/findall/sub/split", search_from: "a search from a later pos"};
     const checked = fix.verified_for || [];
     const missing = Object.keys(shapeWords).filter(s => !checked.includes(s));
@@ -372,6 +373,8 @@ async function runCheck(event) {
       render(await post(request), "");
     }
   } catch (err) {
+    // Never leave an earlier pattern's result under an input it does not belong to.
+    $("result").hidden = true;
     $("error").className = "error";
     $("error").textContent = err.message === "Failed to fetch" ? "The server did not answer. It may be waking up; try again in a few seconds." : err.message;
     $("error").hidden = false;
