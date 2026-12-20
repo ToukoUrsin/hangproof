@@ -818,9 +818,11 @@ class StillHangingRewriteTest(unittest.TestCase):
     most 100,000 characters) is never the fix (QA probes, judge round 7)."""
 
     def test_a_rewrite_that_still_hangs_is_only_a_labelled_partial(self):
-        # (?>(a{1,100})){1,100}b means the same, but re.search took 2.28 s
-        # at 100,000 characters.
-        fix = check(r"(a{1,100}){1,100}b", 0, "search").fix
+        # One round stands for the loop, so \{.*(\|.*)\} means the same, but
+        # re.search still passes a second at about 1,500 characters: far
+        # from the 100,000-character cap on any machine, fast or loaded.
+        fix = check(r"{.*(\|.*)+}", 0, "search").fix
+        self.assertEqual(fix.pattern, r"\{.*(\|.*)\}")
         self.assertFalse(fix.verified, fix.how)
         self.assertRegex(fix.shortfall,
                          r"^partial: defuses the found attack, still hangs at [\d,]+ chars$")
