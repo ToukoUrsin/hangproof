@@ -39,12 +39,42 @@ Each rule has tests that fail if it is broken (named here by file).
   not fully analysed, 4 can hang (a static finding no measured run has proven).
   (`tests/test_cli.py`)
 
+## What each step does
+
+`python3 -m hangproof check PATTERN` decides whether `re.search` (or `--mode match|fullmatch`) can backtrack catastrophically on some input, and:
+
+1. **Finds the attack.** It analyses the pattern *as CPython's own parser compiles it* (`re._parser`), builds the backtracking automaton and looks for exponential (EDA) and polynomial (IDA, degree k) ambiguity, then constructs a prefix, a pump and a suffix that force the engine to try every path.
+2. **Measures "safe" too.** When the analysis finds nothing, a SAFE verdict still has to survive a bounded sweep of generic attacks (runs of each character class the pattern tells apart, word-plus-separator units, pairs, a lead character before a run, up to 100,000 characters) timed in the real engine. A hang the analysis missed is then reported as proven, with a note that the sweep found it.
+3. **Proves it.** It runs the attack in a separate Python process against the real `re` module, growing the input until a run takes longer than the budget (1 s by default), and prints the measured curve and a reproduction you can paste into a Python prompt. **It never says "hangs" without a measured run.**
+4. **Tests the fix.** It rewrites the pattern with rules that keep its meaning by construction, each with its proof in the rule's docstring: single-character alternatives merged into one class, nested and duplicate repeats collapsed, a guard on where `re.search` may start, a lazy scan stopped at its first delimiter, possessive quantifiers (Python 3.11+), and all of these combined. Only then does it try atomic groups, which keep the meaning in one proven shape and otherwise only as far as testing shows; their steps say "tested, not proven". Every candidate is then checked in a child process: the attack that hung must now run in under 10 ms of CPU time; the old and new patterns must give the same result (match, span and group spans) on at least 2,000 generated strings, three times as many for a tested-only step, and the fix records which other ways of calling it (another mode, findall or sub, a search from a later position) it holds for; and the rewrite must not hang either: the prover, attacking what a fresh analysis still finds in it, must reach its 100,000-character cap without a run past 1 s. A rewrite that passes all three is the fix, shown with the worst case left in it. One that means the same and defuses the attack but still hangs on a longer input is shown as a partial, never as the fix (the Cloudflare regex's best rewrite is one); one that changes the meaning is shown as a rejected candidate with its counterexample. The [README](../README.md) states how often it finds one.
+
+`python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, checks it, and measures the ones it flags. `--diff` turns the verified fixes into a patch.
+
+## How it works, and why
+
+A step-by-step walk through two real analyses, with every intermediate value printed by the real functions, is in [docs/WALKTHROUGH.md](WALKTHROUGH.md) (`python3 docs/walkthrough.py` reprints it).
+
+```
+pattern ─► syntax ─► nfa ─► ambiguity ─► prove ─► fix/ ─► report
+           CPython's  position  EDA / IDA   child-process  rewrite, verify,  text / JSON / diff
+           own parser automaton pumps,      timing of re   re-analyse
+                                attacks
+```
+
+- **Analyse what CPython runs, not what you typed.** `syntax.py` parses with `re._parser`, the parser `re.compile` itself uses. It rewrites patterns before matching: `(a|a)*` becomes `a(?:|)` inside the loop, and `(\d|\w)+` becomes the single class `[\d\w]+`. A tool that reads the pattern text, or that follows JavaScript's semantics, gets these cases wrong in both directions: the first hangs Python in seconds on under 30 characters, the second is linear in Python. Relying on a private module is a deliberate trade: it is the only exact source of truth, it has had its current name since 3.11 (it was `sre_parse` before), and the test suite pins the behaviour we rely on.
+- **Find the attack, not just a smell.** `nfa.py` builds a position automaton whose edges count distinct parse paths; `views.py`, `attacks.py` and `ambiguity.py` look for the two structures that make a backtracking engine blow up (Weideman et al., 2016): two different loops through the same state on the same word (exponential, EDA) and a chain of k loops that can trade characters (polynomial of degree k, IDA). They then build a prefix that reaches the loop (satisfying any lookbehind on the way), the pump, and a suffix that makes the overall match fail so the engine has to try every path. Each candidate attack is re-simulated with the assertions and lookarounds evaluated exactly (except the lookarounds listed under limits) before it is reported.
+- **The call mode changes the answer.** `re.search` retries from every start position, `re.match` and `re.fullmatch` do not, and `match` stops at the first accepting state while `fullmatch` cannot. CPython also tries alternatives in order. The same pattern can be linear under one mode and exponential under another, so every verdict names its mode, and `scan` works out the mode from the call site.
+- **The same answer on every machine.** The analysis budget counts units of real work (edges examined, states built, characters simulated), not seconds, so a slow laptop gets the same verdict as a fast one; a 10-second safety net, which also counts CPU time, is reported separately if it ever fires.
+- **Measure before claiming, and never hang.** `prove.py` runs the attack in a separate interpreter (`python -I`) read through a thread and a queue, and kills it at a hard per-run limit, so a runaway match can never hang hangproof itself. It grows the input (pump by pump for exponential, doubling for polynomial, bisecting back when a run overshoots) until a completed run passes the budget, and fits the growth from the measured times. The whole proof stops after 60 s and the fix search after a fixed amount of work (with a 60 s wall-clock safety net); the report says when a limit cut something short.
+- **A fix is a claim too.** `fix/` first tries rewrites that preserve meaning by construction (each rule's docstring holds the argument) and an atomic group last, never inside a lookaround, then checks every candidate anyway: the attack must now run in under 10 ms, and the original and the rewrite must agree on match, span and group spans for thousands of generated strings (seeded, so reproducible). A rewrite that disagrees is shown as a rejected candidate with the shortest counterexample, never as a fix. The rewrite is analysed again and the remaining worst case is reported.
+
+
 ## Why the analysis reads CPython's own parse tree
 
 `syntax.py` parses with `re._parser`, the parser `re.compile` uses, so the analysis
 sees the pattern after CPython has rewritten it. For example, `(a|a)*` and `(\d|\w)+`
-behave differently in Python than they read on the page. The README section "How it
-works, and why" gives the examples.
+behave differently in Python than they read on the page. The section "How it works, and
+why" above gives the examples.
 
 ## The analysis, module by module
 
