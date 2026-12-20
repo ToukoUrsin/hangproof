@@ -36,7 +36,8 @@ QUADRATIC_SHORTER_PUMP = Pump("polynomial", 2, "", "b", "!", "b*b*")
 QUADRATIC_LONGER_PUMP = Pump("polynomial", 2, "", "bb", "!", "(bb)*(bb)*")
 
 PROVEN = Proof("re.search", ((21, 0.01), (31, 1.5)), True, "x2.0 per +2 chars")
-UNPROVEN = Proof("re.search", ((20, 0.01), (100_000, 0.2)), False, "~n^1.1")
+# Under the budget at the length cap, but growing: still a CAN_HANG, never SAFE.
+UNPROVEN = Proof("re.search", ((50_000, 0.05), (100_000, 0.2)), False, "~n^2.0")
 
 
 def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=(),
@@ -244,6 +245,38 @@ class InProcessCommandTest(unittest.TestCase):
         headers = [line for line in stdout.splitlines() if line.startswith("--- ")]
         self.assertEqual(headers, ["--- a/first/app.py", "--- a/second/app.py"])
         self.assertIn(f"relative to {base}: apply it with patch -p1 -d '{base}'", stderr)
+
+    def test_exit_1_only_for_a_measured_hang_and_4_for_a_static_finding(self):
+        cases = {(PROVEN,): 1, (UNPROVEN,): 4, (): 4}
+        for proofs, expected in cases.items():
+            options = ("--no-fix",) if proofs else ("--no-prove", "--no-fix")
+            with self.subTest(proofs=proofs), ExitStack() as stack:
+                stub_pipeline(stack, pumps=[EXPONENTIAL], proofs=list(proofs))
+                code, _, stderr = run_main("check", "a", *options)
+                self.assertEqual(code, expected, stderr)
+
+    def scan_one_site(self, *options: str, pumps=(), proofs=()):
+        """run_main("scan", ...) on one file with one regex site, the analysis stubbed."""
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "app.py").write_text("import re\nre.search('x+', 'y')\n")
+            with ExitStack() as stack:
+                stages = stub_pipeline(stack, pumps=pumps, proofs=proofs)
+                outcome = run_main("scan", root, *options)
+        return stages, outcome
+
+    def test_scan_proves_the_sites_it_flags_unless_told_not_to(self):
+        stages, (code, stdout, _) = self.scan_one_site(pumps=[EXPONENTIAL], proofs=[PROVEN])
+        self.assertEqual(code, 1)
+        self.assertIn("    HANGS: re.search took 1.50 s on a 31-character input", stdout)
+        stages["search"].assert_not_called()   # no fix search outside --diff
+        stages, (code, _, _) = self.scan_one_site("--no-prove", pumps=[EXPONENTIAL])
+        self.assertEqual(code, 4)
+        stages["prove"].assert_not_called()
+
+    def test_scan_never_sweeps_a_safe_site(self):
+        stages, (code, _, _) = self.scan_one_site()
+        self.assertEqual(code, 0)
+        stages["sweep"].assert_not_called()
 
     def test_a_bug_of_ours_is_one_line_with_exit_3_never_a_traceback(self):
         with mock.patch("hangproof.api.check", side_effect=RuntimeError("boom")):
@@ -808,7 +841,7 @@ class CommandLineVerdictTest(CommandLineTestCase):
 
     def test_a_nested_quantifier_can_hang_statically(self):
         completed = run_cli("check", "^(a+)+$", "--no-prove", "--no-fix")
-        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(completed.returncode, 4, completed.stderr)
         self.assertTrue(self.first_line(completed).startswith("CAN HANG"))
 
     def test_a_nested_quantifier_hang_is_measured(self):
@@ -819,7 +852,7 @@ class CommandLineVerdictTest(CommandLineTestCase):
     def test_a_pasted_javascript_literal_gets_a_hint_in_the_report(self):
         completed = run_cli("check", "/^(a+)+$/", "--no-prove", "--no-fix")
         # The meant regex can hang, so the exit code says so, not the slashes' SAFE.
-        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(completed.returncode, 4, completed.stderr)
         self.assertTrue(self.first_line(completed).startswith("CAN HANG"))
         self.assertIn("note     this looks like a JavaScript regex literal; did you mean ^(a+)+$ ?",
                       completed.stdout.decode())
@@ -842,15 +875,24 @@ class CommandLineVerdictTest(CommandLineTestCase):
         self.assertEqual(json.loads(completed.stdout)["verdict"], "hangs-proven")
 
     def test_scan_reports_hangs_and_unreadable_files_without_crashing(self):
-        completed = run_cli("scan", str(SCAN_FIXTURES))
+        completed = run_cli("scan", str(SCAN_FIXTURES), "--no-prove")
         output = completed.stdout.decode()
-        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertEqual(completed.returncode, 4, completed.stderr)
         self.assertIn("calls.py:14:1  CAN HANG  re.match", output)
         self.assertIn("binary.py  SKIPPED", output)
         self.assertIn("broken_syntax.py  SKIPPED  not valid Python", output)
 
+    def test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "app.py").write_text('import re\nre.match(r"^(a+)+$", "a")\n')
+            completed = run_cli("scan", root, "--budget", "0.2")
+        output = completed.stdout.decode()
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertIn("app.py:2:1  HANGS  re.match", output)
+        self.assertIn("    HANGS: re.match took ", output)
+
     def test_scan_json_lists_sites_and_skips(self):
-        completed = run_cli("scan", str(SCAN_FIXTURES), "--json")
+        completed = run_cli("scan", str(SCAN_FIXTURES), "--json", "--no-prove")
         document = json.loads(completed.stdout)
         self.assertEqual(document["schema"], report.JSON_SCHEMA_VERSION)
         self.assertIn("calls.py", {site["file"] for site in document["sites"]})

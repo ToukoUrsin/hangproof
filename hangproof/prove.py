@@ -45,6 +45,8 @@ READER_JOIN_S = 1.0
 # The whole proof, every run included, ends within this many seconds; past
 # it the proof reports what it measured so far.
 PROOF_DEADLINE_S = 60.0
+# The longest input a proof tries: the README's hang is a slow run on at most this many characters.
+CAP_CHARS = 100_000
 # Real exponential hangs pass a one-second budget within 20-40 pumps.
 EXPONENTIAL_SINGLE_STEPS = 64
 
@@ -284,7 +286,7 @@ def _frozen(value):
 
 
 def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0,
-          cap_chars: int = 100_000, per_try_timeout_s: float = 10.0,
+          cap_chars: int = CAP_CHARS, per_try_timeout_s: float = 10.0,
           deadline_s: float = PROOF_DEADLINE_S) -> Proof:
     """Grow pump.attack(n) until one run of re.<mode> takes longer than budget_s.
 

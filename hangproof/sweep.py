@@ -27,7 +27,7 @@ from re import _constants as C
 
 from .firstchars import FirstSets
 from .model import EXPONENTIAL, POLYNOMIAL, Proof, Pump
-from .prove import FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, polynomial_degree, prove
+from .prove import CAP_CHARS, FIT_POINTS, NOISE_FLOOR_S, ChildMatcher, polynomial_degree, prove
 from .sre_tree import (SINGLE_CHARACTER_OPS, accepts, children, parse_tree, sample_alphabet,
                        scoped_flags)
 
@@ -36,7 +36,7 @@ SWEEP_DEADLINE_S = 3.0
 SHARED_SWEEP_DEADLINE_S = 4.0
 # The README's hang: a second of CPU on an input of at most 100,000 characters.
 HANG_S = 1.0
-MAX_CHARS = 100_000
+MAX_CHARS = CAP_CHARS
 FIRST_CHARS = 64
 # Every attack is timed on texts up to this length before any is timed on longer ones.
 EARLY_CHARS = 2_048
@@ -189,12 +189,12 @@ def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
     pump = screening.pump
     proof = prove(pattern, flags, mode, pump, budget_s=budget_s, cap_chars=MAX_CHARS,
                   deadline_s=PROOF_DEADLINE_S)
-    if proof.proven or screening.suspect.superlinear or _grew_superlinearly(proof):
+    if proof.proven or screening.suspect.superlinear or grew_superlinearly(proof):
         return Sweep(screening.attacks, _with_measured_degree(pump, proof), proof)
     return Sweep(screening.attacks)   # heavy, but linear and under the budget at MAX_CHARS
 
 
-def _grew_superlinearly(proof: Proof) -> bool:
+def grew_superlinearly(proof: Proof) -> bool:
     """Whether the proof's last doubling grew at least SUPERLINEAR_RATIO.
 
     The screening stops an attack at SCREEN_CPU_S, which can be before a

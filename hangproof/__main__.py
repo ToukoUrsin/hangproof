@@ -1,7 +1,8 @@
 """Command line interface: ``python3 -m hangproof check|scan|demo``.
 
-Exit codes: 0 safe, 1 can hang or hangs, 2 usage error or invalid input,
-3 unsupported or not fully analysed. Every user error is one line on stderr.
+Exit codes: 0 safe, 1 a hang proven by a measured run, 2 usage error or
+invalid input, 3 unsupported or not fully analysed, 4 can hang (a static
+finding no measured run has proven). Every user error is one line on stderr.
 """
 from __future__ import annotations
 
@@ -35,14 +36,14 @@ from . import api, diff, report  # noqa: E402
 from .model import Result, Verdict  # noqa: E402
 from .scan import ScanReport, Skipped, scan  # noqa: E402
 
-EXIT_SAFE, EXIT_HANGS, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
+EXIT_SAFE, EXIT_HANGS, EXIT_USAGE, EXIT_UNKNOWN, EXIT_CAN_HANG = 0, 1, 2, 3, 4
 # A reader that closes the pipe early (``| head``) kills a shell command
 # with SIGPIPE; 128 + 13 is the status a shell reports for that.
 EXIT_BROKEN_PIPE = 141
 EXIT_INTERRUPTED = 130
 
 EXIT_CODES = {
-    Verdict.SAFE: EXIT_SAFE, Verdict.CAN_HANG: EXIT_HANGS, Verdict.HANGS_PROVEN: EXIT_HANGS,
+    Verdict.SAFE: EXIT_SAFE, Verdict.CAN_HANG: EXIT_CAN_HANG, Verdict.HANGS_PROVEN: EXIT_HANGS,
     Verdict.INVALID: EXIT_USAGE, Verdict.UNSUPPORTED: EXIT_UNKNOWN,
 }
 
@@ -155,8 +156,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="python3 -m hangproof",
                      description="Find regular expressions that can hang Python's re, "
                                  "prove the hang by measuring it, and prove a fix.",
-                     epilog="exit codes: 0 safe, 1 can hang or hangs, 2 usage error or "
-                            "invalid pattern, 3 unsupported or not fully analysed")
+                     epilog="exit codes: 0 safe, 1 hang proven by a measured run, 2 usage "
+                            "error or invalid pattern, 3 unsupported or not fully analysed, "
+                            "4 can hang (not proven)")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     check = commands.add_parser("check", help="check one pattern",
@@ -178,14 +180,14 @@ def _build_parser() -> argparse.ArgumentParser:
                                        description="Check every literal regex in .py files.")
     scan_command.add_argument("paths", metavar="PATH", nargs="+",
                               help=".py files or directories; a file reached twice is scanned once")
-    scan_command.add_argument("--prove", action="store_true",
-                              help="also measure each hang and verify fixes (slow)")
+    scan_command.add_argument("--no-prove", action="store_true",
+                              help="static analysis only: do not measure the sites it flags")
     _add_budget(scan_command)
     output = scan_command.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="print JSON instead of text")
     output.add_argument("--diff", action="store_true",
                         help="print a unified diff that applies every verified fix to a proven "
-                             "hang (implies --prove; files are never edited)")
+                             "hang (files are never edited)")
     scan_command.set_defaults(run=_run_scan)
 
     demo = commands.add_parser("demo", help="run a famous real-world case",
@@ -245,7 +247,8 @@ def _run_scan(args: argparse.Namespace) -> int:
         found = scan(*args.paths)
     except FileNotFoundError as error:
         raise UsageError(str(error)) from None
-    checked, too_long = _check_sites(found, prove=args.prove or args.diff, budget_s=args.budget)
+    checked, too_long = _check_sites(found, prove=not args.no_prove or args.diff,
+                                     fix=args.diff, budget_s=args.budget)
     skipped = found.skipped + too_long
     # File names are relative to the one path given, or (with several) to here.
     root = args.paths[0] if len(args.paths) == 1 else os.curdir
@@ -278,8 +281,13 @@ def _print_diff(root: str, base: str, checked, skipped) -> None:
         print(f"{where}  skipped  {item.reason}", file=sys.stderr)
 
 
-def _check_sites(found: ScanReport, prove: bool, budget_s: float):
-    """Check each site once per distinct (pattern, flags, modes): code bases repeat regexes."""
+def _check_sites(found: ScanReport, prove: bool, fix: bool, budget_s: float):
+    """Check each site once per distinct (pattern, flags, modes): code bases repeat regexes.
+
+    Every site is analysed statically; only the ones that can hang are then
+    measured (and given a fix when asked). Safe sites are not swept: a
+    large scan would otherwise time hundreds of harmless regexes.
+    """
     checked: list = []
     too_long: list[Skipped] = []
     cache: dict[tuple, Result] = {}
@@ -290,16 +298,26 @@ def _check_sites(found: ScanReport, prove: bool, budget_s: float):
             continue
         key = (site.pattern, site.flags, site.modes)
         if key not in cache:
-            cache[key] = api.check_worst(site.pattern, site.flags, site.modes, prove=prove,
-                                         fix=prove, budget_s=budget_s)
+            cache[key] = _check_site(site, prove, fix, budget_s)
         checked.append((site, cache[key]))
     return checked, tuple(too_long)
 
 
+def _check_site(site, prove: bool, fix: bool, budget_s: float) -> Result:
+    static = api.check_worst(site.pattern, site.flags, site.modes, prove=False, fix=False,
+                             budget_s=budget_s)
+    if static.verdict is not Verdict.CAN_HANG or not (prove or fix):
+        return static
+    return api.check(site.pattern, site.flags, static.mode, prove=prove, fix=fix,
+                     budget_s=budget_s)
+
+
 def _scan_exit_code(checked, skipped) -> int:
     verdicts = {result.verdict for _, result in checked}
-    if verdicts & {Verdict.CAN_HANG, Verdict.HANGS_PROVEN}:
+    if Verdict.HANGS_PROVEN in verdicts:
         return EXIT_HANGS
+    if Verdict.CAN_HANG in verdicts:
+        return EXIT_CAN_HANG
     # A regex in the code that is invalid or unsupported, or a file or call we
     # could not read, means the scan cannot vouch for the whole tree.
     if skipped or verdicts & {Verdict.INVALID, Verdict.UNSUPPORTED}:

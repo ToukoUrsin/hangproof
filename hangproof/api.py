@@ -13,7 +13,7 @@ from dataclasses import replace
 
 from . import ambiguity, fix, prove, sweep, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
-from .model import EXPONENTIAL, MODES, Proof, Pump, Result, Verdict
+from .model import EXPONENTIAL, FINITE, MODES, Proof, Pump, Result, Verdict
 from .notation import Hint, notation_hint
 
 # Bigger patterns make the pair and triple products of the NFA analysis
@@ -108,11 +108,92 @@ def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
     proof = None
     if run_proof:
         ranked, proof = _prove_steepest(pattern, flags, mode, ranked, budget_s)
+        if _stays_linear(proof) and _every_attack_matches(pattern, flags, mode, ranked):
+            return _harmless_or_swept(base, pattern, flags, mode, ranked, proof, find_fix,
+                                      budget_s)
         if not proof.proven:
             notes.append(_unproven_note(budget_s))
     else:
         notes.append("proof not run: this is a static finding only")
     return _with_fix(base, pattern, flags, mode, ranked, proof, notes, find_fix)
+
+
+# The verdict for a loop that is ambiguous on paper but harmless in the engine.
+NO_FAILING_ENDING = ("an ambiguous loop exists, but no input makes the match fail after it, "
+                     "and measured runs stay linear up to 100,000 characters")
+# Each reported attack is run at about this length to see whether the match succeeds:
+# long enough to go round the loop many times, short enough to stay cheap.
+MATCH_CHECK_CHARS = 1_000
+MATCH_CHECK_CPU_S = 0.1
+# The parent's wall-clock kill, a safety net behind the child's CPU limit.
+MATCH_CHECK_WALL_S = 2.0
+
+
+def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
+                       ranked: tuple[Pump, ...], proof: Proof, find_fix: bool,
+                       budget_s: float) -> Result:
+    r"""SAFE, without a fix, for pumps whose attacks all match and whose
+    proof stayed linear, once the sweep's generic attacks agree; a hang the
+    sweep proves is reported instead, and a mere suspicion keeps CAN_HANG.
+
+    A backtracking blow-up needs a match that fails after the loop: while
+    some way through succeeds, re stops at the first one. ^(\s|.)*$ is
+    ambiguous on every string and matches every string, in linear time.
+    """
+    found = sweep.sweep(pattern, flags, mode, budget_s)
+    if found.pump is None:
+        stays = f"{NO_FAILING_ENDING} ({_measured_at_cap(proof)})"
+        return replace(base, notes=(*base.notes, stays, found.note))
+    notes = [*base.notes, found.note]
+    if found.proof.proven:
+        return _with_fix(base, pattern, flags, mode, (found.pump, *ranked), found.proof, notes,
+                         find_fix)
+    notes.append(_unproven_note(budget_s))
+    return _with_fix(base, pattern, flags, mode, ranked, proof, notes, find_fix)
+
+
+def _stays_linear(proof: Proof) -> bool:
+    """Whether an unproven proof ran to the input cap without growing
+    super-linearly: its last doubling grew less than sweep.SUPERLINEAR_RATIO,
+    or its longest run was too fast to time at all.
+
+    Runs too fast to time say nothing about growth, so a timed longest run
+    needs a timed run at half its length or less to compare with.
+    """
+    if proof.proven or proof.stopped or not proof.curve:
+        return False
+    longer, later = max(proof.curve)
+    # The prover stops growing n only when the next step would pass the cap.
+    if 2 * longer <= prove.CAP_CHARS:
+        return False
+    if later < prove.NOISE_FLOOR_S:
+        return True
+    halves = [(chars, seconds) for chars, seconds in proof.curve
+              if chars * 2 <= longer and seconds >= prove.NOISE_FLOOR_S]
+    if not halves:
+        return False
+    shorter, earlier = max(halves)
+    per_doubling = (later / earlier) ** (math.log(2) / math.log(longer / shorter))
+    return per_doubling < sweep.SUPERLINEAR_RATIO
+
+
+def _every_attack_matches(pattern: str, flags: int, mode: str, pumps: tuple[Pump, ...]) -> bool:
+    """Whether re.<mode> succeeds, measured in a child process, on every
+    pump's attack: then no reported attack makes the match fail after the
+    loop. A fixed (finite) attack is confirmed by its count of parses
+    whether or not it matches, so it never counts as harmless."""
+    if any(pump.kind == FINITE for pump in pumps):
+        return False
+    texts = [pump.attack(max(1, MATCH_CHECK_CHARS // len(pump.pump))) for pump in pumps]
+    with prove.ChildMatcher() as child:
+        runs = child.run(pattern, flags, mode, texts, MATCH_CHECK_WALL_S,
+                         cpu_limit_s=MATCH_CHECK_CPU_S)
+    return len(runs) == len(texts) and all(run.answered and run.regs is not None for run in runs)
+
+
+def _measured_at_cap(proof: Proof) -> str:
+    chars, seconds = max(proof.curve)
+    return f"{seconds * 1000:.3g} ms at {chars:,} characters"
 
 
 def _swept(base: Result, pattern: str, flags: int, mode: str, find_fix: bool,

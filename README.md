@@ -42,7 +42,7 @@ fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|f
          residual worst case: static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
 ```
 
-Your own pattern (exit code 1 means it can hang; `--json` for machines):
+Your own pattern (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
 
 ```
 $ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
@@ -79,7 +79,7 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 3. **Proves it.** It runs the attack in a separate Python process against the real `re` module, growing the input until a run takes longer than the budget (1 s by default), and prints the measured curve and a reproduction you can paste into a Python prompt. **It never says "hangs" without a measured run.**
 4. **Tests the fix.** It rewrites the pattern, first with rules that preserve meaning by construction (possessive quantifiers from Python 3.11, collapsed nested and duplicate repeats, a guard on where `re.search` may start, stopping a lazy scan at its first delimiter), and only then with an atomic group. It accepts a rewrite only when the attack now runs in under 10 ms **and** the old and new patterns give the same result (match, span and group spans) on thousands of generated strings. It then analyses the rewrite again and tells you what worst case is left. It does not always find one: about half of the hangs it proves get a verified rewrite, and for the rest it says that none was found or shows the rejected candidate with its counterexample.
 
-`python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, and checks it. `--diff` turns the verified fixes into a patch.
+`python3 -m hangproof scan PATH` finds every regex passed as a literal to an `re` function in a Python codebase (it reads the source with `ast` and never imports it), works out how each one is called, checks it, and measures the ones it flags. `--diff` turns the verified fixes into a patch.
 
 ## Fix a codebase: `scan --diff`
 
@@ -105,7 +105,7 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 python3 -m unittest discover -s tests
 ```
 
-One command, standard library only, about 660 tests in about six minutes. Exit codes of the CLI: 0 safe, 1 can hang, 2 usage error or invalid pattern, 3 not fully analysed.
+One command, standard library only, about 660 tests in about six minutes. Exit codes of the CLI: 0 safe, 1 hangs (proven by a measured run), 2 usage error or invalid pattern, 3 not fully analysed, 4 can hang (a static finding no measured run has proven).
 
 ## Edge cases, named and tested
 
@@ -145,7 +145,7 @@ Every item below is a test you can find by its name. Every `re` call on an attac
 - **Analysis budget.** A pattern whose analysis runs out of its work budget is reported as not fully analysed, never as safe.
 - **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists. The fix search stops after a fixed amount of work (150,000 test-string runs), or at a 60 s safety net on a very slow machine, and says which.
 - **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time, passed through a wrapper function or stored in a lexer's token table is not seen.
-- **Platforms.** It uses only portable standard-library calls (processes, threads and queues; no `select`), but it has been run on Linux only. It models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
+- **Platforms.** It uses only portable standard-library calls (processes, threads and queues; no `select`). The full suite passes on Linux (CPython 3.12) and on macOS 12 (x86_64, CPython 3.12.8); it has not been run on Windows, where the CPU-time limit on a runaway match falls back to a wall-clock kill. It models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
 
 ## Measured against other tools
 

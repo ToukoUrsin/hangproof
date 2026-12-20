@@ -7,12 +7,12 @@ import re
 import time
 import unittest
 
-from hangproof import sweep
+from hangproof import api, sweep
 from hangproof.api import check, check_worst
 from hangproof.model import EXPONENTIAL, POLYNOMIAL, Verdict
 from hangproof.prove import MatchRun
 from hangproof.model import Proof
-from hangproof.sweep import Attack, _grew_superlinearly, _next_stage, _pump_of, _Screened, attacks
+from hangproof.sweep import Attack, grew_superlinearly, _next_stage, _pump_of, _Screened, attacks
 
 # Patterns of the kind judges found called SAFE: a word loop that must end in
 # a character it cannot reach (quadratic under search), and nested small
@@ -75,6 +75,36 @@ class CheckWorstSweepsTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, sweep.SHARED_SWEEP_DEADLINE_S + 1.0)
         self.assertEqual(result.verdict, Verdict.SAFE)
         self.assertTrue(any(note.startswith("a measured sweep of") for note in result.notes))
+
+
+class HarmlessLoopTest(unittest.TestCase):
+    """An ambiguous loop that no input makes fail after it, and that stays
+    linear in the engine, is SAFE (judge round 6)."""
+
+    def test_loops_whose_every_attack_matches_and_stays_linear_are_safe(self):
+        for pattern, mode in ((r"^(\s|.)*$", "search"), (r"(a*)*\1", "search"),
+                              (r"\A(?:\w+\W*){2,}\Z", "search")):
+            with self.subTest(pattern=pattern):
+                result = check(pattern, 0, mode, budget_s=BUDGET_S)
+                self.assertEqual(result.verdict, Verdict.SAFE, result.notes)
+                self.assertIsNone(result.fix)
+                self.assertTrue(any(note.startswith(api.NO_FAILING_ENDING) for note in result.notes))
+
+    def test_a_loop_whose_attack_fails_keeps_its_verdict(self):
+        # ^(a+)+$ fails on "a" * n + "!": a real exponential hang.
+        result = check(r"^(a+)+$", 0, "fullmatch", fix=False, budget_s=BUDGET_S)
+        self.assertEqual(result.verdict, Verdict.HANGS_PROVEN)
+
+    def test_a_curve_short_of_the_cap_or_growing_is_not_linear_enough(self):
+        def proof(curve, proven=False):
+            return Proof("re.search", tuple(curve), proven, "")
+        self.assertTrue(api._stays_linear(proof([(25_000, 0.001), (50_000, 0.002),
+                                                 (100_000, 0.004)])))
+        self.assertTrue(api._stays_linear(proof([(50_000, 0.00002), (99_999, 0.00006)])))
+        self.assertFalse(api._stays_linear(proof([(25_000, 0.001), (50_000, 0.004)])), "short")
+        self.assertFalse(api._stays_linear(proof([(50_000, 0.01), (100_000, 0.04)])), "quadratic")
+        self.assertFalse(api._stays_linear(proof([(50_000, 0.0001), (100_000, 0.004)])),
+                         "nothing timed to compare with")
 
 
 class SafeControlsTest(unittest.TestCase):
@@ -165,13 +195,13 @@ class ProofGrowthTest(unittest.TestCase):
 
     def test_x3_over_the_last_doubling_is_superlinear(self):
         # Fuzz case 356: 0.110 s at 50,000 characters, 0.413 s at 100,000.
-        self.assertTrue(_grew_superlinearly(self.proof([(25_000, 0.04), (50_000, 0.110),
+        self.assertTrue(grew_superlinearly(self.proof([(25_000, 0.04), (50_000, 0.110),
                                                         (100_000, 0.413)])))
-        self.assertFalse(_grew_superlinearly(self.proof([(50_000, 0.110), (100_000, 0.230)])))
+        self.assertFalse(grew_superlinearly(self.proof([(50_000, 0.110), (100_000, 0.230)])))
 
     def test_close_bisection_runs_are_not_read_as_growth(self):
         curve = [(50_000, 0.110), (90_000, 0.200), (100_000, 0.260)]
-        self.assertFalse(_grew_superlinearly(self.proof(curve)))
+        self.assertFalse(grew_superlinearly(self.proof(curve)))
 
 
 class _CountingBatch:

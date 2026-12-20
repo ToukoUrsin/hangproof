@@ -38,6 +38,7 @@ START = 0                    # the state before the first character
 TOP_SCOPE = 0                # the scope of the whole pattern
 REPEAT_EXPANSION_LIMIT = 16  # x{m,n} is unrolled into copies up to this bound
 REQUIRED_COPIES_LIMIT = 128  # x{m,} keeps up to this many required copies
+COARSE_LIMIT = 1             # both limits in the coarse automaton (see build)
 # Size caps: an automaton past them is not analysed (the work limit would
 # stop it anyway, but these stop it before memory does).
 MAX_POSITIONS = 20_000
@@ -209,10 +210,13 @@ class NFA:
         return self._island_edges[scope, x]
 
 
-def build(parsed: Parsed, search: bool, budget: Budget) -> NFA:
+def build(parsed: Parsed, search: bool, budget: Budget, coarse: bool = False) -> NFA:
     """The automaton of parsed; with search=True a looping scan state stands in
-    front of the pattern, the way re.search tries every start position."""
-    builder = _Builder(alphabet(parsed.root), budget)
+    front of the pattern, the way re.search tries every start position. With
+    coarse=True every counted repeat x{m,n} (n > 1) is a loop with at most
+    one required copy, x+ or x*: a smaller automaton with at least the same
+    parses, for when the exact one is too large to search."""
+    builder = _Builder(alphabet(parsed.root), budget, coarse)
     return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only,
                           parsed.min_width)
 
@@ -295,9 +299,11 @@ def _committed(fragment: _Fragment) -> _Fragment:
 class _Builder:
     """Builds positions and edges bottom-up over the node tree."""
 
-    def __init__(self, alphabet: tuple[str, ...], budget: Budget) -> None:
+    def __init__(self, alphabet: tuple[str, ...], budget: Budget, coarse: bool = False) -> None:
         self.alphabet = alphabet
         self.budget = budget
+        self.expansion_limit = COARSE_LIMIT if coarse else REPEAT_EXPANSION_LIMIT
+        self.required_limit = COARSE_LIMIT if coarse else REQUIRED_COPIES_LIMIT
         self.positions: list[Position] = []
         self.edges: list[dict[int, dict[int, Paths]]] = []
         self.edge_count = 0
@@ -470,18 +476,18 @@ class _Builder:
             return self._atomic(Repeat(node.body, node.lo, node.hi, GREEDY), render(node))
         lo = node.lo
         too_large = node.hi is not None and node.hi * _unrolled_size(node.body) > MAX_UNROLLED
-        if lo > REQUIRED_COPIES_LIMIT or (node.hi or 0) > REPEAT_EXPANSION_LIMIT or too_large:
+        if lo > self.required_limit or (node.hi or 0) > self.expansion_limit or too_large:
             self.exact = False
-        if lo > REQUIRED_COPIES_LIMIT:
+        if lo > self.required_limit:
             # Required copies are kept up to a high limit because attack prefixes
             # are spelled from them: x{44,88} needs 44 characters before any pump.
-            self.notes.add(f"{render(node)}: more than {REQUIRED_COPIES_LIMIT} required "
-                           f"repetitions are analysed as {REQUIRED_COPIES_LIMIT} (fewer copies "
+            self.notes.add(f"{render(node)}: more than {self.required_limit} required "
+                           f"repetitions are analysed as {self.required_limit} (fewer copies "
                            f"hide no loop)")
-            lo = REQUIRED_COPIES_LIMIT
-        if node.hi is None or node.hi > REPEAT_EXPANSION_LIMIT or too_large:
+            lo = self.required_limit
+        if node.hi is None or node.hi > self.expansion_limit or too_large:
             if node.hi is not None:
-                self.notes.add(f"{render(node)}: bounds above {REPEAT_EXPANSION_LIMIT}, or a "
+                self.notes.add(f"{render(node)}: bounds above {self.expansion_limit}, or a "
                                f"body too large to unroll {node.hi} times, are analysed as "
                                f"unbounded, so a pump may stop growing after {node.hi} "
                                f"repetitions")

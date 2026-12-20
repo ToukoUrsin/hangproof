@@ -33,7 +33,8 @@ Each rule has tests that fail if it is broken (named here by file).
   pattern is used, and Python reads the new literal back as exactly the verified pattern.
   (`tests/test_diff.py`)
 - **Hostile input gets one plain line, never a traceback.** Exit codes: 0 safe,
-  1 can hang, 2 usage error or invalid pattern, 3 unsupported or not fully analysed.
+  1 a hang proven by a measured run, 2 usage error or invalid pattern, 3 unsupported or
+  not fully analysed, 4 can hang (a static finding no measured run has proven).
   (`tests/test_cli.py`)
 
 ## Why the analysis reads CPython's own parse tree

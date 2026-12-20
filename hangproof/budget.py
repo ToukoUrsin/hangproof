@@ -39,6 +39,10 @@ class Budget:
     def exhausted(self) -> bool:
         return self.used > self.work_limit
 
+    def seconds_left(self) -> float:
+        """What is left of the wall-clock cap."""
+        return max(0.0, self._deadline - time.monotonic())
+
     @contextmanager
     def portion(self, fraction: float):
         """Within the block, only fraction of the work left may be spent."""

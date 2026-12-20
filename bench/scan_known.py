@@ -4,7 +4,7 @@ For each advisory regex in data/regexes.json or data/heldout.json whose package 
 downloads the newest release the advisory calls vulnerable and the first release it calls
 patched, unpacks both (nothing is installed or imported), and runs
 
-    python3 -m hangproof scan <unpacked release> --json
+    python3 -m hangproof scan <unpacked release> --json --no-prove
 
 It then checks, against ground truth found independently (the advisory regex's literal text,
 searched for in the unpacked files), whether the scan reported that regex at the right file and
@@ -230,7 +230,7 @@ def _scan(path: Path) -> dict:
     started = time.perf_counter()
     env = dict(os.environ, PYTHONPATH=str(ROOT), NO_COLOR="1")
     try:
-        completed = subprocess.run([sys.executable, "-m", "hangproof", "scan", str(path), "--json"],
+        completed = subprocess.run([sys.executable, "-m", "hangproof", "scan", str(path), "--json", "--no-prove"],
                                    capture_output=True, text=True, cwd=ROOT, env=env,
                                    timeout=SCAN_TIMEOUT_S)
     except subprocess.TimeoutExpired:

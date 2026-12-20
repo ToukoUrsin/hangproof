@@ -1389,6 +1389,39 @@ class FuzzedShapesTest(EngineCase):
                 self.assertProven(pattern, flags, mode, budget_s=0.25)
 
 
+class CoarseFallbackTest(EngineCase):
+    r"""When the exact automaton runs out of the work limit with nothing
+    found, counted repeats are analysed again as loops, so the pattern gets
+    a finding for the prover to measure instead of no answer (judge round 6:
+    the Wikipedia example (.*a){20} was "analysis budget exceeded" while
+    (.*a){11} was proven)."""
+
+    PATTERNS = (r"(.*a){20}", r"((a{0,9}){0,9}){0,9}b")
+
+    def test_counted_repeats_too_large_to_unroll_still_get_a_finding(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                result = analyse(pattern)
+                self.assertTrue(result.pumps, result.notes)
+                self.assertEqual(result.unsupported, ())
+                self.assertIn(ambiguity.COARSE_NOTE, result.notes)
+                verdict = check(pattern, 0, "search", prove=False, fix=False).verdict
+                self.assertIsNot(verdict, Verdict.UNSUPPORTED)
+
+    def test_the_coarse_findings_are_proven_to_hang_in_cpython(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                result = check(pattern, 0, "search", prove=True, fix=False)
+                self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_nothing_is_called_safe_on_the_coarse_model(self):
+        # the pair search is cut short both times and finds nothing either time
+        with mock.patch.object(ambiguity, "MAX_PRODUCT_STATES", 3):
+            result = analyse(r"^(?:ab|cd)*$", mode="fullmatch")
+        self.assertIn(BUDGET_EXCEEDED, result.unsupported)
+        self.assertNotIn(ambiguity.COARSE_NOTE, result.notes)
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first

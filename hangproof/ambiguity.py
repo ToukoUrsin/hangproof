@@ -60,6 +60,12 @@ __all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
 # heaviest (ddtrace's query-string obfuscation rule) needs 2,158,610 units
 # (0.8 s); at the limit an analysis stops after about 2 s on such a core.
 DEFAULT_WORK_LIMIT = 3_500_000
+# The coarse second try (see _coarse_analysis) gets this share of the work
+# limit again: worst case, an analysis does 1.5 times the limit's work.
+COARSE_SHARE = 0.5
+COARSE_NOTE = ("the exact automaton was too large for the work limit, so every counted "
+               "repeat x{m,n} was analysed as a loop: the pump reported may stop growing at "
+               "the pattern's bounds, which only a measurement shows")
 TIME_SAFETY_NET_S = 10.0
 BUDGET_EXCEEDED = "analysis budget exceeded"
 TIME_SAFETY_NET = "analysis stopped by the time safety net"
@@ -125,9 +131,37 @@ def analyse(pattern: str, flags: int = 0, mode: str = "search",
     except (BudgetExceeded, RecursionError) as stop:
         reason = TIME_SAFETY_NET if stop.args == ("time",) else BUDGET_EXCEEDED
         found = finder.found() if finder else ()
+        if not found and reason == BUDGET_EXCEEDED:
+            coarse = _coarse_analysis(parsed, mode, Budget(int(work_limit * COARSE_SHARE),
+                                                           budget.seconds_left()))
+            if coarse is not None:
+                return coarse
         return _unfinished(found, parsed.unsupported, _notes_of(parsed, automaton, finder),
                            reason)
     return Analysis(finder.found(), parsed.unsupported, _notes_of(parsed, automaton, finder))
+
+
+def _coarse_analysis(parsed, mode: str, budget: Budget) -> Analysis | None:
+    """A second try when the exact automaton ran out of the work limit with
+    nothing found: every counted repeat becomes a loop (see nfa.build), so
+    (.*a){20} is analysed as (.*a)+ and ((a{0,9}){0,9}){0,9}b as ((a*)*)*b.
+    That automaton has at least the same parses, so a pump in it may grow
+    only up to the bounds in the real pattern: it is reported as found in the
+    coarser model, for the prover to measure. If it finds nothing either,
+    the caller still reports the budget exceeded; nothing is called safe on
+    the coarse model."""
+    try:
+        automaton = build(parsed, mode == "search", budget, coarse=True)
+        finder = _PumpFinder(automaton, mode, budget)
+        finder.run()
+    except (BudgetExceeded, RecursionError):
+        return None
+    found = finder.found()
+    if not found:
+        return None
+    notes = Notes(_notes_of(parsed, automaton, finder))
+    notes.add(COARSE_NOTE)
+    return Analysis(found, parsed.unsupported, notes.as_tuple())
 
 
 def _notes_of(parsed, automaton, finder) -> tuple[str, ...]:
