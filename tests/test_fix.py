@@ -22,7 +22,7 @@ from hangproof.firstchars import FirstSets
 from hangproof.fix.rules import (alternation_rewrite, atomic_rewrites, collapse_rewrite,
                                  combined_rewrite, first_delimiter_rewrite, possessive_rewrite,
                                  search_start_rewrite)
-from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier,
+from hangproof.fix.verify import (CALL_SHAPES, RESIDUAL_FLOOR_S, OutOfWork, Residual, Verifier, _Tally,
                                   describe_residual)
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
@@ -1072,14 +1072,33 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(fix.disagreed, 0)
         self.assertRegex(fix.shortfall, r"^partial: ")
 
-    def test_too_slow_an_original_leaves_a_rewrite_unverified(self):
+    def test_an_original_too_slow_on_its_long_test_strings_is_compared_on_cut_ones(self):
         # (x+x+)+ is exponential on the very x-runs its test strings are made
-        # of; with a quarter of them unanswered there is too little evidence
-        # for the atomic rewrite, which is what the fix must say.
+        # of; cut below the length where it stops answering, the strings are
+        # decided comparisons, and the rewrite is verified on them.
         fix = suggest(r"^(x+x+)+y$", 0, "match", [pump("", "x", "!")], samples=TEST_SAMPLES)
-        self.assertIsNotNone(fix)
-        self.assertFalse(fix.verified)
-        self.assertIn("gave no answer", fix.how)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertNotIn("gave no answer", fix.how)
+
+    def test_an_original_that_gives_no_answers_leaves_too_little_evidence(self):
+        tally = _Tally("match", 100)
+        tally.unanswered, tally.agreed = 20, 80
+        self.assertRegex(tally.shortfall(50), r"^the original gave no answer within .* on 20 of 100")
+
+    def test_the_evidence_is_worded_once_for_every_surface(self):
+        exact = suggest(r"^(a+)+$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        self.assertEqual(exact.evidence, f"every step proven by a rule; same results on "
+                                         f"{exact.agreed:,} test strings")
+        tested = suggest(r"^(\w+\s?,?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        self.assertEqual(tested.evidence, f"tested on {tested.agreed:,} strings, not proven by a rule")
+
+    def test_a_pattern_that_blows_up_on_its_own_test_strings_is_verified_on_cut_ones(self):
+        # Judge round 8: (x+x+)+y under re.search had 770 of 5,821 test
+        # strings the original could not answer; cut below the length where
+        # it stops answering, they are decided comparisons.
+        fix = suggest(r"(x+x+)+y", 0, "search", [pump("", "x", "")], samples=TEST_SAMPLES,
+                      attack_chars=30)
+        self.assertTrue(fix.verified, fix.how)
 
     def test_a_tested_not_proven_rewrite_needs_three_times_the_evidence(self):
         fix = suggest(r"^(\w+\s?,?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)

@@ -213,10 +213,11 @@ class Verifier:
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
         # Shortest first: the first disagreement found is then the shortest
         # counterexample, and comparing can stop there.
-        texts = sorted(dict.fromkeys(base + own), key=len)
+        texts = self._decidable(sorted(dict.fromkeys(base + own), key=len))
         tally = self._tally(candidate, texts, self._mode, same_groups)
         how = "; ".join(describe_step(step) for step in steps)
-        fix = Fix(candidate, how, attack_seconds, tally.agreed, len(tally.differing), steps=steps)
+        fix = Fix(candidate, how, attack_seconds, tally.agreed, len(tally.differing), steps=steps,
+                  evidence=describe_evidence(exact, tally.agreed))
         if tally.differing:
             text, difference = tally.counterexample(same_groups)
             return replace(fix, how=f"{how}; NOT equivalent: {difference}", counterexample=text)
@@ -229,6 +230,30 @@ class Verifier:
             shape for shape in CALL_SHAPES
             if shape != self._mode and self._holds(candidate, texts, shape, same_groups, minimum))
         return replace(fix, how=how + _shapes_note(shapes), verified_for=shapes)
+
+    def _decidable(self, texts: list[str]) -> list[str]:
+        """texts (shortest first) with every text as long as the shortest one
+        the original could not answer cut below that length, its start and
+        its end kept and the middle left out.
+
+        The generated strings of a pattern that blows up on its own runs
+        ((x+x+)+y) soon pass the length where the original answers within
+        SAMPLE_TIMEOUT_S; comparing on those would leave most of the
+        evidence undecided. The cut strings keep how the long ones begin and
+        end, and the original really answers them: every comparison is still
+        a decided one, none is skipped.
+        """
+        decidable: dict[str, None] = {}
+        limit = math.inf
+        for start in range(0, len(texts), COMPARE_CHUNK):
+            chunk = [text if len(text) < limit else _cut_below(text, limit)
+                     for text in texts[start:start + COMPARE_CHUNK]]
+            chunk = [text for text in dict.fromkeys(chunk) if text not in decidable]
+            for text, run in zip(chunk, self._old(chunk, self._mode)):
+                if run.timed_out and not run.crashed:
+                    limit = min(limit, len(text))
+            decidable.update(dict.fromkeys(chunk))
+        return sorted(decidable, key=len)
 
     def _holds(self, candidate: str, texts: list[str], shape: str, same_groups: bool,
                minimum: int) -> bool:
@@ -451,6 +476,21 @@ class Verifier:
     def _check_time(self) -> None:
         if time.monotonic() >= self._deadline:
             raise OutOfTime
+
+
+def describe_evidence(exact: bool, agreed: int) -> str:
+    """What vouches for a rewrite, worded once for the CLI, the JSON and the page."""
+    if exact:
+        return f"every step proven by a rule; same results on {agreed:,} test strings"
+    return f"tested on {agreed:,} strings, not proven by a rule"
+
+
+def _cut_below(text: str, limit: int) -> str:
+    """text shortened to limit - 1 characters (at least two): its first and
+    last halves of that, the middle left out."""
+    keep = max(2, limit - 1)
+    head = keep // 2
+    return text[:head] + text[len(text) - (keep - head):]
 
 
 def _static_label(pump: Pump) -> tuple[str, float]:

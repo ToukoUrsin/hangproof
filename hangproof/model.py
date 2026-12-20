@@ -39,6 +39,27 @@ class Verdict(str, enum.Enum):
 
 
 @dataclass(frozen=True)
+class Reading:
+    """One way the pattern reads a pump string: for each of its characters,
+    where in Why.pattern the position that reads it is (start, end), and,
+    when the character starts a new round of a loop, where that loop is."""
+    spans: tuple[tuple[int, int] | None, ...]
+    restarts: tuple[tuple[int, int] | None, ...]
+
+
+@dataclass(frozen=True)
+class Why:
+    """Why a pump hangs, as the automaton shows it: distinct readings of the
+    pump string (two for an exponential pump, one per loop of a polynomial
+    chain), with spans into the pattern as Python's parser reads it."""
+    pattern: str                        # the regex as re._parser reads it; spans index into it
+    pump: str
+    loops: tuple[tuple[int, int], ...]  # where the loops the pump lives in are
+    readings: tuple[Reading, ...]
+    text: str                           # one line for a person
+
+
+@dataclass(frozen=True)
 class Pump:
     kind: str                 # EXPONENTIAL, POLYNOMIAL or FINITE
     degree: int | None        # polynomial degree k (time ~ n^k); None for exponential
@@ -50,6 +71,9 @@ class Pump:
     # counted repeat x{m,n} the analysis treated as unbounded (n too large to
     # unroll): the blow-up is then fixed, at most what n repeats give.
     bound: int | None = None
+    # Why it hangs, when the analysis could show it (see why.py); None for a
+    # fixed (finite) attack and for pumps the measured sweep found.
+    why: Why | None = field(default=None, compare=False)
 
     def attack(self, n: int) -> str:
         return self.prefix + self.pump * n + self.suffix
@@ -107,6 +131,10 @@ class Fix:
     # Why the agreement is too little evidence (too few decided strings, or an
     # original that could not answer); the counts above stay the real ones.
     shortfall: str | None = None
+    # What vouches for the rewrite, in the one wording every surface shows:
+    # "every step proven by a rule; same results on N test strings" or
+    # "tested on N strings, not proven by a rule" (fix/verify.py).
+    evidence: str = ""
 
     @property
     def verified(self) -> bool:
