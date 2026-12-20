@@ -444,5 +444,46 @@ class LoadIndependenceTest(unittest.TestCase):
         self.assertFalse(_starved(MatchRun(1.0, None, timed_out=True, cpu_seconds=1.0)))
 
 
+class FitOnSlowRunsTest(unittest.TestCase):
+    """The growth of a proof is fitted on runs of at least FIT_FLOOR_S of CPU:
+    on a fast CPU (E2B) the 0.1 s bar is passed at a short length, and runs
+    of a few milliseconds made a quadratic read ~n^2.6."""
+
+    @staticmethod
+    def quadratic(n):
+        return 0.024 * (n / 4096) ** 2
+
+    def test_short_distorted_runs_do_not_bend_the_fit(self):
+        from hangproof.prove import _proof
+        # the short runs are off (per-call costs, timer resolution); the long ones are n^2
+        runs = [Run(1024, 1024, 0.0005), Run(2048, 2048, 0.003)]
+        runs += [Run(n, n, self.quadratic(n)) for n in (4096, 5793, 8192)]
+        proof = _proof("search", polynomial(2, pump=" "), runs, 0.09)
+        self.assertTrue(proof.proven)
+        self.assertEqual(proof.growth, "~n^2.0")
+
+    def test_runs_are_added_between_lengths_until_three_pass_the_floor(self):
+        from hangproof.prove import FIT_FLOOR_S, FIT_MIN_POINTS, _fill_for_fit
+        runs = [Run(n, n, self.quadratic(n)) for n in (1024, 2048, 4096, 8192)]
+        asked = []
+
+        def time_at(n, timeout_s):
+            asked.append(n)
+            return Run(n, n, self.quadratic(n))
+
+        extra = _fill_for_fit(time_at, runs, 0.09, 10.0)
+        self.assertTrue(all(4096 < n < 8192 or 2048 < n < 4096 for n in asked), asked)
+        strong = {run.n for run in runs + extra if run.seconds >= FIT_FLOOR_S}
+        self.assertGreaterEqual(len(strong), FIT_MIN_POINTS)
+
+    def test_consecutive_pump_counts_leave_nothing_to_fill(self):
+        from hangproof.prove import _fill_for_fit
+        # an exponential pump grows one pump at a time: 22 and 23 pass the floor,
+        # 23 is the proof run, and there is no count between them to try
+        runs = [Run(n, n, 0.01 * 2 ** (n - 20)) for n in range(18, 24)]
+        self.assertEqual(_fill_for_fit(lambda n, t: self.fail("no run expected"), runs, 0.05, 10.0),
+                         [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,14 @@ NOISE_FLOOR_S = 1e-3
 # Growth is fitted on the slowest few runs: lower-order terms still dominate
 # the small ones, and we want the asymptotic rate.
 FIT_POINTS = 4
+# A proof's growth is fitted on runs of at least this much CPU when it has
+# FIT_MIN_POINTS of them: on a fast CPU the bar is passed at a short length,
+# and runs of a few milliseconds, where per-call costs and timer resolution
+# weigh, made a quadratic read ~n^2.6. Up to MAX_FIT_RUNS extra runs between
+# measured lengths are made to get there (see _fill_for_fit).
+FIT_FLOOR_S = 0.02
+FIT_MIN_POINTS = 3
+MAX_FIT_RUNS = 3
 # A proof run should take between the budget and this many times it: far
 # enough over to be unambiguous, close enough that the headline is honest.
 OVERSHOOT_FACTOR = 4.0
@@ -386,6 +394,7 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
 
         runs = _grow(time_at, pump.kind, largest_n, budget_s, per_try_timeout_s)
         runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)
+        runs += _fill_for_fit(time_at, runs, budget_s, per_try_timeout_s)
     proof = replace(_proof(mode, pump, runs, budget_s), spent_s=allowance.spent())
     if allowance.reached:
         proof = replace(proof, growth=f"{proof.growth}; the proof stopped at its "
@@ -483,6 +492,44 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
     return extra
 
 
+def _fit_runs(runs: list[Run], up_to_n: float) -> list[Run]:
+    """Completed runs of at least FIT_FLOOR_S, up to up_to_n pumps, by length."""
+    return sorted((run for run in runs if not (run.killed or run.unmeasured)
+                   and run.n <= up_to_n and run.seconds >= FIT_FLOOR_S), key=lambda run: run.n)
+
+
+def _fill_for_fit(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list[Run]:
+    """Extra runs at lengths between those measured, below the proof run,
+    until FIT_MIN_POINTS runs pass FIT_FLOOR_S (at most MAX_FIT_RUNS).
+
+    Each goes into the widest gap, in ratio of pump counts, between the
+    runs over the floor and the longest run under it, so each costs less
+    than the proof run. Pump counts one apart leave no gap (an exponential
+    pump grows one pump at a time); its fit then rests on what there is."""
+    chosen = choose_proof_run(runs, budget_s)
+    if chosen is None:
+        return []
+    extra: list[Run] = []
+    for _ in range(MAX_FIT_RUNS):
+        done = runs + extra
+        strong = {run.n for run in _fit_runs(done, chosen.n)}
+        if len(strong) >= FIT_MIN_POINTS:
+            break
+        weak = [run.n for run in done if not (run.killed or run.unmeasured)
+                and run.n < chosen.n and run.seconds < FIT_FLOOR_S]
+        anchors = sorted(strong | {chosen.n} | ({max(weak)} if weak else set()))
+        gaps = [(high / low, low, high) for low, high in zip(anchors, anchors[1:])
+                if high - low > 1]
+        if not gaps:
+            break
+        _, low, high = max(gaps)
+        run = time_at(min(max(round(math.sqrt(low * high)), low + 1), high - 1), timeout_s)
+        if run is None or run.unmeasured:
+            break
+        extra.append(run)
+    return extra
+
+
 def choose_proof_run(runs: list[Run], budget_s: float) -> Run | None:
     """The run a proof should rest on: the shortest completed run between the
     budget and OVERSHOOT_FACTOR times it; else the shortest completed run over
@@ -504,7 +551,11 @@ def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
     below = sorted((run for run in measured if run.n < limit), key=lambda run: run.n)
     curve = below + ([chosen] if chosen is not None else [])
     stopped_at = chosen.seconds if chosen is not None and chosen.killed else None
-    growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in below],
+    # the runs over FIT_FLOOR_S (the proof run too, when it completed) when
+    # there are two at least; else every run below the proof run, as before
+    strong = _fit_runs(runs, limit)
+    fitted = strong if len({run.n for run in strong}) >= 2 else below
+    growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in fitted],
                              len(pump.pump), stopped_at)
     unmeasured = [run for run in runs if run.unmeasured]
     if unmeasured:
