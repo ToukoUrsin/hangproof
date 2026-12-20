@@ -250,7 +250,7 @@ def _run_scan(args: argparse.Namespace) -> int:
     # File names are relative to the one path given, or (with several) to here.
     root = args.paths[0] if len(args.paths) == 1 else os.curdir
     if args.diff:
-        _print_diff(root, checked, skipped)
+        _print_diff(root, diff.base_directory(args.paths), checked, skipped)
     elif args.json:
         _print_json(report.scan_to_json(root, checked, skipped, paths=args.paths))
     else:
@@ -260,10 +260,15 @@ def _run_scan(args: argparse.Namespace) -> int:
     return _scan_exit_code(checked, skipped)
 
 
-def _print_diff(root: str, checked, skipped) -> None:
-    """The diff alone on stdout, so it pipes straight into git apply; the account on stderr."""
-    patch, outcomes = diff.plan(root, checked)
+def _print_diff(root: str, base: str, checked, skipped) -> None:
+    """The diff alone on stdout, so it pipes straight into patch; the account on stderr."""
+    patch, outcomes = diff.plan(root, checked, base)
     sys.stdout.write(patch)
+    if patch:
+        # The names in the diff are relative to base, which need not be here.
+        quoted = _single_quoted(base)
+        print(f"the diff's paths are relative to {base}: apply it with "
+              f"patch -p1 -d {quoted}, or with git apply run from {quoted}", file=sys.stderr)
     for outcome in outcomes:
         action = "rewritten" if outcome.rewritten else f"not rewritten: {outcome.reason}"
         print(f"{outcome.file}:{outcome.line}  {outcome.verdict.value}  {action}",

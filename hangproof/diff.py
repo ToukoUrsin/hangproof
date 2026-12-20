@@ -52,12 +52,27 @@ def rewrite_literal(literal: str, value: str) -> str | None:
     return None
 
 
-def plan(root: str, checked) -> tuple[str, list[SiteOutcome]]:
+def base_directory(paths) -> str:
+    """The folder a diff's file names are written relative to.
+
+    The one directory scanned, the folder of the one file scanned, or the
+    deepest folder holding every path given. Names relative to the current
+    directory would start with "../" for a folder outside it, which git
+    apply refuses.
+    """
+    folders = [path if os.path.isdir(path) else os.path.dirname(path) or os.curdir
+               for path in paths]
+    if len(folders) == 1:
+        return folders[0]
+    return os.path.relpath(os.path.commonpath([os.path.abspath(f) for f in folders]))
+
+
+def plan(root: str, checked, base: str = os.curdir) -> tuple[str, list[SiteOutcome]]:
     """The unified diff for every rewritable site, and one outcome per site.
 
     root is the scanned path (Site.file is relative to it when it is a
-    directory); diff paths are relative to the current directory, as
-    git apply and patch -p1 expect when run from there.
+    directory); diff paths are relative to base, so the diff applies with
+    patch -p1 -d base (see base_directory).
     """
     sources: dict[str, _Source | str] = {}
     edits: dict[str, dict[tuple[int, int], str]] = {}
@@ -72,7 +87,8 @@ def plan(root: str, checked) -> tuple[str, list[SiteOutcome]]:
                                  edits.setdefault(path, {}))
         outcomes.append(SiteOutcome(site.file, site.line, result.verdict, reason is None,
                                     reason or ""))
-    diff = "".join(_file_diff(sources[path], spans) for path, spans in edits.items() if spans)
+    diff = "".join(_file_diff(sources[path], spans, base)
+                   for path, spans in edits.items() if spans)
     return diff, outcomes
 
 
@@ -196,12 +212,12 @@ def _reads_back_as(candidate: str, value: str) -> bool:
         return False
 
 
-def _file_diff(source: _Source, spans: dict[tuple[int, int], str]) -> str:
+def _file_diff(source: _Source, spans: dict[tuple[int, int], str], base: str) -> str:
     text = source.text
     # From the end backwards, so earlier offsets stay valid.
     for (start, end), replacement in sorted(spans.items(), reverse=True):
         text = text[:start] + replacement + text[end:]
-    shown = os.path.relpath(source.path).replace(os.sep, "/")
+    shown = os.path.relpath(source.path, base).replace(os.sep, "/")
     lines = difflib.unified_diff(source.lines, _lines(text),
                                  fromfile=f"a/{shown}", tofile=f"b/{shown}")
     # patch and git apply need the marker for a last line without a newline.

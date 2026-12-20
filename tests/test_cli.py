@@ -219,7 +219,28 @@ class InProcessCommandTest(unittest.TestCase):
                 code, stdout, stderr = run_main("scan", root, "--diff")
         self.assertEqual(code, 1)
         self.assertIn('+re.match(r"^(?>a+)+$", "a")', stdout)
-        self.assertEqual(stderr, "app.py:2  hangs-proven  rewritten\n")
+        # The folder is outside the current directory, yet the names start at it.
+        self.assertTrue(stdout.startswith("--- a/app.py\n+++ b/app.py\n"), stdout)
+        self.assertEqual(stderr.splitlines(), [
+            f"the diff's paths are relative to {root}: apply it with patch -p1 -d '{root}', "
+            f"or with git apply run from '{root}'",
+            "app.py:2  hangs-proven  rewritten"])
+
+    def test_scan_diff_of_several_folders_names_files_from_their_common_parent(self):
+        everywhere = ("search", "match", "fullmatch", "finditer", "search_from")
+        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=everywhere)
+        with tempfile.TemporaryDirectory() as parent:
+            for name in ("first", "second"):
+                Path(parent, name).mkdir()
+                Path(parent, name, "app.py").write_text('import re\nre.match(r"^(a+)+$", "a")\n')
+            with ExitStack() as stack:
+                stub_pipeline(stack, pumps=[EXPONENTIAL], proofs=[PROVEN] * 2, fix=rewrite)
+                code, stdout, stderr = run_main("scan", str(Path(parent, "first")),
+                                                str(Path(parent, "second")), "--diff")
+            base = os.path.relpath(parent)
+        headers = [line for line in stdout.splitlines() if line.startswith("--- ")]
+        self.assertEqual(headers, ["--- a/first/app.py", "--- a/second/app.py"])
+        self.assertIn(f"relative to {base}: apply it with patch -p1 -d '{base}'", stderr)
 
     def test_a_bug_of_ours_is_one_line_with_exit_3_never_a_traceback(self):
         with mock.patch("hangproof.api.check", side_effect=RuntimeError("boom")):
