@@ -338,10 +338,16 @@ def try_mutant(mutant: Mutant, workspace: Path, test_ids: list[str], limit_s: fl
         target.write_text(unmutated, encoding="utf-8")
 
 
-def sample_mutants(count: int, seed: int, root: Path = ROOT) -> tuple[list[Mutant], Counter]:
-    """count mutants drawn uniformly from all possible ones, and how many are possible per file."""
+def sample_mutants(count: int, seed: int, root: Path = ROOT,
+                   at: frozenset[str] = frozenset()) -> tuple[list[Mutant], Counter]:
+    """count mutants drawn uniformly from all possible ones, and how many are
+    possible per file. With at (FILE:LINE entries), every mutant of those
+    lines instead: the quick way to see whether a new test kills a survivor."""
     everything = [mutant for path in target_files(root) for mutant in mutants_of(path, root)]
-    chosen = random.Random(seed).sample(everything, min(count, len(everything)))
+    if at:
+        chosen = [mutant for mutant in everything if f"{mutant.path}:{mutant.line}" in at]
+    else:
+        chosen = random.Random(seed).sample(everything, min(count, len(everything)))
     return sorted(chosen, key=lambda m: (m.path, m.line, m.node, m.variant)), Counter(m.path for m in everything)
 
 
@@ -512,12 +518,16 @@ def main(argv=None) -> int:
     parser.add_argument("--mutants", type=int, default=300)
     parser.add_argument("--seed", type=int, default=MUTATION_SEED)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--at", action="append", default=[], metavar="FILE:LINE",
+                        help="test every mutant of this line instead of a sample (repeatable)")
     parser.add_argument("--out", type=Path, default=Path(__file__).with_name("mutation.json"))
     args = parser.parse_args(argv)
     start = time.perf_counter()
-    mutants, sites = sample_mutants(args.mutants, args.seed)
+    mutants, sites = sample_mutants(args.mutants, args.seed, at=frozenset(args.at))
     test_ids = fast_test_ids()
     arguments = {"mutants": args.mutants, "seed": args.seed, "workers": args.workers}
+    if args.at:
+        arguments = {"at": " --at ".join(args.at), "workers": args.workers}
 
     def checkpoint(outcomes: list, baseline: Baseline) -> None:
         summary = summarise(mutants, outcomes, sites, test_ids, baseline, arguments,
