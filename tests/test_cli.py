@@ -22,6 +22,7 @@ from hangproof import api, report, syntax
 from hangproof import prove as proving
 from hangproof.ambiguity import Analysis
 from hangproof.fix import TIME_LIMIT, FixSearch
+from hangproof.sweep import FOUND_BY_SWEEP, LINEAR_BUT_SLOW, Sweep
 from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, main, python_version_problem
 from hangproof.model import FINITE, Fix, FixStep, Proof, Pump, Result, Verdict
 
@@ -48,6 +49,8 @@ def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=(
         "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=found),
         "prove": mock.patch("hangproof.prove.prove", side_effect=list(proofs)),
         "search": mock.patch("hangproof.fix.search", return_value=search),
+        # The measured sweep behind every SAFE runs real attacks; here it found nothing.
+        "sweep": mock.patch("hangproof.sweep.sweep", return_value=Sweep(attacks=10)),
     }
     return {name: stack.enter_context(patcher) for name, patcher in mocks.items()}
 
@@ -293,11 +296,12 @@ class SourceNotationTest(unittest.TestCase):
     """A regex pasted with its source notation gets a note, never a silent rewrite."""
 
     def notes_for(self, pattern: str) -> tuple[str, ...]:
+        """The notes on a SAFE pattern, without the (stubbed) sweep's note every SAFE has."""
         with ExitStack() as stack:
             stub_pipeline(stack)
             result = api.check(pattern, pasted=True)
         self.assertEqual(result.pattern, pattern)
-        return result.notes
+        return tuple(note for note in result.notes if not note.startswith("a measured sweep"))
 
     def check_where_only(self, hanging: str, pattern: str, **options) -> Result:
         """api.check with an analysis that finds a pump in exactly one pattern."""
@@ -317,8 +321,8 @@ class SourceNotationTest(unittest.TestCase):
         result = self.check_where_only("^(a+)+$", "/^(a+)+$/i", pasted=True)
         self.assertIs(result.verdict, Verdict.CAN_HANG)
         self.assertEqual((result.pattern, result.flags), ("^(a+)+$", re.IGNORECASE))
-        self.assertIn("this report is for ^(a+)+$, which is worse than the text as given "
-                      "(safe)", result.notes[0])
+        self.assertIn("this report is for ^(a+)+$, which is worse than the text as typed, "
+                      "/^(a+)+$/i (safe)", result.notes[0])
 
     def test_the_text_as_given_wins_when_it_is_the_worse(self):
         result = self.check_where_only("/^(a+)+$/", "/^(a+)+$/", pasted=True)
@@ -364,7 +368,8 @@ class SourceNotationTest(unittest.TestCase):
         self.assertIn("did you mean ^(\\w+\\s?)*$ ?", note)
 
     def test_a_single_backslash_or_a_doubled_one_before_a_plain_letter_is_left_alone(self):
-        for pattern in ("\\\\\\w", "C:\\\\Users", "\\d+\\\\s"):
+        # \\\w is an odd run; C:\\Users doubles before a plain letter; \d\\. mixes both.
+        for pattern in ("\\\\\\w", "C:\\\\Users", "\\d\\\\."):
             with self.subTest(pattern=pattern):
                 self.assertEqual(self.notes_for(pattern), ())
 
@@ -458,6 +463,16 @@ class TextReportTest(unittest.TestCase):
                          "re.fullmatch(P, 'aaaaaaaaaaaaaaaaaaaaaaaa!')")
         self.assertNotIn("* n", text)
         self.assertIn("       25      1.31 s  <- hang", text)
+
+    def test_degree_one_is_described_as_linear_but_slow(self):
+        slow = Pump("polynomial", 1, "", "ab", "!", "a costly start")
+        text = report.render_text(a_result(pumps=(slow,)), width=100)
+        self.assertTrue(text.startswith(f"CAN HANG: {LINEAR_BUT_SLOW}, under re.search;"), text)
+        self.assertNotIn("polynomial", text.splitlines()[0])
+
+    def test_a_hang_only_the_sweep_found_says_so(self):
+        result = a_result(Verdict.HANGS_PROVEN, proof=PROVEN, notes=(FOUND_BY_SWEEP,))
+        self.assertIn(f"note     {FOUND_BY_SWEEP}", report.render_text(result, width=100))
 
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]

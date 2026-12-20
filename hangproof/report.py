@@ -13,6 +13,7 @@ import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
 from .model import EXPONENTIAL, FINITE, Fix, FixStep, Proof, Pump, Result, Verdict
+from .sweep import LINEAR_BUT_SLOW
 
 # 2: a rewrite that failed verification moved from "fix" to "candidate", so a
 # consumer that applies "fix" can never apply an unverified one.
@@ -241,7 +242,7 @@ def _headline_parts(result: Result) -> tuple[str, str]:
         article = "this" if result.pumps[0].kind == FINITE else "a"
         return "HANGS", (f"{result.proof.call} {timing} on {article} {chars:,}-character "
                          f"input ({growth})")
-    if result.pumps[0].kind == FINITE:
+    if result.pumps[0].kind == FINITE or result.pumps[0].degree == 1:
         return "CAN HANG", f"{growth}, under {call}; not proven by a measured run"
     return "CAN HANG", f"{growth} backtracking under {call}; not proven by a measured run"
 
@@ -397,6 +398,9 @@ def _growth_kind(pump: Pump) -> str:
         return "exponential"
     if pump.kind == FINITE:
         return "finite blow-up: the work grows with the pattern, not the input"
+    # Degree 1 is linear per start: slow only because each start costs much.
+    if pump.degree == 1:
+        return LINEAR_BUT_SLOW
     return f"polynomial, degree {pump.degree}"
 
 
