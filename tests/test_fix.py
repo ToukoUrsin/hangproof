@@ -335,6 +335,9 @@ class OneRoundTest(unittest.TestCase):
         self.assertEqual(rewritten(collapse_rewrite, r"(a+)*"), r"(a+)?")
         self.assertEqual(rewritten(collapse_rewrite, r"(?:a{2,})+"), r"a{2,}")
 
+    def test_a_backreference_to_a_group_outside_the_loop_does_not_stop_it(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:.*,)*b(a)\1"), r"(?:.*,)?b(a)(?:\1)")
+
     def test_rounds_that_one_round_cannot_stand_for_are_left(self):
         for pattern in (r"([^a]*a)+b", r"(.*?,)+b", r"(.*,){2,}b", r"(.*,)+\1", r"(\d*)*x"):
             with self.subTest(pattern=pattern):

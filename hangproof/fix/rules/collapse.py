@@ -15,8 +15,8 @@ from re import _constants as C
 from ...sre_tree import SINGLE_CHARACTER_OPS, Tree, children, scoped_flags, with_children
 from ...model import FixStep
 from ...firstchars import FirstSets
-from ..tree import BACKREFERENCES, Rewrite, contains_op, is_fixed_string, is_open_single_repeat, \
-    is_open_star, is_single_character, repeat_counts
+from ..tree import BACKREFERENCES, Rewrite, contains_op, groups_in, is_fixed_string, \
+    is_open_single_repeat, is_open_star, is_single_character, referenced_groups, repeat_counts
 from ..writer import write_node, write_sequence
 
 
@@ -41,6 +41,7 @@ class _Collapser:
         # (X+)+ -> (X+) leaves the group's final text unchanged, but not the
         # texts it held on the way; only a backreference could observe those.
         self._has_backreferences = contains_op(tree.items, BACKREFERENCES)
+        self._referenced = referenced_groups(tree.items)
         self.steps: list[FixStep] = []
 
     def sequence(self, items, flags: int) -> list:
@@ -366,11 +367,13 @@ class _Collapser:
         therefore first tried at each end through one round, in the same
         order as with one round, and the first match, the span and the
         group (which held that one round) are the same. No round is empty,
-        and patterns with backreferences, which could see groups held on the
-        way, are left alone.
+        and a loop with a group that a backreference reads, which could see
+        what the group held on the way, is left alone.
         """
         op, av = node
-        if op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or av[0] > 1 or self._has_backreferences:
+        if op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or av[0] > 1:
+            return None
+        if groups_in(av[2]) & self._referenced:
             return None
         low, _, body = av
         group = body[0] if len(body) == 1 and body[0][0] is C.SUBPATTERN else None

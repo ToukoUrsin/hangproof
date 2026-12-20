@@ -60,6 +60,30 @@ def flatten_groups(items) -> list:
     return linear
 
 
+def referenced_groups(items) -> set:
+    """The group numbers a backreference or a conditional in items refers to."""
+    found = set()
+    for op, av in items:
+        if op is C.GROUPREF:
+            found.add(av)
+        elif op is C.GROUPREF_EXISTS:
+            found.add(av[0])
+        for child in children(op, av):
+            found |= referenced_groups(child)
+    return found
+
+
+def groups_in(items) -> set:
+    """The numbers of the capturing groups in items."""
+    found = set()
+    for op, av in items:
+        if op is C.SUBPATTERN and av[0] is not None:
+            found.add(av[0])
+        for child in children(op, av):
+            found |= groups_in(child)
+    return found
+
+
 def is_single_character(items) -> bool:
     return len(items) == 1 and items[0][0] in SINGLE_CHARACTER_OPS
 
