@@ -1,4 +1,4 @@
-"""The README's two demo outputs, kept equal to the files the demo commands write.
+"""The README's demo outputs, kept equal to the files the demo commands write.
 
 /tmp/_benchall.sh (the freeze) regenerates docs/demo-nested.txt and docs/demo-cloudflare.txt by
 running the commands the README shows. sync_blocks copies each file into the README's code block
@@ -15,12 +15,14 @@ from bench.fragments import NOT_SO
 ROOT = Path(__file__).resolve().parent.parent
 NESTED = ROOT / "docs" / "demo-nested.txt"
 CLOUDFLARE = ROOT / "docs" / "demo-cloudflare.txt"
+CONFIGOBJ = ROOT / "docs" / "demo-configobj.diff"     # written by python3 -m bench.demo_configobj
 
 # (README sentence just before the block, file whose text the block holds)
 BLOCKS = (
     ("Real output (exit code 1 means a measured hang", NESTED),
     # A prefix: the link target differs between README.md and docs/RESULTS.md.
     ("Real output, also in [docs/demo-cloudflare.txt]", CLOUDFLARE),
+    ("On configobj 5.0.8, the release with CVE-2023-26112", CONFIGOBJ),
 )
 
 PROSE_FRAGMENTS = (
