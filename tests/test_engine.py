@@ -41,7 +41,10 @@ from hangproof.views import View
 
 GROWTH_TARGET_S = 0.05        # the smaller input must take this long before sizes are compared
 MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not hang
-SLOWEST_EXPECTED_S = 3.0      # upper bound for work that takes milliseconds on a normal machine
+# Upper bound on the CPU time of an analysis that takes milliseconds on a
+# normal machine. CPU time (time.process_time; analyse() runs in-process),
+# not wall time: on a busy laptop the wall clock also counts other programs.
+SLOWEST_EXPECTED_S = 3.0
 ATTACK_TIMEOUT_S = 10.0       # a run of re on an attack string is killed after this long
 
 CLOUDFLARE_2019 = (r"(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|"
@@ -432,22 +435,22 @@ class BoundedRepeatTest(EngineCase):
         self.assertTrue(any(str(REPEAT_EXPANSION_LIMIT) in note for note in result.notes))
 
     def test_nested_bounded_repeats_do_not_blow_up(self):
-        start = time.perf_counter()
+        start = time.process_time()
         analyse(r"^((((a{16}){16}){16}){16})$")
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
 
 
 class BudgetTest(EngineCase):
     def test_ten_thousand_char_literal_finishes_in_time(self):
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse("a" * 10_000)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(result.safe)
 
     def test_ten_thousand_char_chain_of_stars_finishes_or_says_budget(self):
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse("(?:x|y)*" * 1250 + "$")
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(result.pumps or BUDGET_EXCEEDED in result.unsupported)
 
     def test_zero_budget_is_never_called_safe(self):
@@ -457,16 +460,16 @@ class BudgetTest(EngineCase):
 
     def test_deeply_nested_groups_do_not_crash(self):
         pattern = "(" * 90 + "a" + ")" * 90
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse(pattern)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(result.safe or BUDGET_EXCEEDED in result.unsupported)
 
     def test_wide_alternation_finishes_in_time(self):
         pattern = "^(" + "|".join(f"w{i}x+" for i in range(800)) + ")+$"
-        start = time.perf_counter()
+        start = time.process_time()
         analyse(pattern)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
 
 
 class UnicodeTest(EngineCase):
@@ -593,9 +596,9 @@ class LookaroundEvaluationTest(EngineCase):
 
     def test_cloudflare_rewrite_analysis_finishes_well_inside_the_budget(self):
         # fix.py re-analyses every rewrite; the demo must end on a finished residual
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse(self.CLOUDFLARE_REWRITE)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
         self.assertEqual((result.pumps[0].kind, result.pumps[0].degree), ("polynomial", 2))
 
@@ -653,9 +656,9 @@ class AttackShapeAndWorkLimitTest(EngineCase):
                       r"     -(?P<pyver>.+?)-(?P<abi>.+?)-(?P<plat>.+?)\.whl$")
 
     def assertFlaggedWithinTheWorkLimit(self, pattern, flags=0, mode="search"):
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse(pattern, flags, mode)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertEqual(result.unsupported, ())
         self.assertTrue(result.pumps, f"{pattern!r}: no pump; notes: {result.notes}")
         return result
@@ -700,9 +703,9 @@ class AttackShapeAndWorkLimitTest(EngineCase):
     def test_long_literal_is_safe_at_once_in_every_mode(self):
         for mode in ("search", "match", "fullmatch"):
             with self.subTest(mode=mode):
-                start = time.perf_counter()
+                start = time.process_time()
                 result = self.assertSafe("a" * 99_999, mode=mode)
-                self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+                self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
                 self.assertTrue(any("one way only" in note for note in result.notes))
 
     def test_alternation_without_repeat_still_gets_the_full_analysis(self):
@@ -711,9 +714,9 @@ class AttackShapeAndWorkLimitTest(EngineCase):
         self.assertFalse(any("one way only" in note for note in result.notes))
 
     def test_two_hundred_nested_groups_are_safe_at_once(self):
-        start = time.perf_counter()
+        start = time.process_time()
         self.assertSafe("(" * 200 + "a" + ")" * 200)
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
 
     def test_wheel_filename_regex_is_analysed_within_the_work_limit(self):
         result = self.assertFlaggedWithinTheWorkLimit(self.WHEEL_FILENAME, re.VERBOSE, "match")
@@ -1020,9 +1023,9 @@ class NestingTest(EngineCase):
     """Patterns nested deeper than the analysis takes are unsupported, at once."""
 
     def test_three_hundred_nested_groups_are_unsupported_not_a_crash(self):
-        start = time.perf_counter()
+        start = time.process_time()
         result = analyse("(" * 300 + "a" + ")" * 300 + "*b")
-        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
         self.assertTrue(any("nested" in item and "deep" in item for item in result.unsupported),
                         result.unsupported)
 
