@@ -213,6 +213,9 @@ class PublicNumbersTest(unittest.TestCase):
         self.assertEqual({case["id"] for case in study["cases"]}, with_patch)
         for case in study["cases"]:
             self.assertNotIn("patch_hangs", case)
+            self.assertNotIn("on_attack", case["published_patch"])
+        self.assertFalse([key for key in study["summary"] if key.startswith("patch_fast")
+                          or key == "original_attack_measured"])
         forbidden = {"still", "hang", "hangs", "hanging"}
         self.assertFalse([key for key in study["summary"] if forbidden & set(key.split("_"))])
         self.assertIsNone(re.search(r"patches? (that |which )?(can )?(itself |themselves )?still", self.method))

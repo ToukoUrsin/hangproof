@@ -277,7 +277,7 @@ or on this page, if the patch study omits a case, or if it carries such a verdic
 ## Published patches against hangproof's fixes (bench/patch_vs_fix.py)
 
 The question no other ReDoS tool asks: when maintainers patched a published ReDoS, did the patch
-keep the regex's behaviour, and is it fast on the attack? And how does hangproof's own fix of
+keep the regex's behaviour? And how does hangproof's own fix of
 the same regex compare?
 
     python3 -m bench.patch_vs_fix        # writes bench/patch_vs_fix.json
@@ -292,11 +292,14 @@ own flags under the original's call mode.
    samples of the original, the patch and hangproof's fix, plus the original's attack at small
    sizes. The comparison checks match or no match, and the span. The seed differs from the one
    hangproof's fixer uses, so its own fixes are checked on strings its verifier never saw.
-2. **Fast on the attack?** The attack that hung the original is replayed at the length that
-   hung it, timed by the bench as everywhere else. Fast means under 10 ms, the bar hangproof sets
-   its own fixes.
-3. **Hangproof's fix:** found or not, verified by hangproof or not, then items 1 and 2, plus
-   what hangproof's re-analysis of the rewrite still finds (its residual).
+2. **Fast on the attack?** The attack that hung the original is replayed against the patch at
+   the length that hung it, timed by the bench as everywhere else. This part is kept out of the
+   public files, per case and as a count: a published patch that is slow on its own advisory's
+   attack would be an unreported problem, and any public trace of it would point at the case.
+   It is in the gitignored bench/_work/patch_vs_fix_full.json.
+3. **Hangproof's fix:** found or not, verified by hangproof or not, the same comparison as in
+   item 1, how fast it runs the original's attack, and what hangproof's re-analysis still finds in
+   the rewrite (its residual).
 
 The study measures each patch against the original's published attack only. Whether a patch can
 be made to hang by some other input is a different question, and this page does not answer it,
@@ -308,31 +311,30 @@ Committed run (bench/patch_vs_fix.json):
 |---|---|
 | cases with a published regex patch | 17 |
 | published patch changes what is matched (match or span) on some test string | 14 (82%) |
-| published patch fast on the original's attack | 16 of 16 with a measured attack |
-| hangproof fix found / verified by hangproof | 13 / 11 |
+| hangproof fix found / verified by hangproof | 11 / 11 |
 | hangproof verified fix that changes results on the bench's own strings | 0 |
-| hangproof fix (verified or not) that changes results on the bench's strings | 2 |
-| hangproof fix fast on the original's attack | 13 of 13 |
+| hangproof fix (verified or not) that changes results on the bench's strings | 0 |
+| hangproof fix fast on the original's attack | 11 of 11 |
 
-| case | mode | attack chars | patch differs from original (strings), example: original → patch | patch on attack | hangproof's fix |
-|---|---|---|---|---|---|
-| configobj-cve-2023-26112 | match | 32770 | 217/2936, e.g. "(()": [0,3] → null | 0.16 ms | verified; differs 0/2936; 0.17 ms; residual: safe |
-| nltk-cardinal-number-cve-2021-3842 | match | 16386 | 850/2377, e.g. "0\u00008": [0,3] → null | 0.44 ms | none found |
-| nltk-comparative-keyword-cve-2021-3828 | search | n/a | 35/2286, e.g. "(\n)": null → [0,3] | n/a | none (original can-hang) |
-| transformers-nougat-cve-2024-12720 | search | 27 | 1129/2679, e.g. "# +": null → [0,3] | <0.01 ms | verified; differs 0/2679; <0.01 ms; residual: safe |
-| pymdown-fig-num-cve-2025-68142 | match | 91 | 1376/2805, e.g. "1é9": [0,3] → null | <0.01 ms | verified; differs 0/2805; <0.01 ms; residual: polynomial, degree 2 |
-| eth-account-type-regex-cve-2022-1930 | match | 28 | 0/2210 | <0.01 ms | verified; differs 0/2210; <0.01 ms; residual: safe |
-| markdown2-emacs-vars-cve-2021-26813 | search | 1541 | 3/2622, e.g. "-*--*-*-": [0,6] → [0,8] | 0.05 ms | verified; differs 0/2622; <0.01 ms; residual: polynomial, degree 2 |
-| mechanize-basic-auth-realm-cve-2021-32837 | search | 44 | 1645/2839, e.g. "\b\tReALm=": null → [0,8] | <0.01 ms | unverified; differs 44/2839; 0.03 ms; residual: exponential |
-| cleo-table-cell-tag-cve-2022-42966 | match | 92 | 786/2497, e.g. "<>\u0000</>": [0,6] → null | <0.01 ms | none found |
-| flask-restx-email-regex-cve-2021-32838 | match | 52 | 376/2759, e.g. "٣@.": [0,3] → null | <0.01 ms | verified; differs 0/2759; <0.01 ms; residual: polynomial, degree 2 |
-| wheel-filename-regex-cve-2022-40898 | match | 194 | 442/2955, e.g. "I---K-Gz-a.whl": [0,14] → null | <0.01 ms | verified; differs 0/2955; 0.09 ms; residual: polynomial, degree 2 |
-| mako-lexer-tag-start-cve-2022-40023 | match | 54 | 178/2541, e.g. "<%Z\n,/>": null → [0,7] | 0.01 ms | unverified; differs 142/2541; <0.01 ms; residual: safe |
-| bleach-sanitize-css-gauntlet-cve-2020-6817 | match | 68 | 377/2583, e.g. "\"": [0,1] → null | <0.01 ms | verified; differs 0/2583; <0.01 ms; residual: static: exponential; its attack measured 4.16 ms at 50,000 chars |
-| pygments-archetype-float-cve-2021-27291 | search | 25 | 0/2605 | <0.01 ms | verified; differs 0/2605; <0.01 ms; residual: polynomial, degree 2 |
-| wagtail-cve-2024-39317 | search | 16385 | 0/2357 | 0.50 ms | verified; differs 0/2357; 0.52 ms; residual: safe |
-| python-semver-last-number-cve-2026-140095 | search | 16385 | 2763/2938, e.g. "\u00009": [0,2] → [1,2] | 0.20 ms | verified; differs 0/2938; 0.42 ms; residual: safe |
-| embedchain-json-url-cve-2024-23732 | match | 1546 | 1254/2492, e.g. "https://B/.json": null → [0,15] | 0.06 ms | none found |
+| case | mode | attack chars | patch differs from original (strings), example: original → patch | hangproof's fix |
+|---|---|---|---|---|
+| configobj-cve-2023-26112 | match | 32770 | 203/2947, e.g. "(()": [0,3] → null | verified; differs 0/2947; 0.20 ms; residual: safe |
+| nltk-cardinal-number-cve-2021-3842 | match | 16386 | 842/2418, e.g. "0\t0": [0,3] → null | none found |
+| nltk-comparative-keyword-cve-2021-3828 | search | 99999 | 20/2402, e.g. "(\n)": null → [0,3] | none found |
+| transformers-nougat-cve-2024-12720 | search | 27 | 1180/2868, e.g. "# .": null → [0,3] | verified; differs 0/2868; <0.01 ms; residual: safe |
+| pymdown-fig-num-cve-2025-68142 | match | 73 | 1493/2775, e.g. "1\f2": [0,3] → null | verified; differs 0/2775; 0.01 ms; residual: polynomial, degree 2 |
+| eth-account-type-regex-cve-2022-1930 | match | 91 | 0/2409 | verified; differs 0/2409; <0.01 ms; residual: safe |
+| markdown2-emacs-vars-cve-2021-26813 | search | 1541 | 124/2676, e.g. "-*--*--*-": [0,6] → [0,9] | verified; differs 0/2676; <0.01 ms; residual: polynomial, degree 2 |
+| mechanize-basic-auth-realm-cve-2021-32837 | search | 44 | 1511/2499, e.g. "\u000bm \trEALm=": null → [0,10] | none found |
+| cleo-table-cell-tag-cve-2022-42966 | match | 95 | 893/2499, e.g. "<>\u0000</>": [0,6] → null | none found |
+| flask-restx-email-regex-cve-2021-32838 | match | 53 | 259/2872, e.g. "\t@Ω.": [0,4] → null | verified; differs 0/2872; <0.01 ms; residual: polynomial, degree 2 |
+| wheel-filename-regex-cve-2022-40898 | match | 194 | 693/2998, e.g. "--_ -K-0g-i.whl": [0,15] → null | verified; differs 0/2998; 0.10 ms; residual: polynomial, degree 2 |
+| mako-lexer-tag-start-cve-2022-40023 | match | 89 | 108/2468, e.g. "<%0_ ,　\n>": null → [0,9] | none found |
+| bleach-sanitize-css-gauntlet-cve-2020-6817 | match | 90 | 341/2673, e.g. "\"": [0,1] → null | verified; differs 0/2673; 0.01 ms; residual: exponential |
+| pygments-archetype-float-cve-2021-27291 | search | 25 | 0/2723 | verified; differs 0/2723; <0.01 ms; residual: polynomial, degree 2 |
+| wagtail-cve-2024-39317 | search | 16385 | 0/2420 | verified; differs 0/2420; 0.55 ms; residual: safe |
+| python-semver-last-number-cve-2026-140095 | search | 16385 | 2765/2950, e.g. "\u00000": [0,2] → [1,2] | verified; differs 0/2950; 0.37 ms; residual: safe |
+| embedchain-json-url-cve-2024-23732 | match | 2058 | 1533/2491, e.g. "https://8/.json": null → [0,15] | none found |
 
 How to read it:
 - A patch that changes results is not necessarily wrong. Several patches change behaviour on
@@ -341,8 +343,8 @@ How to read it:
   The table shows what changed so a reviewer can decide. A user who upgrades gets the new
   behaviour along with the speed.
 - hangproof only offers a rewrite as a fix when it is equivalent on its own samples. An
-  unverified rewrite is shown as a candidate with its counterexample, which is where the
-  differing rows in the last column come from.
+  unverified rewrite is shown as a candidate with its counterexample (none in this run: every
+  rewrite it offered was verified).
 - A residual of "polynomial, degree 2" means the rewrite defuses the measured attack but
   hangproof still finds a slower, quadratic one. That residual is reported, never hidden.
 - The study runs the tool as it is at the time of the run, so the committed file is regenerated
@@ -437,7 +439,7 @@ Committed run (bench/scan_known.json, CPython 3.12.3, proof budget 1 s):
 | ...whose real call mode is among the modes the scan inferred | 24 |
 | ...flagged can-hang | 24 |
 | ...proven by a measured run of 1 s or more | 24 |
-| ...with a verified fix | 16 |
+| ...with a verified fix | 15 |
 | patched releases where the advisory regex is gone | 30 |
 
 The 7 misses are all regexes that no `re` call takes as a literal: lexer and tagger token tables

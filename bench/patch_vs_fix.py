@@ -1,6 +1,7 @@
 """Maintainers' published patches against hangproof's own fixes, on real ReDoS cases.
 
-    python3 -m bench.patch_vs_fix        # writes bench/patch_vs_fix.json; a few minutes
+    python3 -m bench.patch_vs_fix              # writes bench/patch_vs_fix.json; a few minutes
+    python3 -m bench.patch_vs_fix --republish  # the public file again, from bench/_work
 
 The cases are those of bench/scan_known.json (advisory regexes shipped in a PyPI release) whose
 fix commit replaced the regex with another one: the "-fixed" row of data/regexes.json. Each regex
@@ -20,8 +21,8 @@ run, and the cases are a public, enumerable set, so leaving such cases out would
 elimination. The public bench/patch_vs_fix.json therefore lists every case and says nothing
 about whether a patch can itself be made to hang: not per case, not as a count. That finding
 (hangproof's verdict on each patch) goes only to the gitignored bench/_work/patch_vs_fix_full.json.
-For the same reason, if any patch were slow on the original's attack, the public file would keep
-only the aggregate count of fast patches and no per-case timing.
+For the same reason part (b), the patch timed on the original's attack, is kept private: per
+case and as a count.
 """
 from __future__ import annotations
 
@@ -175,13 +176,23 @@ def summarise(cases: list[dict], total_cases: int) -> dict:
     }
 
 
-def public_case(case: dict, show_patch_timing: bool) -> dict:
-    """A case as the public file shows it: no verdict on the patch itself (see module doc)."""
+# Part (b) stays private: a published patch that is slow on its own advisory's attack is an
+# unreported problem, and any public trace of (b), per case or as a count, would point at it.
+PRIVATE_SUMMARY_KEYS = ("patch_fast_on_original_attack", "original_attack_measured")
+
+
+def public_case(case: dict) -> dict:
+    """A case as the public file shows it: no verdict on the patch itself, no timing of it."""
     public = {key: value for key, value in case.items() if key != "patch_hangs"}
-    if not show_patch_timing and "published_patch" in public:
+    if "published_patch" in public:
         public["published_patch"] = {key: value for key, value in public["published_patch"].items()
                                      if key != "on_attack"}
     return public
+
+
+def public_report(full: dict) -> dict:
+    summary = {key: value for key, value in full["summary"].items() if key not in PRIVATE_SUMMARY_KEYS}
+    return {**full, "summary": summary, "cases": [public_case(case) for case in full["cases"]]}
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -192,24 +203,32 @@ def write_json(path: Path, value: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--case", help="study one case and print its JSON (used internally)")
+    parser.add_argument("--republish", action="store_true",
+                        help="rewrite the public file from bench/_work/patch_vs_fix_full.json")
     args = parser.parse_args(argv)
     if args.case:
         print(json.dumps(study_case(args.case), ensure_ascii=False))
         return 0
+    if args.republish:
+        full = json.loads(FULL_PATH.read_text(encoding="utf-8"))
+    else:
+        full = study_all()
+        write_json(FULL_PATH, full)
+    public = public_report(full)
+    write_json(OUT_PATH, public)
+    print(json.dumps(public["summary"], indent=1))
+    return 0
 
+
+def study_all() -> dict:
     rows = {row["id"] for row in json.loads(DEV_SET.read_text(encoding="utf-8"))}
     scan_cases = [case["id"] for case in json.loads(SCAN_KNOWN.read_text(encoding="utf-8"))["cases"]]
     cases = []
     for case_id in (case_id for case_id in scan_cases if case_id + "-fixed" in rows):
         cases.append(run_case(case_id))
         print(f"studied {case_id}", file=sys.stderr, flush=True)
-    summary = summarise(cases, len(scan_cases))
-    report = {"summary": summary, "fast_seconds": FAST_SECONDS, "seed": SEED}
-    write_json(FULL_PATH, {**report, "cases": cases})
-    all_fast = summary["patch_fast_on_original_attack"] == summary["original_attack_measured"]
-    write_json(OUT_PATH, {**report, "cases": [public_case(case, all_fast) for case in cases]})
-    print(json.dumps(summary, indent=1))
-    return 0
+    return {"summary": summarise(cases, len(scan_cases)), "fast_seconds": FAST_SECONDS,
+            "seed": SEED, "cases": cases}
 
 
 if __name__ == "__main__":

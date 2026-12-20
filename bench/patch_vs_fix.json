@@ -5,8 +5,6 @@
   "errors": 0,
   "patch_changes_results": 14,
   "patch_changes_results_share": 0.824,
-  "patch_fast_on_original_attack": 15,
-  "original_attack_measured": 16,
   "hangproof_fix_found": 11,
   "hangproof_fix_verified": 11,
   "hangproof_fix_changes_results_on_these_strings": 0,
@@ -43,7 +41,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.00017,
+     "seconds": 0.000195,
      "killed": false,
      "fast": true
     }
@@ -74,8 +72,8 @@
    "advisory_url": "https://github.com/advisories/GHSA-2ww3-fxvq-293j",
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
-   "original_verdict": "can-hang",
-   "attack_chars": null,
+   "original_verdict": "hangs-proven",
+   "attack_chars": 99999,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
     "strings": 2402,
@@ -115,7 +113,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -145,9 +143,9 @@
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.3 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 1.1e-05,
      "killed": false,
      "fast": true
     }
@@ -159,7 +157,7 @@
    "mode": "match",
    "original": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*)*\\])*$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 95,
+   "attack_chars": 91,
    "published_patch": {
     "pattern": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*\\b)*\\])*$",
     "strings": 2409,
@@ -173,7 +171,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 9e-06,
      "killed": false,
      "fast": true
     }
@@ -208,7 +206,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -278,9 +276,9 @@
     "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
     "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^1.8 (265 ms at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.2 (350 ms at 50,000 chars)",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -312,7 +310,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 8.4e-05,
+     "seconds": 9.9e-05,
      "killed": false,
      "fast": true
     }
@@ -362,9 +360,9 @@
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: exponential; its attack measured 0 ms at 50,000 chars, too fast to fit a growth",
+    "residual": "static: exponential; its attack measured 4.19 ms at 50,000 chars, too fast to fit a growth",
     "on_attack": {
-     "seconds": 8e-06,
+     "seconds": 1.1e-05,
      "killed": false,
      "fast": true
     }
@@ -390,7 +388,7 @@
     "verified": true,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 5e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -416,7 +414,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000527,
+     "seconds": 0.000549,
      "killed": false,
      "fast": true
     }
@@ -451,7 +449,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.00041,
+     "seconds": 0.000372,
      "killed": false,
      "fast": true
     }

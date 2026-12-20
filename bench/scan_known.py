@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hangproof import api
+from hangproof.__main__ import EXIT_CAN_HANG, EXIT_HANGS, EXIT_SAFE, EXIT_UNKNOWN
 
 ROOT = Path(__file__).resolve().parent.parent
 # Outside the checkout: the unpacked releases are untrusted, large and never part of the result.
@@ -225,6 +226,11 @@ def _scan_all(releases: dict, workers: int) -> dict[tuple[str, str], dict]:
         return dict(zip(keys, pool.map(lambda key: _scan(releases[key]["path"]), keys)))
 
 
+# The exit codes that carry a scan's verdict (taken from the CLI, so a new verdict code cannot
+# be mistaken for a crash again); anything else, such as a usage error, is a failed scan.
+SCAN_VERDICT_EXITS = (EXIT_SAFE, EXIT_HANGS, EXIT_UNKNOWN, EXIT_CAN_HANG)
+
+
 def _scan(path: Path) -> dict:
     """The CLI exactly as a user runs it; its JSON plus how long it took."""
     started = time.perf_counter()
@@ -236,8 +242,9 @@ def _scan(path: Path) -> dict:
     except subprocess.TimeoutExpired:
         return {"error": f"scan took over {SCAN_TIMEOUT_S} s", "seconds": SCAN_TIMEOUT_S}
     seconds = round(time.perf_counter() - started, 1)
-    if completed.returncode not in (0, 1, 3):
-        return {"error": completed.stderr.strip()[-300:], "exit": completed.returncode,
+    if completed.returncode not in SCAN_VERDICT_EXITS:
+        message = completed.stderr.strip()[-300:] or "no message on stderr"
+        return {"error": f"exit {completed.returncode}: {message}", "exit": completed.returncode,
                 "seconds": seconds}
     report = json.loads(completed.stdout)
     report.update(exit=completed.returncode, seconds=seconds)
