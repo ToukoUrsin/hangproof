@@ -45,6 +45,10 @@ MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not han
 # normal machine. CPU time (time.process_time; analyse() runs in-process),
 # not wall time: on a busy laptop the wall clock also counts other programs.
 SLOWEST_EXPECTED_S = 3.0
+# An analysis that runs into its work limit spends a fixed number of units,
+# about a second of CPU on a 2.6 GHz core and several on a slow one; what must
+# hold is that the work limit, not the CPU-time safety net, ends it.
+WORK_LIMIT_CPU_S = ambiguity.TIME_SAFETY_NET_S
 ATTACK_TIMEOUT_S = 10.0       # a run of re on an attack string is killed after this long
 
 CLOUDFLARE_2019 = (r"(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|"
@@ -450,7 +454,8 @@ class BudgetTest(EngineCase):
     def test_ten_thousand_char_chain_of_stars_finishes_or_says_budget(self):
         start = time.process_time()
         result = analyse("(?:x|y)*" * 1250 + "$")
-        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
+        self.assertLess(time.process_time() - start, WORK_LIMIT_CPU_S)
+        self.assertNotIn(TIME_SAFETY_NET, result.unsupported)
         self.assertTrue(result.pumps or BUDGET_EXCEEDED in result.unsupported)
 
     def test_zero_budget_is_never_called_safe(self):
@@ -468,8 +473,9 @@ class BudgetTest(EngineCase):
     def test_wide_alternation_finishes_in_time(self):
         pattern = "^(" + "|".join(f"w{i}x+" for i in range(800)) + ")+$"
         start = time.process_time()
-        analyse(pattern)
-        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
+        result = analyse(pattern)
+        self.assertLess(time.process_time() - start, WORK_LIMIT_CPU_S)
+        self.assertNotIn(TIME_SAFETY_NET, result.unsupported)
 
 
 class UnicodeTest(EngineCase):
@@ -658,8 +664,8 @@ class AttackShapeAndWorkLimitTest(EngineCase):
     def assertFlaggedWithinTheWorkLimit(self, pattern, flags=0, mode="search"):
         start = time.process_time()
         result = analyse(pattern, flags, mode)
-        self.assertLess(time.process_time() - start, SLOWEST_EXPECTED_S)
-        self.assertEqual(result.unsupported, ())
+        self.assertLess(time.process_time() - start, WORK_LIMIT_CPU_S)
+        self.assertEqual(result.unsupported, ())   # so neither the work limit nor the net ended it
         self.assertTrue(result.pumps, f"{pattern!r}: no pump; notes: {result.notes}")
         return result
 
