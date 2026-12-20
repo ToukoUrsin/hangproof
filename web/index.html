@@ -44,6 +44,18 @@
   .pill.safe { color: var(--safe); background: var(--safe-bg); }
   .pill.other { color: var(--warn); background: var(--warn-bg); }
   .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .whytext { margin: 4px 0 8px; font-size: 14px; }
+  .why-pattern { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; background: #f8f9fb; border-radius: 8px; padding: 8px 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .why-pattern .loop { background: var(--warn-bg); box-shadow: inset 0 -2px 0 var(--warn); }
+  .r0 { color: var(--hang); } .r1 { color: #175cd3; } .r2 { color: var(--safe); } .r3 { color: #6941c6; }
+  .why-pattern .r0, .why-pattern .r1, .why-pattern .r2, .why-pattern .r3 { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+  ul.readings { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+  li.reading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; font-size: 13px; }
+  li.reading .label { font-weight: 700; margin-right: 2px; align-self: center; }
+  .cell { display: inline-flex; flex-direction: column; align-items: center; min-width: 28px; padding: 2px 6px; border: 1px solid #e4e6ea; border-radius: 6px; }
+  .cell.restart { border-left: 3px solid currentColor; }
+  .cell code { font-size: 15px; color: var(--text, #101828); }
+  .cell .by { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .pill.small { font-size: 11px; padding: 2px 8px; }
   .pill.severe { color: var(--hang); background: var(--hang-bg); }
   .pill.long-input { color: var(--warn); background: var(--warn-bg); }
@@ -118,6 +130,7 @@
     <p class="headline" id="headline"></p>
     <div id="payoffBlock" hidden><p class="payoff"><span class="before" id="before"></span><span class="arrow">→</span><span class="after" id="after"></span></p><p class="payoff-label">the same attack string, before and after the fix</p></div>
     <p class="sub" id="sub"></p>
+    <div id="whyBlock" hidden><h2>Why it hangs</h2><p class="whytext" id="whyText"></p><p class="why-pattern" id="whyPattern"></p><ul class="readings" id="whyReadings"></ul></div>
     <div id="attackBlock"><h2>Reproduce it</h2><div class="codebox"><pre id="attack"></pre><button type="button" class="copy" data-copy="attack">Copy</button></div></div>
     <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" role="img"></svg><div class="legend"><span><i style="background:#b42318"></i>original</span><span id="legendFix"><i style="background:#067647"></i>after the fix</span></div></div>
     <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div id="fixBody"><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div><details id="rejected" hidden><summary id="rejectedSummary">A rewrite was tried and rejected: not a fix, do not copy it (show it and why)</summary></details></div>
@@ -274,8 +287,89 @@ function setSub(r) {
   }
 }
 
+// Why it hangs, as the engine shows it (pumps[0].why): the pattern with its loop and
+// the parts that read the pump highlighted, and the pump string read each way, every
+// character labelled with the pattern part that reads it, so colour is never the only cue.
+const MAX_WHY_CHARS = 12;
+
+function codePoints(text) { return Array.from(text); }
+
+function visibleChar(ch) {
+  return { " ": "\u2423", "\n": "\\n", "\t": "\\t", "\r": "\\r" }[ch] || ch;
+}
+
+function fragment(why, span) {
+  const text = codePoints(why.pattern).slice(span[0], span[1]).join("");
+  return text.length > 16 ? text.slice(0, 15) + "\u2026" : text;
+}
+
+function highlightedPattern(why) {
+  const chars = codePoints(why.pattern);
+  const marks = chars.map(() => new Set());
+  for (const [start, end] of why.loops) for (let i = start; i < Math.min(end, chars.length); i++) marks[i].add("loop");
+  why.readings.forEach((reading, k) => {
+    for (const span of reading.spans) {
+      if (span) for (let i = span[0]; i < Math.min(span[1], chars.length); i++) marks[i].add("r" + Math.min(k, 3));
+    }
+  });
+  const pieces = [];
+  let key = null, text = "";
+  const flush = () => {
+    if (!text) return;
+    const piece = document.createElement("span");
+    piece.className = key;
+    piece.textContent = text;
+    pieces.push(piece);
+  };
+  chars.forEach((ch, i) => {
+    const next = [...marks[i]].sort().join(" ");
+    if (next !== key) { flush(); key = next; text = ""; }
+    text += ch;
+  });
+  flush();
+  return pieces;
+}
+
+function readingRow(why, reading, k) {
+  const row = document.createElement("li");
+  row.className = "reading r" + Math.min(k, 3);
+  const label = document.createElement("span");
+  label.className = "label";
+  label.textContent = "Way " + (k + 1) + ":";
+  row.append(label);
+  const words = [];
+  codePoints(why.pump).slice(0, MAX_WHY_CHARS).forEach((ch, i) => {
+    const span = reading.spans[i], restart = reading.restarts[i];
+    const by = span ? fragment(why, span) : "?";
+    const cell = document.createElement("span");
+    cell.className = "cell" + (restart ? " restart" : "");
+    const glyph = document.createElement("code");
+    glyph.textContent = visibleChar(ch);
+    const note = document.createElement("span");
+    note.className = "by";
+    note.textContent = restart ? by + " \u21bb " + fragment(why, restart) : by;
+    cell.append(glyph, note);
+    row.append(cell);
+    words.push(pyRepr(ch) + " read by " + by + (restart ? ", starting a new round of " + fragment(why, restart) : ""));
+  });
+  if (codePoints(why.pump).length > MAX_WHY_CHARS) row.append("\u2026");
+  row.setAttribute("aria-label", "Way " + (k + 1) + ": " + words.join("; "));
+  return row;
+}
+
+function renderWhy(r) {
+  const why = (r.pumps || [])[0] && r.pumps[0].why;
+  $("whyBlock").hidden = !why;
+  if (!why) return;
+  $("whyText").textContent = why.text;
+  $("whyPattern").replaceChildren(...highlightedPattern(why));
+  $("whyPattern").setAttribute("aria-label", "The pattern " + why.pattern + ", with its loop highlighted");
+  $("whyReadings").replaceChildren(...why.readings.map((reading, k) => readingRow(why, reading, k)));
+}
+
 function render(r, cachedNote) {
   lastResult = r;
+  renderWhy(r);
   const proven = r.verdict === "hangs-proven";
   const last = proven ? r.proof.curve[r.proof.curve.length - 1] : null;
   verdictPill(r);
