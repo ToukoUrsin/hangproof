@@ -19,8 +19,10 @@ from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessiv
 from hangproof.fix.verify import Residual, Verifier
 from hangproof.fix.writer import write_node, write_pattern
 from hangproof.model import EXPONENTIAL, Fix, FixStep, Proof, Pump
-from hangproof.prove import ChildMatcher
+from hangproof.prove import ChildMatcher, MatchRun
 from hangproof.scan import scan
+from hangproof.sweep import (EXPONENTIAL_CHARS, MAX_CHARS, Attack, _extended, _pump_of,
+                             _Screened)
 from hangproof.sre_tree import parse_tree
 from hangproof.syntax import CharSet, in_category, is_word_char
 from tests.test_cli import run_main, stub_pipeline
@@ -213,6 +215,36 @@ class ScanSkipTest(unittest.TestCase):
         self.assertIn("(line 3)", skipped["broken.py"].reason)
         self.assertEqual({item.line for item in skipped.values()}, {0})
 
+
+
+class SweepReadingTest(unittest.TestCase):
+    """How the measured sweep reads one attack's screening (sweep._Screened)."""
+
+    ATTACK = Attack("", "a", "!")
+
+    # _Screened.projected: "max(1.0, log2(ratio))" -> "max(0.0, ...)".
+    def test_growth_under_linear_is_projected_as_linear(self):
+        screened = _Screened(self.ATTACK, ((1_000, 0.002), (2_000, 0.003)))
+        self.assertAlmostEqual(screened.projected(), 0.003 * MAX_CHARS / 2_000)
+
+    # _Screened.steepness: "ratios[-1]" -> "ratios[-2]".
+    def test_steepness_reads_the_last_doubling(self):
+        screened = _Screened(self.ATTACK, ((1_000, 0.001), (2_000, 0.002), (4_000, 0.016)))
+        self.assertEqual(screened.steepness()[1], -8.0)
+
+    # _extended: "not (run.crashed or run.error)" -> "and": a run on which re
+    # raised measures nothing and stays off the curve.
+    def test_a_run_that_raised_or_died_is_left_off_the_curve(self):
+        def run_batch(texts):
+            return [MatchRun(0.5, None, error="SystemError"), MatchRun(0.0, None, crashed=True),
+                    MatchRun(0.01, None, cpu_seconds=0.01)]
+        screened = _extended(_Screened(self.ATTACK), run_batch, (64, 128, 256))
+        self.assertEqual([cost for _, cost in screened.curve], [0.01])
+
+    # _pump_of: "curve[-1][0] <= EXPONENTIAL_CHARS" -> "<".
+    def test_heavy_at_exactly_the_exponential_length_reads_as_exponential(self):
+        screened = _Screened(self.ATTACK, ((EXPONENTIAL_CHARS, 0.1),), heavy=True)
+        self.assertEqual(_pump_of(screened).kind, EXPONENTIAL)
 
 
 class EquivalentMutantTableTest(unittest.TestCase):
