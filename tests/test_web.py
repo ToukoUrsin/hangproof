@@ -5,6 +5,7 @@ a tiny deadline instead of waiting 45 seconds.
 """
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -149,6 +150,39 @@ class DemoServerTest(unittest.TestCase):
         self.assertFalse(full["unfinished"])
         self.assertIsNone(full["fix"])
         self.assertIn("the fix search did not finish", full["notes"][-1])
+
+    def test_a_busy_demo_answers_at_once_with_a_retry_hint(self):
+        server._analysis_lock.acquire()
+        try:
+            with mock.patch.object(server, "BUSY_WAIT_S", 0.05):
+                started = time.monotonic()
+                status, body = self.post({"pattern": "^[a-z]+$", "mode": "fullmatch"})
+                waited = time.monotonic() - started
+        finally:
+            server._analysis_lock.release()
+        self.assertEqual(status, 503)
+        self.assertTrue(body["busy"])
+        self.assertEqual(body["retry_after_s"], server.RETRY_AFTER_S)
+        self.assertLess(waited, 5)
+
+    def test_a_remembered_answer_never_waits_for_the_busy_slot(self):
+        payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}
+        self.post(payload)
+        server._analysis_lock.acquire()
+        try:
+            status, body = self.post(payload)
+        finally:
+            server._analysis_lock.release()
+        self.assertEqual(status, 200)
+        self.assertTrue(body["remembered"])
+
+    def test_only_the_check_counts_against_the_rate_limit_not_its_fix_follow_up(self):
+        payload = {"pattern": "^(a+)+$", "mode": "fullmatch"}
+        with mock.patch.object(server, "REQUESTS_PER_MINUTE", 1):
+            quick_status, _ = self.post({**payload, "fix": False})
+            fix_status, _ = self.post({**payload, "fix": True})
+            next_status, _ = self.post({"pattern": "^(b+)+$", "mode": "fullmatch", "fix": False})
+        self.assertEqual((quick_status, fix_status, next_status), (200, 200, 429))
 
     def test_the_same_request_is_answered_from_memory(self):
         payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}

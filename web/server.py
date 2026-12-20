@@ -32,7 +32,11 @@ BUDGET_S = 1.0                 # a measured run this slow counts as a proven han
 MAX_BODY_BYTES = 16_384
 # The flags a visitor can tick, by the letter Python's inline syntax uses.
 FLAG_BITS = {"i": re.IGNORECASE, "m": re.MULTILINE, "s": re.DOTALL, "x": re.VERBOSE, "a": re.ASCII}
-REQUESTS_PER_MINUTE = 20       # per client address; the page asks twice per check (verdict, then fix)
+REQUESTS_PER_MINUTE = 20       # checks per client address; the fix follow-up of a check is free
+# A check that finds the single analysis slot taken waits this long, then answers
+# "busy" with a retry hint, so the visitor sees a countdown instead of a long silence.
+BUSY_WAIT_S = 2
+RETRY_AFTER_S = 5
 # A whole check (analysis, proof and fix search) is stopped after this long, so
 # one hostile pattern cannot hold the single analysis slot for minutes.
 CHECK_DEADLINE_S = 45
@@ -127,14 +131,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {**cached, "remembered": True})
             return
         client = self.headers.get("Fly-Client-IP") or self.client_address[0]
-        if not _allowed(client):
+        # The page's fix request after a measured verdict is part of the same check:
+        # only the check itself counts against the visitor's rate limit.
+        counted = not _is_fix_follow_up(request)
+        if counted and not _allowed(client):
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS,
                             {"error": "Too many checks from your address. Try again in a minute."})
             return
-        if not _analysis_lock.acquire(timeout=30):
-            _refund(client)  # a check that never ran must not use up the visitor's quota
-            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE,
-                            {"error": "Another visitor's check is running. Try again in a few seconds."})
+        if not _analysis_lock.acquire(timeout=BUSY_WAIT_S):
+            if counted:
+                _refund(client)  # a check that never ran must not use up the visitor's quota
+            self._send_busy()
             return
         try:
             started = time.perf_counter()
@@ -156,6 +163,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, body)
         finally:
             _analysis_lock.release()
+
+    def _send_busy(self) -> None:
+        payload = {"error": "Another visitor's check is running. Try again in a few seconds.",
+                   "busy": True, "retry_after_s": RETRY_AFTER_S}
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Retry-After", str(RETRY_AFTER_S))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _read_request(self) -> tuple[dict, str | None]:
         try:
@@ -205,6 +224,19 @@ class Handler(BaseHTTPRequestHandler):
         print(f"{self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}", flush=True)
 
 
+def _remembered_verdict(request: dict) -> dict | None:
+    """The quick request's measured answer for the same check, when remembered and finished."""
+    quick = _remembered((request["pattern"], request["mode"], request["flags"], False))
+    if quick is None or quick.get("verdict") not in ("hangs-proven", "can-hang"):
+        return None
+    return quick
+
+
+def _is_fix_follow_up(request: dict) -> bool:
+    """A fix request for a check whose measured verdict is already remembered."""
+    return request["fix"] and _remembered_verdict(request) is not None
+
+
 def _with_measured_verdict(request: dict) -> dict:
     """A fix request, with the verdict the quick request already measured, when remembered.
 
@@ -212,10 +244,8 @@ def _with_measured_verdict(request: dict) -> dict:
     not prove the hang again, so its time goes to the fix search. With nothing
     remembered (a cold cache, or an unfinished measurement), it proves as before.
     """
-    if not request["fix"]:
-        return request
-    quick = _remembered((request["pattern"], request["mode"], request["flags"], False))
-    if quick is None or quick.get("verdict") not in ("hangs-proven", "can-hang"):
+    quick = _remembered_verdict(request) if request["fix"] else None
+    if quick is None:
         return request
     measured = {key: value for key, value in quick.items()
                 if key not in ("remembered", "elapsed_s")}

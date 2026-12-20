@@ -126,7 +126,7 @@
   </section>
 
   <footer>
-    Every "hangs" verdict is measured live in CPython's <code>re</code> on this server; "safe" comes from the analysis. One check runs at a time, so a proof can take up to half a minute.
+    On this server "hangs" means a run of CPython's <code>re</code> took over 1 s, measured live; "safe" means the analysis found no way to hang and a measured sweep of generic attacks found no growth either. One check runs at a time, so a proof can take up to half a minute; a check this small server cannot finish in time is marked unfinished, with the command that finishes it on your machine.
     The command-line tool runs the same checks on your machine, with no rate limit: <a href="https://github.com/ToukoUrsin/hangproof">github.com/ToukoUrsin/hangproof</a>. Made by Touko Ursin.
   </footer>
 </main>
@@ -422,11 +422,32 @@ function clearError() {
   $("error").textContent = "";
 }
 
+// The demo has one analysis slot. When another visitor's check holds it, the server
+// says so at once; the page counts down and asks again a few times before giving up.
+const BUSY_RETRIES = 5;
+
 async function post(body) {
-  const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const answer = await res.json();
-  if (!res.ok || answer.error) throw new Error(answer.error || "The check failed.");
-  return answer;
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch("/api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const answer = await res.json();
+    if (res.status === 503 && answer.busy && attempt <= BUSY_RETRIES) {
+      await busyCountdown(answer.retry_after_s || 5, attempt);
+      continue;
+    }
+    if (!res.ok || answer.error) throw new Error(answer.error || "The check failed.");
+    return answer;
+  }
+}
+
+async function busyCountdown(seconds, attempt) {
+  const note = $("error");
+  note.className = "cached";
+  note.hidden = false;
+  for (let left = seconds; left > 0; left--) {
+    note.textContent = "The demo is busy with another visitor's check; retrying in " + left + " s (try " + attempt + " of " + BUSY_RETRIES + ").";
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  note.textContent = "Retrying now...";
 }
 
 // fromHistory: the check was asked for by the address (a reload, a link, Back),
@@ -473,6 +494,7 @@ async function runCheck(event, fromHistory = false) {
         const full = await post(request);
         // The measured verdict above stands if the fix request ran out of time.
         if (full.unfinished) throw new Error("it ran past this server's time limit.");
+        clearError();
         render(full, "");
       } catch (fixErr) {
         // The verdict above was measured and stays; only the fix search failed.
