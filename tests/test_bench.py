@@ -213,33 +213,38 @@ class RedactTest(unittest.TestCase):
 
 
 class ReadmeNumbersTest(unittest.TestCase):
-    def test_every_readme_number_matches_the_committed_results(self):
-        readme = readme_numbers.README.read_text(encoding="utf-8")
-        self.assertEqual(readme_numbers.check_readme(readme), [])
+    """README.md and docs/RESULTS.md (once it exists) against the committed results."""
+
+    def setUp(self):
+        self.documents = readme_numbers.read_documents()
+
+    def test_every_documented_number_matches_the_committed_results(self):
+        self.assertEqual(readme_numbers.check_documents(self.documents), [])
 
     def test_submission_note_agrees_with_the_results_and_the_readme(self):
-        readme = readme_numbers.README.read_text(encoding="utf-8")
         submission = readme_numbers.SUBMISSION.read_text(encoding="utf-8")
-        self.assertEqual(readme_numbers.check_submission(readme, submission), [])
+        self.assertEqual(readme_numbers.check_submission(self.documents, submission), [])
 
     def test_write_restores_a_stale_number_and_a_stale_demo_block(self):
-        readme = readme_numbers.README.read_text(encoding="utf-8")
         demo = readme_demos.CLOUDFLARE.read_text(encoding="utf-8")
         seconds = readme_demos.demo_facts()["cf_seconds"]
-        stale = readme.replace(f"({seconds} s in this run", "(9.99 s in this run")
-        stale = stale.replace(demo, demo.replace(f"{seconds} s", "9.99 s"), 1)
-        self.assertNotEqual(stale, readme)
-        self.assertTrue(readme_numbers.check_readme(stale))
-        written, _ = readme_numbers.write_readme(stale)
-        self.assertEqual(readme_numbers.check_readme(written),
-                         readme_numbers.check_readme(readme))
+        stale = {path: text.replace(f"({seconds} s in this run", "(9.99 s in this run")
+                 .replace(demo, demo.replace(f"{seconds} s", "9.99 s"), 1)
+                 for path, text in self.documents.items()}
+        self.assertNotEqual(stale, self.documents)
+        self.assertTrue(readme_numbers.check_documents(stale))
+        written, _ = readme_numbers.write_documents(stale)
+        self.assertEqual(readme_numbers.check_documents(written),
+                         readme_numbers.check_documents(self.documents))
 
-    def test_a_stale_number_is_caught(self):
+    def test_a_number_counts_in_whichever_document_holds_its_sentence(self):
         readme = readme_numbers.README.read_text(encoding="utf-8")
         facts = readme_numbers.readme_facts()
         fragment = readme_numbers.README_FRAGMENTS[0].format(**facts)
-        stale = readme.replace(fragment, fragment.replace(str(facts["dev_proven_hangproof"]), "999"))
-        self.assertIn(fragment, readme_numbers.check_readme(stale))
+        moved = {"README.md": readme.replace(fragment, ""), "RESULTS.md": fragment}
+        self.assertNotIn(fragment, readme_numbers.check_documents(moved))
+        stale = {"README.md": readme.replace(fragment, "")}
+        self.assertIn(fragment, readme_numbers.check_documents(stale))
 
 
 class FragmentsTest(unittest.TestCase):

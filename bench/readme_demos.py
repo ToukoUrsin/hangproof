@@ -55,12 +55,13 @@ def _block_span(readme: str, anchor: str) -> tuple[int, int] | None:
     return (start, end) if fence >= 0 and end >= 0 else None
 
 
-def stale_blocks(readme: str) -> list[str]:
-    """The demo files whose README block is missing or differs from the file."""
+def stale_blocks(*documents: str) -> list[str]:
+    """The demo files whose code block is in none of the documents, or differs from the file."""
     stale = []
     for anchor, path in BLOCKS:
-        span = _block_span(readme, anchor)
-        if span is None or readme[span[0]:span[1]] != path.read_text(encoding="utf-8"):
+        holder = next((text for text in documents if anchor in text), None)
+        span = None if holder is None else _block_span(holder, anchor)
+        if span is None or holder[span[0]:span[1]] != path.read_text(encoding="utf-8"):
             stale.append(str(path.relative_to(ROOT)))
     return stale
 

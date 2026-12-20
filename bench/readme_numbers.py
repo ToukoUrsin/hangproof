@@ -30,6 +30,8 @@ PYTHON_ONLY = ROOT / "bench" / "python_only.json"
 SOURCES_CHECK = ROOT / "bench" / "sources_check.json"
 README = ROOT / "README.md"
 SUBMISSION = ROOT / "docs" / "SUBMISSION.md"
+RESULTS = ROOT / "docs" / "RESULTS.md"
+DOCUMENTS = (README, RESULTS)   # README numbers may live in either; the check reads both
 # Files with a section of their own; every other bench/*.json is printed by print_other_results.
 HANDLED = {NUMBERS.name, SCAN_KNOWN.name, PATCH_VS_FIX.name, PYTHON_ONLY.name, SOURCES_CHECK.name}
 GENERIC_DEPTH = 3   # keys like counts.verdicts.safe or by_module.<file>.killed
@@ -373,36 +375,59 @@ def _python_only_facts() -> dict:
             "po_rows_both": rows["both_wrong"]}
 
 
-def _all_readme_fragments() -> tuple[tuple[str, ...], dict]:
+def _all_readme_fragments() -> tuple[tuple, dict]:
     """Every README fragment (results and demo prose) and the facts that fill them."""
     templates = README_FRAGMENTS + readme_demos.PROSE_FRAGMENTS
     return templates, {**readme_facts(), **readme_demos.demo_facts()}
 
 
-def check_readme(readme_text: str) -> list[str]:
-    """What in the README disagrees with the results or the demo files: each fragment it does
-    not contain, filled in, and each demo file its code block does not equal."""
-    templates, facts = _all_readme_fragments()
-    stale = [f"the code block holding {name}" for name in readme_demos.stale_blocks(readme_text)]
-    return missing(templates, facts, readme_text) + stale
+def read_documents() -> dict[Path, str]:
+    """The documents that hold README numbers: README.md and, once it exists, docs/RESULTS.md."""
+    return {path: path.read_text(encoding="utf-8") for path in DOCUMENTS if path.exists()}
 
 
-def write_readme(readme_text: str) -> tuple[str, list[str]]:
-    """The README with its demo blocks copied from the demo files and every fragment's numbers
-    rewritten from the results; plus what could not be written (wording changed, or the
-    results do not support the sentence), for a person to fix."""
+def _in_none(per_document: list[list[str]], everything: list[str]) -> list[str]:
+    """The items of everything that every document reported; a sentence may live in any one."""
+    if not per_document:
+        return everything
+    shared = set.intersection(*(set(items) for items in per_document))
+    return [item for item in everything if item in shared]
+
+
+def check_documents(documents: dict) -> list[str]:
+    """What the documents get wrong: each fragment, filled in, that none of them contains, and
+    each demo file whose code block (in whichever document holds it) differs from the file."""
     templates, facts = _all_readme_fragments()
-    readme_text, lost_anchors = readme_demos.sync_blocks(readme_text)
-    readme_text, unwritten = rewrite(templates, facts, readme_text)
-    return readme_text, [f"no code block after: {anchor}" for anchor in lost_anchors] + unwritten
+    rendered = missing(templates, facts, "")
+    absent = _in_none([missing(templates, facts, text) for text in documents.values()], rendered)
+    stale = readme_demos.stale_blocks(*documents.values())
+    return absent + [f"the code block holding {name}" for name in stale]
+
+
+def write_documents(documents: dict) -> tuple[dict, list[str]]:
+    """Each document with its demo blocks copied from the demo files and every fragment's
+    numbers rewritten from the results; plus what no document let it write (wording changed,
+    or the results do not support the sentence), for a person to fix."""
+    templates, facts = _all_readme_fragments()
+    written, unwritten, lost = {}, [], []
+    for path, text in documents.items():
+        text, lost_here = readme_demos.sync_blocks(text)
+        written[path], unwritten_here = rewrite(templates, facts, text)
+        unwritten.append(unwritten_here)
+        lost.append(lost_here)
+    anchors = [anchor for anchor, _ in readme_demos.BLOCKS]
+    left = _in_none(unwritten, missing(templates, facts, "")) + [
+        f"no code block after: {anchor}" for anchor in _in_none(lost, anchors)]
+    return written, left
 
 
 # docs/SUBMISSION.md repeats the headline numbers and the README's test-suite size and time. The
 # numbers come from the results; the suite phrases are read from the README, which owns them.
 SUBMISSION_FRAGMENTS = (
     "On {dev_vulnerable} regexes from published ReDoS advisories it proved {dev_proven_hangproof} "
-    "hangs with measured runs, and on {heldout_vulnerable} newer advisories held out from "
-    "development, {heldout_proven_hangproof}",
+    "hangs with measured runs, and on {heldout_vulnerable} newer advisories set aside before "
+    "development began, {heldout_proven_hangproof} (re-scored as the tool changed; the first, "
+    "clean score is in the README)",
     "(about {suite_tests} tests) takes {suite_time}",
     "runs about {quick_tests} of them in {quick_time}",
 )
@@ -419,36 +444,39 @@ def readme_suite_facts(readme_text: str) -> dict:
             "quick_time": quick.group(2) if quick else NOT_SO}
 
 
-def check_submission(readme_text: str, submission_text: str) -> list[str]:
+def check_submission(documents: dict, submission_text: str) -> list[str]:
     """The SUBMISSION.md fragments, filled from the results and the README, that it lacks."""
-    facts = {**readme_facts(), **readme_suite_facts(readme_text)}
+    facts = {**readme_facts(), **readme_suite_facts("\n".join(documents.values()))}
     return missing(SUBMISSION_FRAGMENTS, facts, submission_text)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
-                        help="only check README.md against the results; exit 1 on any mismatch")
+                        help="only check README.md, docs/RESULTS.md and docs/SUBMISSION.md "
+                             "against the results; exit 1 on any mismatch")
     parser.add_argument("--write", action="store_true",
-                        help="rewrite README.md's numbers and demo blocks from the results and the "
-                             "demo files; exit 1 on anything it could not write")
+                        help="rewrite the numbers and demo blocks in README.md and docs/RESULTS.md "
+                             "from the results and the demo files; exit 1 on anything left unwritten")
     args = parser.parse_args(argv)
+    documents = read_documents()
+    names = " and ".join(str(path.relative_to(ROOT)) for path in documents)
     if args.write:
-        updated, unwritten = write_readme(README.read_text(encoding="utf-8"))
-        README.write_text(updated, encoding="utf-8")
+        written, unwritten = write_documents(documents)
+        for path, text in written.items():
+            path.write_text(text, encoding="utf-8")
         for text in unwritten:
-            print(f"README not written, fix by hand: {text}")
-        print(f"README.md rewritten from the results; {len(unwritten)} item(s) left for a person")
+            print(f"not written, fix by hand: {text}")
+        print(f"{names} rewritten from the results; {len(unwritten)} item(s) left for a person")
         return 1 if unwritten else 0
     if args.check:
-        readme = README.read_text(encoding="utf-8")
-        stale = check_readme(readme)
-        missing_in_submission = check_submission(readme, SUBMISSION.read_text(encoding="utf-8"))
+        stale = check_documents(documents)
+        missing_in_submission = check_submission(documents, SUBMISSION.read_text(encoding="utf-8"))
         for text in stale:
-            print(f"README does not say: {text}")
+            print(f"{names}: neither says: {text}" if len(documents) > 1 else f"{names} does not say: {text}")
         for text in missing_in_submission:
             print(f"docs/SUBMISSION.md does not say: {text}")
-        print(f"README: {len(stale)} mismatch(es); docs/SUBMISSION.md: "
+        print(f"{names}: {len(stale)} mismatch(es); docs/SUBMISSION.md: "
               f"{len(missing_in_submission)} of {len(SUBMISSION_FRAGMENTS)} fragments missing")
         return 1 if stale or missing_in_submission else 0
     numbers = json.loads(NUMBERS.read_text(encoding="utf-8"))
