@@ -10,7 +10,7 @@ At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a
 python3 -m hangproof demo cloudflare      # also: demo stackoverflow
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](demo-cloudflare.txt). 384 double quotes and an exclamation mark keep `re.search` busy for seconds (3.37 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix. Input lengths and times depend on the machine's CPU; this run was made on a 2 vCPU Linux sandbox:
+Real output, also in [docs/demo-cloudflare.txt](demo-cloudflare.txt). 384 double quotes and an exclamation mark keep `re.search` busy for seconds (3.37 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix. Input lengths and times depend on the machine's CPU; this run was made on a 4 vCPU Linux sandbox:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
