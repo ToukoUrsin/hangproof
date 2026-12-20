@@ -20,8 +20,9 @@ ROOT = TESTS_DIR.parent
 
 # Every test that took 1 s or more in a full run (python3 -m unittest discover
 # -s tests --durations 0, 2026-12-20, macOS 12 on 4 shared cores at a load of
-# about 8, so roughly twice the time on an idle machine), by test id or, where
-# the class's own set-up is the slow part, by class. A new test that takes a
+# about 8, so roughly twice the time on an idle machine), and those added
+# since that took over 2 s in the quick tier there, by test id or, where the
+# class's own set-up is the slow part, by class. A new test that takes a
 # second or more belongs here.
 SLOW = frozenset((
     "test_bench.GrowTest.test_exponential_regex_hangs_on_a_short_attack",  # 5.3 s
@@ -30,6 +31,7 @@ SLOW = frozenset((
     "test_cli.CommandLineVerdictTest.test_the_cloudflare_demo_reproduces_the_2019_hang",  # 13 s
     "test_cli.CommandLineVerdictTest.test_the_cloudflare_demo_text_fits_one_screen",  # 13 s
     "test_data.DevSetSchemaTest.test_compiles_field_matches_this_pythons_re",  # 1.4 s
+    "test_data.PublicNumbersTest.test_safe_ids_appear_nowhere_in_the_public_results",  # 2.4 s
     "test_diff.DiffCommandTest.test_the_diff_applies_and_the_site_is_then_safe_or_its_residual_is_reported",  # 7.6 s
     "test_engine.AttackShapeAndWorkLimitTest.test_counting_repeat_gets_an_attack_that_really_fails",  # 1.9 s
     "test_engine.AttackShapeAndWorkLimitTest.test_lazy_counting_repeat_is_flagged_within_the_work_limit",  # 1.4 s
@@ -84,6 +86,9 @@ SLOW = frozenset((
     "test_engine.NeverSafeUnlessAnalysedTest.test_backreferences_and_conditionals_never_end_safe",  # 15 s
     "test_engine.PerStartBlowupTest.test_nested_bounded_repeats_are_proven_to_hang_in_cpython",  # 56 s
     "test_engine.PolynomialTest.test_digits_before_a_literal_backslash_are_quadratic_and_proven",  # 2.7 s
+    "test_engine.RoundSevenProbeTest.test_a_counted_repeat_measured_linear_is_not_degree_2",  # 12 s
+    "test_engine.RoundSevenProbeTest.test_a_literal_claims_no_sweep_it_did_not_run",  # 4.1 s
+    "test_engine.RoundSevenProbeTest.test_bounded_blow_up_under_search_is_proven_on_a_longer_input",  # 24 s
     "test_engine.SearchLeadTest.test_quadratic_lead_attack_really_grows_quadratically",  # 1.2 s
     "test_engine.UnicodeTest.test_unicode_digit_class_overlaps_arabic_indic_digits",  # 3.5 s
     "test_engine.WordBoundaryChainTest.test_the_pumps_are_proven_to_hang_in_cpython",  # 20 s
@@ -95,7 +100,10 @@ SLOW = frozenset((
     "test_fix.FlagshipTest.test_stack_overflow_2016",  # 1.8 s
     "test_fix.MachineIndependenceTest.test_a_busy_machine_gets_the_same_fixes",  # 34 s
     "test_fix.MachineIndependenceTest.test_the_work_limit_stops_at_the_same_point_each_time",  # 2.1 s
+    "test_fix.StillHangingRewriteTest.test_a_guard_and_a_proven_atomic_group_end_the_hang_together",  # 12 s
+    "test_fix.StillHangingRewriteTest.test_a_rewrite_that_still_hangs_is_only_a_labelled_partial",  # 31 s
     "test_fix.SuggestTest.test_a_tested_not_proven_rewrite_needs_three_times_the_evidence",  # 6.1 s
+    "test_fix.SuggestTest.test_an_html_comment_scan_is_exact_but_still_a_partial",  # 13 s
     "test_fix.SuggestTest.test_judge_round_7_hangs_get_exact_verified_fixes",  # 14 s
     "test_fix.SuggestTest.test_known_hangs_get_a_verified_fast_rewrite",  # 114 s
     "test_fix.SuggestTest.test_meaning_changing_rewrite_is_never_called_verified",  # 3.0 s
@@ -104,6 +112,7 @@ SLOW = frozenset((
     "test_fix.SweptResidualTest.test_the_sweep_alone_finds_it_where_the_analysis_does_not",  # 1.9 s
     "test_fix.TimeBoundTest.test_fix_search_ends_at_its_deadline_and_says_so",  # 2.7 s
     "test_fix.TimeBoundTest.test_whole_check_of_the_russ_cox_case_is_bounded",  # 13 s
+    "test_fuzz_quick.FoundByFuzzingTest.test_a_branch_that_cannot_start_does_not_hide_a_quadratic_scan",  # 3.7 s
     "test_fuzz_quick.FoundByFuzzingTest.test_a_guarded_word_list_rescans_at_every_word",  # 3.6 s
     "test_fuzz_quick.FoundByFuzzingTest.test_a_later_branch_that_matches_does_not_stop_the_earlier_ones_backtracking",  # 1.9 s
     "test_fuzz_quick.FoundByFuzzingTest.test_a_lead_character_before_a_nested_bounded_pair_repeat",  # 1.3 s
@@ -123,6 +132,7 @@ SLOW = frozenset((
     "test_fuzz_quick.FuzzSliceTest",  # class: its setUpClass analyses the whole slice, 15-36 s
     "test_fuzz_quick.OracleTest.test_generic_attacks_find_a_nested_quantifier_hang",  # 3.6 s
     "test_fuzz_quick.OracleTest.test_quadratic_growth_is_measured_before_it_reaches_a_second",  # 4.1 s
+    "test_mutation_gaps.EquivalentMutantTableTest",  # class: enumerates every mutant of four files, 5.5 s
     "test_prove.ChildMatcherTest.test_a_cpu_limit_times_out_at_exactly_that_cost",  # 1.4 s
     "test_sweep.CheckWorstSweepsTest.test_a_hang_the_analysis_misses_in_every_mode_is_still_found",  # 10 s
     "test_sweep.HarmlessLoopTest.test_loops_whose_every_attack_matches_and_stays_linear_are_safe",  # 20 s
@@ -130,8 +140,12 @@ SLOW = frozenset((
     "test_sweep.SafeControlsTest.test_linear_patterns_stay_safe_and_the_sweep_is_quick",  # 1.9 s
     "test_sweep.SweepFindsWhatIsMissedTest.test_check_reports_each_as_a_proven_hang",  # 31 s
     "test_sweep.SweepFindsWhatIsMissedTest.test_the_sweep_alone_proves_each",  # 11 s
+    "test_web.DemoServerTest.test_a_fix_search_past_the_limit_keeps_the_measured_verdict",  # 6.1 s
+    "test_web.DemoServerTest.test_a_measurement_past_its_limit_answers_with_the_static_verdict_marked_unfinished",  # 2.7 s
     "test_web.DemoServerTest.test_a_safe_pattern_is_answered_with_a_full_result",  # 1.0 s
     "test_web.DemoServerTest.test_flags_reach_the_check",  # 6.0 s
+    "test_web.DemoServerTest.test_the_fix_request_reuses_the_measured_verdict",  # 17 s
+    "test_web.DemoServerTest.test_with_nothing_remembered_the_fix_request_proves_as_before",  # 17 s
     "test_web.DemoServerTest.test_without_the_fix_search_no_fix_is_returned",  # 3.9 s
   # 18 s
 ))
