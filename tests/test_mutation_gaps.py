@@ -21,7 +21,7 @@ from hangproof.fix import (NOT_MEASURED, WORK_LIMIT, FixSearch, _Choice, _stoppe
 from hangproof.fix.rules import (alternation_rewrite, collapse_rewrite, combined_rewrite,
                                  possessive_rewrite)
 from hangproof.firstchars import FirstSets
-from hangproof.fix.tree import flatten_groups
+from hangproof.fix.tree import alternatives_of, flatten_groups
 from hangproof.fix.verify import OutOfWork, Residual, Verifier, _static_label, _visible
 from hangproof.fix.writer import write_node, write_pattern
 from hangproof.model import (EXPONENTIAL, FINITE, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result,
@@ -272,6 +272,11 @@ class FixHelpersTest(unittest.TestCase):
         self.assertEqual(flatten_groups(parse_tree("(?i:a)b", 0).items)[0][0], C.SUBPATTERN)
         self.assertEqual(flatten_groups(parse_tree("(?:a)b", 0).items)[0][0], C.LITERAL)
 
+    # fix.tree.alternatives_of: the same test, for alternatives inside a group.
+    def test_alternatives_are_not_read_through_a_group_that_adds_a_flag(self):
+        self.assertEqual(len(alternatives_of(parse_tree("(?:ab|cd)", 0).items)), 2)
+        self.assertEqual(len(alternatives_of(parse_tree("(?i:ab|cd)", 0).items)), 1)
+
     # fix.verify._static_label: the exponential test negated, the finite label
     # replaced by None.
     def test_each_kind_of_pump_has_its_label_and_degree(self):
@@ -299,6 +304,14 @@ class MostDangerousModeTest(unittest.TestCase):
             return Result("p", 0, "search", Verdict.CAN_HANG,
                           pumps=(Pump(kind, degree, "", "a", "!", "test"),))
         self.assertGreater(api._danger(result(EXPONENTIAL, None)), api._danger(result(POLYNOMIAL, 5)))
+
+    # api._danger: "steepest.degree or 0" -> "and", or -> "or 1".
+    def test_a_higher_degree_outranks_a_lower_and_a_linear_pump_outranks_a_fixed_input(self):
+        def result(kind, degree):
+            return Result("p", 0, "search", Verdict.CAN_HANG,
+                          pumps=(Pump(kind, degree, "", "a", "!", "test"),))
+        self.assertGreater(api._danger(result(POLYNOMIAL, 3)), api._danger(result(POLYNOMIAL, 2)))
+        self.assertGreater(api._danger(result(POLYNOMIAL, 1)), api._danger(result(FINITE, None)))
 
 
 class SampleTest(unittest.TestCase):

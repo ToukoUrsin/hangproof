@@ -89,6 +89,10 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
     ("hangproof/generate.py", "sample", "if len(found) >= count:", ">= -> >"):
         "one more string may be added, but the result is list(found)[:count] and a dict keeps "
         "insertion order, so the strings returned are the same",
+    ("hangproof/api.py", "_danger",
+     "growth = math.inf if steepest.kind == EXPONENTIAL else float(steepest.degree or 0)", "0 -> -1"):
+        "only a fixed-input pump has no degree; ranked at -1 instead of 0 it still falls below "
+        "every polynomial pump (degree 1 and up) and ties only with another fixed input",
     ("hangproof/ambiguity.py", "_ordered_pairs", "if component[0] in loop_of:", "0 -> -1"):
         "the components are _loops' strongly connected components: every member of a loop "
         "component is in loop_of and no member of another is, so [0] and [-1] agree",
