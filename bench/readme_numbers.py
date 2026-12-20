@@ -205,8 +205,10 @@ README_FRAGMENTS = (
     "On {scan_cases} old PyPI releases",
     "at its exact file and line in {scan_found} and proved all {scan_all_proven} hangs",
     "Of {patch_cases} published patches that replaced the regex, {patch_changed} changed what it "
-    "matches; hangproof verified a fix for {patch_fix_verified} of those advisories, and "
-    "{patch_verified_changed_word} of the {patch_fix_verified} changed a single result",
+    "matches; hangproof verified a fix for {patch_fix_verified} of the {patch_cases} "
+    "({patch_fix_verified_among_changed} of them among those {patch_changed}), and "
+    "{patch_verified_changed_word} of the {patch_fix_verified} changed a single result on "
+    "strings it had never seen",
     # development set
     "On the development set it found a fix for {dev_fix_verified} of the {dev_fix_proven} "
     "advisory regexes it proved hang",
@@ -238,8 +240,10 @@ README_FRAGMENTS = (
     "{scan_all_proven} hangs with a measured run, and produced a verified fix for {scan_fix_verified}",
     "The {scan_missed} misses",
     "{patch_changed} of {patch_cases} published patches changed what the regex matches",
-    "hangproof verified a fix for {patch_fix_verified} of them; on strings it had never seen, "
-    "{patch_verified_changed} of those {patch_fix_verified} changed a single result",
+    "hangproof verified a fix for {patch_fix_verified} of the {patch_cases} "
+    "({patch_fix_verified_among_changed} of them among the {patch_changed} whose patch changed the "
+    "meaning); on strings it had never seen, {patch_verified_changed} of those {patch_fix_verified} "
+    "changed a single result",
     "all {sources_dev} development rows verbatim; {sources_heldout_verbatim} of the "
     "{sources_heldout_rows} held-out rows verbatim and the other {sources_heldout_other}",
     # Python-only study
@@ -325,12 +329,19 @@ def readme_facts() -> dict:
                  scan_fix_verified=scan["fix_verified"],
                  scan_missed=scan["cases"] - scan["found_at_right_file_and_line"])
 
-    patch = json.loads(PATCH_VS_FIX.read_text(encoding="utf-8"))["summary"]
+    study = json.loads(PATCH_VS_FIX.read_text(encoding="utf-8"))
+    patch = study["summary"]
+    # Read from the cases: the advisories with a verified hangproof fix whose published patch
+    # changed what the regex matches (the README separates them from the other verified fixes).
+    among_changed = sum(case.get("published_patch", {}).get("differ", 0) > 0
+                        and bool((case.get("hangproof_fix") or {}).get("verified"))
+                        for case in study["cases"])
     changed = patch["hangproof_verified_fix_changes_results_on_these_strings"]
     facts.update(patch_cases=patch["with_published_regex_patch"],
                  patch_changed=patch["patch_changes_results"],
                  patch_fix_verified=patch["hangproof_fix_verified"],
                  patch_verified_changed=changed,
+                 patch_fix_verified_among_changed=among_changed,
                  patch_verified_changed_word="none" if changed == 0 else str(changed))
 
     sources = json.loads(SOURCES_CHECK.read_text(encoding="utf-8"))
@@ -427,7 +438,7 @@ SUBMISSION_FRAGMENTS = (
     "On {dev_vulnerable} regexes from published ReDoS advisories it proved {dev_proven_hangproof} "
     "hangs with measured runs, and on {heldout_vulnerable} newer advisories set aside before "
     "development began, {heldout_proven_hangproof} (re-scored as the tool changed; the first, "
-    "clean score is in the README)",
+    "clean score is in docs/RESULTS.md)",
     "(about {suite_tests} tests) takes {suite_time}",
     "runs about {quick_tests} of them in {quick_time}",
 )
