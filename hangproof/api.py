@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import replace
 
-from . import ambiguity, fix, prove, syntax
+from . import ambiguity, fix, prove, sweep, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
 from .model import EXPONENTIAL, MODES, Proof, Pump, Result, Verdict
 from .notation import Hint, notation_hint
@@ -93,8 +93,11 @@ def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
     if not analysis.pumps:
         # A part we could not analyse may hide a pump, so "no pump found" is
         # only SAFE when every construct was analysed.
-        verdict = Verdict.UNSUPPORTED if analysis.unsupported else Verdict.SAFE
-        return replace(base, verdict=verdict)
+        if analysis.unsupported:
+            return replace(base, verdict=Verdict.UNSUPPORTED)
+        if not run_proof:
+            return base
+        return _swept(base, pattern, flags, mode, find_fix, budget_s)
 
     # The analysis already orders pumps (exponential first, higher degree first,
     # attacks that make the match fail before those that do not); keep it.
@@ -107,7 +110,25 @@ def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
             notes.append(_unproven_note(budget_s))
     else:
         notes.append("proof not run: this is a static finding only")
+    return _with_fix(base, pattern, flags, mode, ranked, proof, notes, find_fix)
 
+
+def _swept(base: Result, pattern: str, flags: int, mode: str, find_fix: bool,
+           budget_s: float) -> Result:
+    """A SAFE verdict measured before it stands: the generic attacks of the
+    sweep, and the steepest one that grows, proved and reported as such."""
+    found = sweep.sweep(pattern, flags, mode, budget_s)
+    notes = [*base.notes, found.note]
+    if found.pump is None:
+        return replace(base, notes=tuple(notes))
+    if not found.proof.proven:
+        notes.append(_unproven_note(budget_s))
+    return _with_fix(base, pattern, flags, mode, (found.pump,), found.proof, notes, find_fix)
+
+
+def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...],
+              proof: Proof | None, notes: list[str], find_fix: bool) -> Result:
+    """The verdict for a pattern that can hang, with a verified rewrite if asked."""
     suggestion = None
     if find_fix:
         # Verify the fix at the length that hung, so "now fast" is measured on
