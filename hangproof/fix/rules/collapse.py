@@ -4,18 +4,19 @@ same text, which is what makes backtracking exponential.
 Each rule is a method of _Collapser with its proof of exactness: duplicate
 and shadowed alternatives, nested repeats of one class ((X+)+), adjacent
 repeats of one class (X*X+), a class repeated at both ends of a repeated body
-((C* M C*)+), and an optional between two stars of one class (X* M? X*).
+((C* M C*)+), an optional between two stars of one class (X* M? X*), and a
+loop whose one round already ends wherever several rounds can ((.*,)+).
 They run in one bottom-up pass, because one collapse often exposes another.
 """
 from __future__ import annotations
 
 from re import _constants as C
 
-from ...sre_tree import Tree, children, scoped_flags, with_children
+from ...sre_tree import SINGLE_CHARACTER_OPS, Tree, children, scoped_flags, with_children
 from ...model import FixStep
 from ...firstchars import FirstSets
 from ..tree import BACKREFERENCES, Rewrite, contains_op, is_fixed_string, is_open_single_repeat, \
-    is_open_star, repeat_counts
+    is_open_star, is_single_character, repeat_counts
 from ..writer import write_node, write_sequence
 
 
@@ -99,7 +100,9 @@ class _Collapser:
             # sequence its items can stand on their own, where they may
             # merge with their neighbours, e.g. .*(?:.*=) -> .*.*= -> .*=.
             return av[3]
-        return self._hoist(self._unnest((op, av)), flags)
+        unnested = self._unnest((op, av))
+        one_round = self._one_round(unnested, flags)
+        return one_round if one_round is not None else self._hoist(unnested, flags)
 
     def _unique(self, branch_av) -> list:
         """The alternatives without later copies of an earlier one.
@@ -230,6 +233,55 @@ class _Collapser:
         self._record("nested repeat", [node], [collapsed],
                      "a run of one class is the same text however it is cut into rounds")
         return collapsed
+
+    def _one_round(self, node, flags: int) -> list | None:
+        r"""(C{a,} X)+ -> C{a,} X, and the same for (X C{a,})+ and (C{a,})+
+        with a >= 1, for one character class C and one X inside C; a loop
+        that may run no round becomes optional instead: (.+\.)* ->
+        (.+\.)?. The nodes that replace the loop, or None.
+
+        Exact. One round already ends wherever several rounds can: k rounds
+        consume a stretch of characters that are all in C and end the way
+        one round ends (on an X, or anywhere), only with fewer ends near the
+        start. Greedy matching tries one round's ends from the furthest
+        down; before going on from an end e, the loop tries more rounds,
+        which only end beyond e, at ends already tried with the same
+        continuation, so they fail the same way. What follows the loop is
+        therefore first tried at each end through one round, in the same
+        order as with one round, and the first match, the span and the
+        group (which held that one round) are the same. No round is empty,
+        and patterns with backreferences, which could see groups held on the
+        way, are left alone.
+        """
+        op, av = node
+        if op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or av[0] > 1 or self._has_backreferences:
+            return None
+        low, _, body = av
+        group = body[0] if len(body) == 1 and body[0][0] is C.SUBPATTERN else None
+        if group is not None and (group[1][1] or group[1][2]):
+            return None
+        if not self._covers_its_rounds(group[1][3] if group else body, flags):
+            return None
+        rounds = [group] if group else body
+        replacement = rounds if low == 1 else [(C.MAX_REPEAT, (0, 1, rounds))]
+        self._record("one round", [node], replacement,
+                     "one round ends wherever several rounds can, and is tried first")
+        return replacement
+
+    def _covers_its_rounds(self, items, flags: int) -> bool:
+        """items are C{a,}, C{a,} X or X C{a,}, as in _one_round."""
+        runs = [index for index, (op, av) in enumerate(items)
+                if op is C.MAX_REPEAT and av[1] == C.MAXREPEAT and is_single_character(av[2])]
+        if len(runs) != 1 or len(items) > 2:
+            return False
+        run = items[runs[0]]
+        others = items[:runs[0]] + items[runs[0] + 1:]
+        if not others:
+            return run[1][0] >= 1   # (C*)+ may end on an empty round
+        (other,) = others
+        if other[0] not in SINGLE_CHARACTER_OPS:
+            return False
+        return self._sets.chars(*other, flags) <= self._sets.chars(*run[1][2][0], flags)
 
     def _is_repeatable_group(self, node) -> bool:
         """A capturing group around X+ alone, which (X+)+ may replace.

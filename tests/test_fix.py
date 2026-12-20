@@ -289,9 +289,25 @@ class CollapseRewriteTest(unittest.TestCase):
         self.assertEqual((step.before, step.after), ("(?:|)", "(empty)"))
 
     def test_rewrites_that_could_change_groups_are_not_made(self):
-        # (a*)+ may end on an empty round; (a+)* may leave the group unset;
-        # a backreference reads the group's intermediate texts.
-        for pattern in (r"(a*)+", r"(a+)*", r"(a+)+\1", r"(?:a{2,})+", r"a+b+"):
+        # (a*)+ may end on an empty round; a backreference reads the
+        # group's intermediate texts.
+        for pattern in (r"(a*)+", r"(a+)+\1", r"a+b+"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(rewritten(collapse_rewrite, pattern))
+
+
+class OneRoundTest(unittest.TestCase):
+    def test_a_loop_whose_one_round_ends_wherever_several_can_runs_once(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"^(.*,)+(.+)?$"), r"^(.*,)(.+)?$")
+        self.assertEqual(rewritten(collapse_rewrite, r"^(.+\.)*localhost$"), r"^(.+\.)?localhost$")
+        self.assertEqual(rewritten(collapse_rewrite, r"\{.*(\|.*)+\}"), r"\{.*(\|.*)\}")
+        self.assertEqual(rewritten(collapse_rewrite, r"[+-]?(\d+)*\.\d+%?"), r"[\+\-]?(\d+)?\.\d+%?")
+        # A loop that may run no round stays optional, so the group can stay unset.
+        self.assertEqual(rewritten(collapse_rewrite, r"(a+)*"), r"(a+)?")
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:a{2,})+"), r"a{2,}")
+
+    def test_rounds_that_one_round_cannot_stand_for_are_left(self):
+        for pattern in (r"([^a]*a)+b", r"(.*?,)+b", r"(.*,){2,}b", r"(.*,)+\1", r"(\d*)*x"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(rewritten(collapse_rewrite, pattern))
 
@@ -332,6 +348,10 @@ class SearchStartRewriteTest(unittest.TestCase):
         self.assertEqual(rewritten(search_start_rewrite, r"(.*a){11}", "search"), r"(?<!.)(.*a){11}")
         self.assertIsNone(rewritten(search_start_rewrite, r"(?:.*a){0,3}b", "search"),
                           "a repeat that may run no round")
+
+    def test_a_group_around_the_one_character_before_a_run_counts_as_that_character(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"(.)\/+$", "search"),
+                         r"(?:(?<!.)|(?!/))(.)/+$")
 
     def test_after_a_multiline_caret_the_guard_holds_the_caret_too(self):
         self.assertEqual(rewritten(search_start_rewrite, r"(?m)^(\s*\w)+$", "search"),
@@ -463,7 +483,7 @@ VERIFIED = [
     (r"^(\w+\s?)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\w+\s?))*$"),
     (r"^(\s*\w+)*$", 0, "fullmatch", ("", "a", "!"), r"^(?>(\s*\w+))*$"),
     (r"^(a|aa)+$", 0, "fullmatch", ("", "a", "!"), r"^(a)+$"),
-    (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(?>(\d+))*$"),
+    (r"^(\d+)*$", 0, "fullmatch", ("", "1", "x"), r"^(\d+)?$"),
     (r"(.+?)\((.*)\)", re.S, "match", ("x", "(", ""), r"(.[^\(]*+)\((.*)\)"),
 ]
 

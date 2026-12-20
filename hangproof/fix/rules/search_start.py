@@ -20,7 +20,8 @@ def search_start_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     r"""Under re.search, put (?<!X) in front of a repeat R = B{m,} that starts
     the pattern, or starts one of its top-level alternatives, where X holds
     the characters that are a whole round of B on their own; in front of
-    one character class X followed by Y{m,}, put (?:(?<!X)|(?!Y)).
+    one character class X (alone or in a group) followed by Y{m,}, put
+    (?:(?<!X)|(?!Y)).
 
     Why this is needed: re.search retries the whole pattern at every
     position, so a leading R that scans a run of n characters and then
@@ -74,11 +75,12 @@ def _guard_leading_repeat(items, steps: list[FixStep], names: dict, flags: int) 
         steps.append(FixStep("search start", before, write_node(*guard, names) + before,
                              _GUARD_REASON))
         return [guard] + items
-    if op in SINGLE_CHARACTER_OPS and rest and is_open_repeat(rest[0]):
+    single = _single_character(items[0])
+    if single is not None and rest and is_open_repeat(rest[0]):
         # X Y{m,}: a match from i also exists from i-1 when s[i-1] is an X
         # and s[i] a Y (X takes s[i-1], the repeat takes s[i] as one more round).
         repeated = rest[0][1][2]
-        guard = (C.BRANCH, (None, [[(C.ASSERT_NOT, (-1, [(op, av)]))],
+        guard = (C.BRANCH, (None, [[(C.ASSERT_NOT, (-1, [single]))],
                                    [(C.ASSERT_NOT, (1, repeated))]]))
         before = write_sequence(items[:2], names)
         steps.append(FixStep("search start", before, write_node(*guard, names) + before,
@@ -93,6 +95,17 @@ def _guard_leading_repeat(items, steps: list[FixStep], names: dict, flags: int) 
                         for alternative in av[1]]
         return [(op, (None, alternatives))] + rest
     return items
+
+
+def _single_character(node):
+    """The one-character node that node is, or that a group changing no
+    flags holds alone ((.) in (.)/+$); None otherwise."""
+    op, av = node
+    if op in SINGLE_CHARACTER_OPS:
+        return node
+    if op is C.SUBPATTERN and not av[1] and not av[2] and is_single_character(av[3]):
+        return av[3][0]
+    return None
 
 
 def _runs_first(node, flags: int) -> bool:
