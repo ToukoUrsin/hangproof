@@ -289,7 +289,9 @@ class CollapseRewriteTest(unittest.TestCase):
     def test_hoisting_needs_a_round_and_a_middle_that_cannot_start_in_the_run(self):
         for pattern in (r"(?:a*b*a*)+", r"(?:a*[ab]b*a*)+", r"(?:a*ba*)*"):
             with self.subTest(pattern=pattern):
-                self.assertIsNone(rewritten(collapse_rewrite, pattern))
+                rewrite = collapse_rewrite(parse_tree(pattern, 0))
+                # (?:a*[ab]b*a*)+ becomes [ab]+ by another rule (OneClassLoopTest).
+                self.assertNotIn("hoist", [step.rule for step in (rewrite.steps if rewrite else ())])
 
     def test_each_change_is_a_structured_step(self):
         rewrite = collapse_rewrite(parse_tree(r"(a+)+", 0))
@@ -337,6 +339,16 @@ class ProvenAtomicInCombinedTest(unittest.TestCase):
     def test_the_combined_rewrite_ends_with_the_proven_atomic_groups(self):
         self.assertEqual(rewritten(combined_rewrite, r"(\w+\s?)*;", "search"),
                          r"(?<!\w)(?<!\w\s)(?>(\w+\s?+))*;")
+
+
+class OneClassLoopTest(unittest.TestCase):
+    def test_a_loop_of_one_class_whose_one_character_is_a_round_is_a_star(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:(?:\r\n)?\s)*x"), r"\s*x")
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:aa|a)+b"), r"a+b")
+
+    def test_a_loop_where_one_character_is_not_always_a_round_is_left(self):
+        self.assertIsNone(rewritten(collapse_rewrite, r"(?:a|ab)*?b"))
+        self.assertIsNone(rewritten(collapse_rewrite, r"(?:(a)|aa)*b"), "a group sees the rounds")
 
 
 class OneRoundTest(unittest.TestCase):

@@ -32,6 +32,19 @@ def collapse_rewrite(tree: Tree) -> Rewrite | None:
     return Rewrite(items, tuple(collapser.steps))
 
 
+# Nodes that test more than which characters are consumed.
+_NOT_CHARACTERS = (C.AT, C.ASSERT, C.ASSERT_NOT, C.GROUPREF, C.GROUPREF_EXISTS)
+
+
+def _character_nodes(items):
+    """Every one-character node in items, at any depth."""
+    for op, av in items:
+        if op in SINGLE_CHARACTER_OPS:
+            yield (op, av)
+        for child in children(op, av):
+            yield from _character_nodes(child)
+
+
 def _run_in(node):
     """C{a,} (greedy, one class) for node itself or for a group changing no
     flags that holds only it; None otherwise."""
@@ -211,7 +224,7 @@ class _Collapser:
             # sequence its items can stand on their own, where they may
             # merge with their neighbours, e.g. .*(?:.*=) -> .*.*= -> .*=.
             return av[3]
-        unnested = self._optional_run(self._unnest((op, av)))
+        unnested = self._one_class_loop(self._optional_run(self._unnest((op, av))), flags)
         one_round = self._one_round(unnested, flags)
         return one_round if one_round is not None else self._hoist(unnested, flags)
 
@@ -344,6 +357,78 @@ class _Collapser:
         self._record("nested repeat", [node], [collapsed],
                      "a run of one class is the same text however it is cut into rounds")
         return collapsed
+
+    def _one_class_loop(self, node, flags: int):
+        r"""B* -> S* (also B+ -> S+, and lazily) when every character B can
+        consume is in one class S, B can also consume any one character of S
+        alone (S itself is one of its one-character nodes), B is never empty,
+        and B holds no group, anchor or lookaround. ((?:(?:
+)?s)* -> s*.)
+
+        Exact. Every round consumes characters of S, so the loop ends inside
+        the run of S where it started, and it can reach every position of
+        that run one character at a time. The greedy loop tries what follows
+        it at a position only after every way of going on with more rounds
+        from there, which reaches every later position of the run: so what
+        follows is first tried at the run's end, then one less, and so on,
+        the order S* tries. (Lazily, it is tried before going on: from the
+        start up, as with S*?.) What follows sees only the position, so the
+        first match and every span are the same.
+        """
+        op, av = node
+        if op not in (C.MAX_REPEAT, C.MIN_REPEAT) or av[1] != C.MAXREPEAT or av[0] > 1:
+            return node
+        body = av[2]
+        if is_single_character(body) or groups_in(body) or contains_op(body, _NOT_CHARACTERS):
+            return node
+        consumed = self._characters(body, flags)
+        _, nullable = self._sets.sequence(body, flags)
+        if consumed is None or nullable or self._single_characters(body, flags) != consumed:
+            return node
+        whole = next((n for n in _character_nodes(body) if self._sets.chars(*n, flags) == consumed),
+                     None)
+        if whole is None:
+            return node
+        loop = (op, (av[0], C.MAXREPEAT, [whole]))
+        self._record("one-class loop", [node], [loop],
+                     "every round is characters of one class, and one of them alone is a round")
+        return loop
+
+    def _characters(self, items, flags: int) -> frozenset | None:
+        """Every character items can consume; None if a group changes flags."""
+        found = frozenset()
+        for op, av in items:
+            if op is C.SUBPATTERN and (av[1] or av[2]):
+                return None
+            if op in SINGLE_CHARACTER_OPS:
+                found |= self._sets.chars(op, av, flags)
+            for child in children(op, av):
+                inner = self._characters(child, flags)
+                if inner is None:
+                    return None
+                found |= inner
+        return found
+
+    def _single_characters(self, items, flags: int) -> frozenset:
+        """The characters c for which items can match the one-character text c."""
+        found = frozenset()
+        for index, (op, av) in enumerate(items):
+            others = items[:index] + items[index + 1:]
+            first, nullable = self._sets.sequence(others, flags)
+            if first is not None and nullable:
+                found |= self._single_characters_of(op, av, flags)
+        return found
+
+    def _single_characters_of(self, op, av, flags: int) -> frozenset:
+        if op in SINGLE_CHARACTER_OPS:
+            return self._sets.chars(op, av, flags)
+        if op in (C.MAX_REPEAT, C.MIN_REPEAT) and av[0] <= 1 <= av[1]:
+            return self._single_characters(av[2], flags)
+        if op is C.SUBPATTERN:
+            return self._single_characters(av[3], flags)
+        if op is C.BRANCH:
+            return frozenset().union(*(self._single_characters(alt, flags) for alt in av[1]))
+        return frozenset()
 
     def _optional_run(self, node):
         """(?:X+)? -> X*, for one character class X.
