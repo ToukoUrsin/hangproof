@@ -235,6 +235,7 @@ function verdictPill(r) {
   const hangs = r.verdict === "hangs-proven" || r.verdict === "can-hang";
   pill.className = "pill " + (hangs ? "hangs" : r.verdict === "safe" ? "safe" : "other");
   pill.textContent = { "hangs-proven": "Hangs: proven", "can-hang": "Can hang: not proven", "safe": "Safe", "unsupported": "Not fully analysed", "invalid": "Not a Python regex" }[r.verdict] || r.verdict;
+  if (r.unfinished) pill.textContent += " (measurement unfinished)";
 }
 
 function setSub(r) {
@@ -253,6 +254,15 @@ function setSub(r) {
     code.className = "where";
     code.textContent = r.pumps[0].where;
     sub.append(code);
+  } else if (r.unfinished) {
+    // The server stopped measuring: say so, and hand over the command that finishes it.
+    sub.append((r.verdict === "safe"
+      ? "The analysis found no catastrophic backtracking, but the measured sweep that confirms it did not finish within this small server's time limit."
+      : "The structure can backtrack. This small shared server stopped measuring at its time limit before any run passed the 1 s budget, so the hang is neither proven nor ruled out here.")
+      + " Finish the measurement on your machine: ");
+    const command = document.createElement("code");
+    command.textContent = r.finish_command;
+    sub.append(command);
   } else if (r.verdict === "can-hang") {
     sub.textContent = "The structure can backtrack, but no measured run passed the 1 s budget on inputs up to 100,000 characters, so hangproof does not call it a hang.";
   } else if (r.verdict === "safe") {
@@ -274,7 +284,8 @@ function render(r, cachedNote) {
     headline = r.proof.stopped
       ? "A " + last[0].toLocaleString() + "-character string kept " + r.proof.call + " busy for over " + duration(last[1]) + "."
       : "A " + last[0].toLocaleString() + "-character string makes " + r.proof.call + " run " + duration(last[1]) + ".";
-  } else if (r.verdict === "can-hang") headline = "It can backtrack, but the hang is not proven.";
+  } else if (r.verdict === "can-hang" && r.unfinished) headline = "It can backtrack; the measurement did not finish on this server.";
+  else if (r.verdict === "can-hang") headline = "It can backtrack, but the hang is not proven.";
   else if (r.verdict === "safe") headline = "No catastrophic backtracking under " + r.mode + ".";
   else if (r.verdict === "unsupported") headline = "Not analysed: " + r.unsupported.join(", ") + ".";
   else headline = "Python's re rejects this pattern.";
@@ -441,14 +452,18 @@ async function runCheck(event, fromHistory = false) {
     const quick = await post({ ...request, fix: false });
     $("error").hidden = true;
     render(quick, "");
-    if (quick.verdict === "hangs-proven" || quick.verdict === "can-hang") {
+    // An unfinished measurement would not finish in the slower fix request either.
+    if ((quick.verdict === "hangs-proven" || quick.verdict === "can-hang") && !quick.unfinished) {
       $("fixBlock").hidden = false;
       placeFixBody(false);
       $("fix").textContent = "Searching for a rewrite and testing it...";
       $("fixline").textContent = "";
       $("fixCopy").hidden = true;
       try {
-        render(await post(request), "");
+        const full = await post(request);
+        // The measured verdict above stands if the fix request ran out of time.
+        if (full.unfinished) throw new Error("it ran past this server's time limit.");
+        render(full, "");
       } catch (fixErr) {
         // The verdict above was measured and stays; only the fix search failed.
         $("fix").textContent = "";

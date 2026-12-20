@@ -99,6 +99,27 @@ class DemoServerTest(unittest.TestCase):
         self.assertEqual(status, 504)
         self.assertIn("command-line tool", body["error"])
 
+    def test_a_measurement_past_its_limit_answers_with_the_static_verdict_marked_unfinished(self):
+        # A quadratic hang needs thousands of characters before a run passes 1 s;
+        # with a 1 s measuring limit the worker must stop and still answer.
+        payload = {"pattern": r"^\s*\S*\s*$", "mode": "search", "fix": False}
+        with mock.patch.object(server, "MEASURE_DEADLINE_S", 1.0):
+            status, body = self.post(payload)
+            _, again = self.post(payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(body["verdict"], "can-hang")
+        self.assertTrue(body["unfinished"])
+        self.assertEqual(body["finish_command"],
+                         "python3 -m hangproof check --mode search -- '^\\s*\\S*\\s*$'")
+        self.assertTrue(body["notes"][0].startswith("unfinished: the demo server stopped measuring"))
+        self.assertNotIn("proof not run: this is a static finding only", body["notes"])
+        self.assertFalse(again.get("remembered", False), "an unfinished answer is not remembered")
+
+    def test_a_finished_check_says_it_is_not_unfinished(self):
+        status, body = self.post({"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False})
+        self.assertEqual(status, 200)
+        self.assertEqual((body["unfinished"], body["finish_command"]), (False, None))
+
     def test_the_same_request_is_answered_from_memory(self):
         payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}
         self.post(payload)

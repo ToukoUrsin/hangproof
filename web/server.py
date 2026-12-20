@@ -36,6 +36,10 @@ REQUESTS_PER_MINUTE = 20       # per client address; the page asks twice per che
 # A whole check (analysis, proof and fix search) is stopped after this long, so
 # one hostile pattern cannot hold the single analysis slot for minutes.
 CHECK_DEADLINE_S = 45
+# The worker stops measuring after this long and answers with the static verdict,
+# marked unfinished, so a check still gets an answer well inside CHECK_DEADLINE_S
+# (Python start-up and the static analysis come before and after it).
+MEASURE_DEADLINE_S = 30
 
 # One analysis at a time: the machine has one shared CPU, and timing runs that
 # compete for it would report inflated, unreproducible numbers.
@@ -146,7 +150,8 @@ class Handler(BaseHTTPRequestHandler):
                     "so the check was stopped. Run the command-line tool on your own machine for the full answer.")})
                 return
             body["elapsed_s"] = round(time.perf_counter() - started, 3)
-            if "error" not in body:
+            # An unfinished measurement may finish next time, on a less busy machine.
+            if "error" not in body and not body.get("unfinished"):
                 _remember(key, body)
             self._send_json(HTTPStatus.OK, body)
         finally:
@@ -209,7 +214,8 @@ def _run_check(request: dict) -> dict | None:
     worker = subprocess.Popen(
         [sys.executable, "-m", "web.worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, start_new_session=True, cwd=HERE.parent)
-    payload = json.dumps({**request, "budget_s": BUDGET_S}).encode("utf-8")
+    payload = json.dumps({**request, "budget_s": BUDGET_S,
+                          "measure_s": MEASURE_DEADLINE_S}).encode("utf-8")
     try:
         out, _ = worker.communicate(payload, timeout=CHECK_DEADLINE_S)
     except subprocess.TimeoutExpired:
