@@ -83,6 +83,12 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
     ("hangproof/fix/rules/alternation.py", "_unwrapped", "return body[0][1][0], body[0][1][3]",
      "0 -> -1"):
         "guarded by len(body) == 1: body[-1] is body[0]",
+    ("hangproof/syntax.py", "sequence", "return parts[0] if len(parts) == 1 else Seq(parts)",
+     "0 -> -1"):
+        "guarded by len(parts) == 1: parts[-1] is parts[0]",
+    ("hangproof/generate.py", "sample", "if len(found) >= count:", ">= -> >"):
+        "one more string may be added, but the result is list(found)[:count] and a dict keeps "
+        "insertion order, so the strings returned are the same",
     ("hangproof/ambiguity.py", "_ordered_pairs", "if component[0] in loop_of:", "0 -> -1"):
         "the components are _loops' strongly connected components: every member of a loop "
         "component is in loop_of and no member of another is, so [0] and [-1] agree",

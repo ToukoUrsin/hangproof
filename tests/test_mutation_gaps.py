@@ -26,7 +26,8 @@ from hangproof.fix.verify import OutOfWork, Residual, Verifier, _static_label, _
 from hangproof.fix.writer import write_node, write_pattern
 from hangproof.model import (EXPONENTIAL, FINITE, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result,
                              Verdict)
-from hangproof.prove import ChildMatcher, MatchRun
+from hangproof.generate import sample
+from hangproof.prove import ChildMatcher, MatchRun, describe_growth
 from hangproof.scan import scan
 from hangproof.sweep import (EXPONENTIAL_CHARS, MAX_CHARS, Attack, _extended, _pump_of,
                              _Screened)
@@ -300,6 +301,33 @@ class MostDangerousModeTest(unittest.TestCase):
         self.assertGreater(api._danger(result(EXPONENTIAL, None)), api._danger(result(POLYNOMIAL, 5)))
 
 
+class SampleTest(unittest.TestCase):
+    # generate.SMALL_ATTACK_PUMPS = 8 moved by one.
+    def test_the_attack_is_sampled_at_zero_to_seven_pumps(self):
+        strings = sample(r"^(a+)+$", 0, 30, seed=0, pumps=(Pump(EXPONENTIAL, None, "", "a", "!", "t"),))
+        self.assertIn("a" * 7 + "!", strings)
+        self.assertNotIn("a" * 8 + "!", strings)
+
+
+class GrowthTextTest(unittest.TestCase):
+    # prove.describe_growth: "< 2" timed lengths -> "< 1", and the 1 ms in its text.
+    def test_one_timed_run_is_too_few_to_fit_and_says_why(self):
+        text = describe_growth(POLYNOMIAL, [(1_000, 0.0001), (2_000, 0.5)], 1)
+        self.assertEqual(text, "too fast to fit (fewer than 2 runs over 1 ms)")
+
+
+class CompiledUseNoteTest(unittest.TestCase):
+    # scan: the uses of a compiled pattern sorted by (line, method); the key's
+    # method replaced by the line again leaves same-line uses in set order.
+    def test_uses_on_one_line_are_named_in_alphabetical_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "app.py").write_text(
+                "import re\nP = re.compile('a')\nx = P.search(s), P.fullmatch(s), P.match(s)\n")
+            note = scan(root).sites[0].note
+        self.assertTrue(note.startswith("used as .fullmatch (line 3), .match (line 3), .search (line 3)"),
+                        note)
+
+
 class SweepReadingTest(unittest.TestCase):
     """How the measured sweep reads one attack's screening (sweep._Screened)."""
 
@@ -323,6 +351,11 @@ class SweepReadingTest(unittest.TestCase):
                     MatchRun(0.01, None, cpu_seconds=0.01)]
         screened = _extended(_Screened(self.ATTACK), run_batch, (64, 128, 256))
         self.assertEqual([cost for _, cost in screened.curve], [0.01])
+
+    # _pump_of: the length read from the last run, not the first.
+    def test_heavy_only_after_a_long_input_is_not_read_as_exponential(self):
+        screened = _Screened(self.ATTACK, ((64, 0.0001), (EXPONENTIAL_CHARS + 44, 0.1)), heavy=True)
+        self.assertEqual(_pump_of(screened).kind, POLYNOMIAL)
 
     # _pump_of: "curve[-1][0] <= EXPONENTIAL_CHARS" -> "<".
     def test_heavy_at_exactly_the_exponential_length_reads_as_exponential(self):
