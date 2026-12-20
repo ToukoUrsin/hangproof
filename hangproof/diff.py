@@ -16,6 +16,7 @@ import tokenize
 from dataclasses import dataclass
 
 from .model import Result, Verdict
+from .report import is_partial
 
 # A string literal's start: an optional prefix, then the quotes it opens with.
 _LITERAL_START = re.compile(r"(?P<prefix>[rRuU]?)(?P<quote>'''|\"\"\"|'|\")")
@@ -97,6 +98,8 @@ def _why_not_rewritten(site, result: Result) -> str | None:
         return "no measured hang, nothing to rewrite"
     if result.fix is None:
         return "no rewrite found"
+    if is_partial(result.fix):
+        return "the best rewrite still hangs on a longer input (a partial, not a fix)"
     if not result.fix.verified:
         return "the rewrite was not verified equivalent"
     # Agreeing on one re.search says nothing about findall or a search from pos:

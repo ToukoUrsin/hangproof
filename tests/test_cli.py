@@ -621,6 +621,21 @@ class TextReportTest(unittest.TestCase):
         self.assertIsNone(document["fix"])
         self.assertFalse(document["candidate"]["verified"])
 
+    def test_a_rewrite_that_still_hangs_is_a_partial_never_a_fix(self):
+        partial = Fix("^(?>a+)+$", "atomic group", 0.0001, 6000, 0, residual="polynomial, degree 2",
+                      shortfall="partial: defuses the found attack, still hangs at 65,537 chars")
+        rows = report.render_text(a_result(fix=partial), width=100).splitlines()
+        start = rows.index("partial  Partial rewrite: still hangs at 65,537 chars; it defuses the "
+                           "attack above, but it is not a fix")
+        self.assertEqual(rows[start + 1], "         not a fix, do not copy: r'^(?>a+)+$'")
+        self.assertIn("         residual worst case: polynomial, degree 2: defuses this attack, "
+                      "still not linear", rows)
+        self.assertFalse(any(row.startswith(("fix ", "rejected")) for row in rows))
+        self.assertNotIn("P = r'^(?>a+)+$'", rows)
+        document = report.result_to_json(a_result(fix=partial))
+        self.assertIsNone(document["fix"])
+        self.assertTrue(document["candidate"]["shortfall"].startswith("partial: "))
+
     def test_a_rewrite_compared_on_no_strings_is_rejected_too(self):
         untested = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 0, 0)
         self.assertIn("rejected candidate rewrite, NOT verified: no test strings were compared",

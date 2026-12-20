@@ -120,7 +120,7 @@
     <p class="sub" id="sub"></p>
     <div id="attackBlock"><h2>Reproduce it</h2><div class="codebox"><pre id="attack"></pre><button type="button" class="copy" data-copy="attack">Copy</button></div></div>
     <div id="curveBlock"><h2>Measured</h2><svg class="chart" id="chart" role="img"></svg><div class="legend"><span><i style="background:#b42318"></i>original</span><span id="legendFix"><i style="background:#067647"></i>after the fix</span></div></div>
-    <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div id="fixBody"><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div><details id="rejected" hidden><summary>A rewrite was tried and rejected: not a fix, do not copy it (show it and why)</summary></details></div>
+    <div id="fixBlock"><h2 id="fixTitle">Fix</h2><div id="fixBody"><div class="codebox"><pre id="fix"></pre><button type="button" class="copy" id="fixCopy" data-copy="fix">Copy</button></div><p class="fixline" id="fixline"></p></div><details id="rejected" hidden><summary id="rejectedSummary">A rewrite was tried and rejected: not a fix, do not copy it (show it and why)</summary></details></div>
     <div id="notesBlock"><h2>Notes</h2><ul class="notes" id="notes"></ul></div>
     <p class="cached" id="cached" hidden></p>
   </section>
@@ -312,6 +312,14 @@ function render(r, cachedNote) {
   }
   $("fixBlock").hidden = !fix;
   if (fix) {
+    // A partial means the same and defuses the attack found, but the prover still
+    // finds a hang: amber, folded away like any rejected rewrite, never "Fix".
+    const partial = !verified && typeof fix.shortfall === "string" && fix.shortfall.startsWith("partial: ");
+    const hangsAt = partial ? (fix.shortfall.match(/still hangs at ([\d,]+) chars/) || [])[1] : undefined;
+    const stillHangs = hangsAt ? "still hangs at " + hangsAt + " characters" : "still hangs on a longer input";
+    $("rejectedSummary").textContent = partial
+      ? "Partial rewrite: " + stillHangs + " (not a fix; show it)"
+      : "A rewrite was tried and rejected: not a fix, do not copy it (show it and why)";
     placeFixBody(!verified);
     $("fix").textContent = fix.pattern;
     $("fixCopy").hidden = !verified;
@@ -328,6 +336,8 @@ function render(r, cachedNote) {
     $("fixline").textContent = verified
       ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." +
         ((fix.steps || []).some(step => step.exact === false) ? " (tested on " + fix.agreed.toLocaleString() + " strings, not proven by a rule)" : "") + residual + dropIn
+      : partial
+        ? "It gives the same results as the original and defuses the attack above, but it " + stillHangs + ", so it is not a fix." + residual
       : fix.shortfall && !fix.disagreed
         ? "Candidate only, not verified: " + fix.shortfall + "."
         : "Candidate only: it gives a different result from the original on " + (fix.counterexample != null ? pyRepr(fix.counterexample) : "some test strings") + ", so it is not a drop-in replacement.";

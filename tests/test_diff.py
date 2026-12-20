@@ -144,6 +144,16 @@ class PlanTest(unittest.TestCase):
                 patch, outcomes = diff.plan(str(APP), [(site, result)])
                 self.assertEqual((patch, outcomes[0].reason), ("", reason))
 
+    def test_a_partial_rewrite_is_never_written_into_the_code(self):
+        site = self.found.sites[0]
+        still_hangs = "partial: defuses the found attack, still hangs at 65,537 chars"
+        partial = Result(site.pattern, 0, "match", Verdict.HANGS_PROVEN,
+                         fix=Fix("^(?>a+)+$", "atomic group", 0.1, 6000, 0,
+                                 shortfall=still_hangs, verified_for=("match",)))
+        patch, outcomes = diff.plan(str(APP), [(site, partial)])
+        self.assertEqual(patch, "")
+        self.assertIn("a partial, not a fix", outcomes[0].reason)
+
     def test_a_last_line_without_newline_gets_the_marker_patch_needs(self):
         with tempfile.TemporaryDirectory() as work:
             source = Path(work, "tail.py")

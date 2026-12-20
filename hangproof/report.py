@@ -47,6 +47,10 @@ _HEADLINE_COLOUR = {
 }
 
 _LABEL_WIDTH = 9
+# fix.search's shortfall for a rewrite that still hangs: "partial: defuses the
+# found attack, still hangs at N chars".
+_PARTIAL_PREFIX = "partial: "
+_PARTIAL_HANG = re.compile(r"still hangs at ([\d,]+) chars")
 _SCAN_INDENT = "    "
 
 
@@ -272,6 +276,8 @@ def _evidence_lines(result: Result, width: int) -> list[str]:
         lines += _labelled("growth", [result.proof.growth])
     if result.fix and result.fix.verified:
         lines += _labelled("fix", _fix_rows(result.fix, width - _LABEL_WIDTH))
+    elif result.fix and is_partial(result.fix):
+        lines += _labelled("partial", _partial_rows(result.fix, width - _LABEL_WIDTH))
     elif result.fix:
         lines += _labelled("rejected", _rejected_rows(result.fix, width - _LABEL_WIDTH))
     lines += _labelled("limits", _unsupported_rows(result))
@@ -346,6 +352,24 @@ def _drop_in_rows(fix: Fix) -> list[str]:
     missing = [SHAPE_WORDS[shape] for shape in CALL_SHAPES if shape not in fix.verified_for]
     if missing:
         rows.append("not a drop-in for: " + ", ".join(missing))
+    return rows
+
+
+def is_partial(fix: Fix) -> bool:
+    """A rewrite the prover still finds hanging: it means the same and defuses the
+    attack found first, but is not a fix (fix.search marks its shortfall so)."""
+    return not fix.verified and (fix.shortfall or "").startswith(_PARTIAL_PREFIX)
+
+
+def _partial_rows(fix: Fix, width: int) -> list[str]:
+    """A partial rewrite, labelled as such: never "P = ...", never a copyable fix."""
+    still_hangs = _PARTIAL_HANG.search(fix.shortfall)
+    where = f"still hangs at {still_hangs[1]} chars" if still_hangs else fix.shortfall
+    rows = [f"Partial rewrite: {where}; it defuses the attack above, but it is not a fix",
+            "not a fix, do not copy: " + _display_literal(fix.pattern)]
+    rows += _step_rows(fix.steps, width)
+    if fix.residual:
+        rows.append("residual worst case: " + _residual_text(fix.residual))
     return rows
 
 
