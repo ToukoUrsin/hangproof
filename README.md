@@ -2,7 +2,7 @@
 
 **Can this regular expression hang your Python service? hangproof answers with a measurement, not a warning, and then writes a fix that it tests.**
 
-Live demo: **https://hk-codeolympics-com-winte.fly.dev** · Discipline: **Precision** · Python 3.11+, standard library only, zero dependencies
+Live demo: **https://hk-codeolympics-com-winte.fly.dev** · Discipline: **Precision** · Python 3.11 to 3.15, standard library only, zero dependencies
 
 Unlike the tools it is benchmarked against below, it proves each hang by timing CPython's own `re` on the attack it built, follows CPython's semantics where they differ from JavaScript's ([the Python-only study](bench/METHOD.md)), and checks every rewrite it suggests before showing it.
 
@@ -113,10 +113,11 @@ fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|f
 ## Run the tests (Precision)
 
 ```
-python3 -m unittest discover -s tests
+python3 -m unittest discover -s tests     # the full suite: the test command
+python3 -m unittest tests.quick           # the quick tier, under a minute
 ```
 
-One command, standard library only, about 670 tests in about seven minutes. Exit codes of the CLI: 0 safe, 1 hangs (proven by a measured run), 2 usage error or invalid pattern, 3 not fully analysed, 4 can hang (a static finding no measured run has proven).
+The full suite is one command, standard library only, about 670 tests in about seven minutes. The quick tier is the same suite without the slow tests listed in `tests/quick.py` (they prove real hangs by timing CPython's `re`, wait out the tool's own deadlines, or load the machine on purpose): about 600 tests from every test module in about 30 seconds, and the tier `bench/mutation.py` runs against each mutant. The quick tier passes on CPython 3.11, 3.12, 3.13, 3.14 and 3.15, and the full suite on 3.12 ([docs/PYTHON_VERSIONS.md](docs/PYTHON_VERSIONS.md)). hangproof reads CPython's private regex parser, so it checks that parser's shape when it is imported and refuses to run, naming the Python version, if the shape differs. Exit codes of the CLI: 0 safe, 1 hangs (proven by a measured run), 2 usage error or invalid pattern, 3 not fully analysed, 4 can hang (a static finding no measured run has proven).
 
 ## Edge cases, named and tested
 
