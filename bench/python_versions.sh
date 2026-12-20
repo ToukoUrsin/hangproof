@@ -33,13 +33,15 @@ for pair in "$@"; do
     report=$(ssh "$host" "cd $remote && load=\$(uptime | sed 's/.*averages*: *//') &&
         $interpreter -c 'import platform; print(platform.python_version())' &&
         ($interpreter -c 'import hangproof' >/dev/null 2>&1 && echo ok || echo FAILED) &&
-        $interpreter -m unittest tests.quick 2>&1 | grep -E '^(Ran|OK|FAILED)' | tr '\n' ' ' &&
-        echo && echo \$load")
+        $interpreter -m unittest tests.quick > quick.log 2>&1;
+        grep -E '^(Ran|OK|FAILED)' quick.log | tr '\n' ' ' && echo && echo \$load &&
+        grep -E '^(FAIL|ERROR):' quick.log | sed -E 's/^[A-Z]+: [^ ]+ [(]([^)]+)[)].*/\1/' | sort -u | tr '\n' ' '; echo")
     version=$(sed -n 1p <<<"$report")
     import_check=$(sed -n 2p <<<"$report")
     result=$(sed -n 3p <<<"$report" | sed 's/ *$//')
     load=$(sed -n 4p <<<"$report")
-    rows+="| $version | $import_check | $result | $load |"$'\n'
+    failing=$(sed -n 5p <<<"$report" | sed 's/ *$//')
+    rows+="| $version | $import_check | $result | ${failing:-none} | $load |"$'\n'
 done
 ssh "$host" "rm -rf $remote"
 
@@ -61,8 +63,8 @@ Per interpreter:
     python3 -c "import hangproof"     # the import check
     python3 -m unittest tests.quick   # the quick tier
 
-| Python | import check | quick tier | load average |
-|---|---|---|---|
+| Python | import check | quick tier | failing tests | load average |
+|---|---|---|---|---|
 $rows
 The quick tier is the full suite without the tests listed in \`tests/quick.py\`
 (those that prove real hangs by timing CPython's \`re\`, wait out deadlines, or
