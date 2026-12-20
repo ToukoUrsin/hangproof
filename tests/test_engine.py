@@ -170,6 +170,13 @@ class ExponentialTest(EngineCase):
 
 
 class PolynomialTest(EngineCase):
+    def test_digits_before_a_literal_backslash_are_quadratic_and_proven(self):
+        # judge round 5's measured sweep: \d+ then a literal backslash and "s"
+        result = self.assertPolynomial(r"\d+\\s", 2)
+        self.assertAttackFails(r"\d+\\s", result.pumps[0])
+        proof = check(r"\d+\\s", 0, "search", prove=True, fix=False)
+        self.assertIs(proof.verdict, Verdict.HANGS_PROVEN, proof.notes)
+
     def test_trailing_whitespace_is_quadratic_under_search(self):
         result = self.assertPolynomial(r"\s+$", 2)
         self.assertEqual(result.pumps[0].pump, " ")
@@ -818,8 +825,8 @@ class WorkUnitsTest(unittest.TestCase):
     charges is what makes the verdict the same on every machine, so a change
     in it must be deliberate (and the limit recalibrated)."""
 
-    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 1059,
-                (r"(?=b+\W)", "search"): 1085, (r"(?:ab|ac|bc)d", "search"): 273}
+    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 1123,
+                (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 273}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
         for (pattern, mode), expected in self.EXPECTED.items():
@@ -1240,6 +1247,95 @@ class BuildingBlockTest(EngineCase):
         attacks = AttackBuilder(nfa, "match", budget, view, Notes())
         work = attacks._work(view, START, "", "aaa", stop_at=3)
         self.assertEqual((work.total, work.read), (3, 2))
+
+
+class WordBoundaryChainTest(EngineCase):
+    r"""\b or (?<!\w) in front of separator-delimited words under re.search
+    (judge round 5). The letter \w links the search scan to \w+, but on
+    "a" * n the boundary passes at one start only, so that pump is linear;
+    the quadratic one runs across words, "a " * n, since re.search retries at
+    every word start, where \b passes."""
+
+    PATTERNS = (r"\b(\w+\s+)*\w+\.", r"\b(?:\w+\s+)*\w+:", r"\b(\w+,)*\w+;",
+                r"\b(\w+-)*\w+@", r"(?<!\w)(\w+\s+)*\w+\.")
+
+    def test_the_pump_spans_a_separator_and_is_quadratic(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                pump = self.assertPolynomial(pattern, 2).pumps[0]
+                self.assertTrue(any(not ch.isalnum() and ch != "_" for ch in pump.pump), pump)
+                self.assertAttackFails(pattern, pump)
+
+    def test_the_pumps_are_proven_to_hang_in_cpython(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                result = check(pattern, 0, "search", prove=True, fix=False)
+                self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+
+class PerStartBlowupTest(EngineCase):
+    r"""Bounded repeats of bounded repeats under re.search (judge round 5).
+    (a{1,5}){1,5}b has no loop, but each start splits the next 25 a's in
+    3,905 ways, and re.search tries every start. Measured in CPython on
+    "a" * n + "!": 0.87 s at 12,500, 1.77 s at 25,000, 3.55 s at 50,000,
+    7.13 s at 100,000, so the time doubles with n: linear, thousands of
+    times over. It is reported as a FINITE finding (no degree claimed) with
+    an attack sized to about a second."""
+
+    PATTERNS = (r"(a{1,5}){1,5}b", r"(\w{1,6}){1,6}@")
+
+    def test_nested_bounded_repeats_are_a_finite_finding_under_search(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                result = analyse(pattern)
+                self.assertTrue(result.pumps, f"{pattern!r} called safe; notes: {result.notes}")
+                pump = result.pumps[0]
+                self.assertEqual((pump.kind, pump.pump, pump.degree), (FINITE, "", None))
+                self.assertGreater(len(pump.prefix), 1000)
+
+    def test_nested_bounded_repeats_are_proven_to_hang_in_cpython(self):
+        for pattern in self.PATTERNS:
+            with self.subTest(pattern=pattern):
+                result = check(pattern, 0, "search", prove=True, fix=False, budget_s=0.25)
+                self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_one_bounded_repeat_is_safe(self):
+        self.assertSafe(r"(a{1,5})b")
+
+    def test_one_start_is_cheap_under_match(self):
+        self.assertSafe(r"(a{1,5}){1,5}b", mode="match")
+
+    def test_behind_word_boundaries_only_the_first_start_does_the_work(self):
+        self.assertSafe(r"\b(a{1,5}){1,5}\b")
+        run = _in_child(r"\b(a{1,5}){1,5}\b", 0, "search", "a" * 100_000 + "!")
+        self.assertLess(run.seconds, SLOWEST_EXPECTED_S)
+
+
+class FixedBackreferenceTest(EngineCase):
+    r"""A backreference to a group that always matches one fixed string is
+    spelled as that string, so the attack prefix gets past it (judge round
+    5: for (a)\1(b+)+$ the prefix "ab" never reached the pump, while
+    "aab" + "b" * n + "!" hangs). The backreference is still reported as not
+    analysed."""
+
+    def test_the_prefix_repeats_the_groups_text(self):
+        for pattern, prefix in ((r"(a)\1(b+)+$", "aab"), (r"(ab)\1(c+)+$", "ababc")):
+            with self.subTest(pattern=pattern):
+                result = self.assertExponential(pattern)
+                self.assertEqual(result.pumps[0].prefix, prefix)
+                self.assertIn("backreference \\1: what it matches depends on the input",
+                              result.unsupported)
+                self.assertAttackFails(pattern, result.pumps[0])
+
+    def test_the_attack_is_proven_to_hang_in_cpython(self):
+        result = check(r"(a)\1(b+)+$", 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_a_group_that_may_not_take_part_is_not_spelled_out(self):
+        # (a)? can be skipped, and then \1 fails: "a" is not what \1 always reads
+        for pattern in (r"(a)?\1(b+)+$", r"(a|b)\1(c+)+$", r"(?:(a)x)+\1(b+)+$"):
+            with self.subTest(pattern=pattern):
+                self.assertFalse(any("refers to a group" in note for note in analyse(pattern).notes))
 
 
 class MultilineEndTest(EngineCase):

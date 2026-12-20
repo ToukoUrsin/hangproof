@@ -112,7 +112,10 @@ class GeneratorTest(unittest.TestCase):
 
     def test_the_slice_uses_every_construct_the_analysis_has_a_rule_for(self):
         text = "".join(case.pattern for case in generate_cases(SEED, GENERATED))
-        for construct in ("(?>", "(?=", "(?!", "(?<", "*?", "++", "{", "|", "\\b", "$", "\\1", "(?("):
+        # The last two are the shapes judges found false SAFEs in: a guarded word
+        # list and nested bounded repeats.
+        for construct in ("(?>", "(?=", "(?!", "(?<", "*?", "++", "{", "|", "\\b", "$", "\\1", "(?(",
+                          "(?<!\\w)", "}){"):
             with self.subTest(construct=construct):
                 self.assertIn(construct, text)
 
@@ -146,8 +149,11 @@ class FuzzSliceTest(unittest.TestCase):
         self.assertFalse(differing, "other Results under PYTHONHASHSEED=1")
 
     def test_verified_fixes_agree_with_the_original_on_a_fresh_sample(self):
-        hanging = [(case, outcome.result) for case, outcome in zip(self.cases, self.outcomes)
-                   if outcome.result and outcome.result.verdict is Verdict.CAN_HANG]
+        # The shortest can-hang patterns first: the fixer's search and the
+        # re-check grow with the pattern, and this slice has seconds, not minutes.
+        hanging = sorted(((case, outcome.result) for case, outcome in zip(self.cases, self.outcomes)
+                          if outcome.result and outcome.result.verdict is Verdict.CAN_HANG),
+                         key=lambda item: (len(item[0].pattern), item[0].number))
         rechecked = 0
         with Matcher() as matcher:
             for case, result in hanging[:FIX_ATTEMPTS]:
@@ -159,13 +165,14 @@ class FuzzSliceTest(unittest.TestCase):
                     stats, findings = fix_findings(case, replace(result, fix=fix), QUICK_SAMPLE, matcher)
                     self.assertFalse(findings, f"{findings[:1]}")
                     self.assertGreater(stats["compared"], QUICK_SAMPLE // 2)
-        self.assertGreater(rechecked, 0, f"none of the first {FIX_ATTEMPTS} can-hang cases got a verified fix")
+        self.assertGreater(rechecked, 0, f"none of the {FIX_ATTEMPTS} shortest can-hang cases got a verified fix")
 
 
 class FoundByFuzzingTest(unittest.TestCase):
-    """Broken promises the full fuzz found (bench/fuzz.json), kept as tests
-    until the analysis or the fixer is corrected. Times are CPython 3.12.3 on
-    the E2B sandbox, each run in a fresh interpreter by bench.measure."""
+    """Broken promises the full fuzz found (bench/fuzz.json), or judges found in
+    shapes the fuzz now generates on purpose, kept as tests until the analysis
+    or the fixer is corrected. Times are CPython 3.12.3 on the E2B sandbox,
+    each run in a fresh interpreter by bench.measure."""
 
     def assertNotSafe(self, pattern, flags, mode):
         result = check(pattern, flags, mode, prove=False, fix=False)
@@ -262,6 +269,26 @@ class FoundByFuzzingTest(unittest.TestCase):
             r"((?>b[ab]*c|[a-c])a++(?>a$){2,}+|(?:(?<!b)(?:\W{1,3}c|c\Z|\bb)[a-c]c){1,3}[bc]){1,3}"
             r"(?>(?:\s\d{1,3}|(?!bcc\Z|$)c*+a?[^a]){2,}c{2,})(?!\1\w{2,}+)",
             re.S, "fullmatch", "\U0001F600cccc\x85\u0663\u0663ccc")
+
+    def test_a_guarded_word_list_rescans_at_every_word(self):
+        # Found by a judge. re.search on ("a" + separator) * n + "!": at every
+        # word boundary the list is walked to the end before the terminator
+        # fails. 0.85 s at 10,000 characters and 3.72 s at 20,000 for
+        # \b(\w+\s+)*\w+\.; the other separators and the lookbehind guard
+        # take 0.60-0.77 s and 2.4-3.1 s.
+        for pattern in (r"\b(\w+\s+)*\w+\.", r"\b(\w+,)*\w+\.", r"\b(\w+-)*\w+\.",
+                        r"\b(\w+:)*\w+\.", r"(?<!\w)(\w+\s+)*\w+\."):
+            with self.subTest(pattern=pattern):
+                self.assertNotSafe(pattern, 0, "search")
+
+    def test_nested_bounded_repeats_cost_their_product_at_every_start(self):
+        # Found by a judge. Each start of re.search tries every split of the
+        # run into rounds before the follower fails: linear in the input, but
+        # with a constant that grows as the bounds multiply. (a{1,5}){1,5}b on
+        # "a" * n: 0.58 s at 10,000 characters, 1.16 s at 20,000;
+        # (\w{1,6}){1,6}@ already runs past 4 s at 10,000.
+        self.assertNotSafe(r"(a{1,5}){1,5}b", 0, "search")
+        self.assertNotSafe(r"(\w{1,6}){1,6}@", 0, "search")
 
 
 def _fingerprints_in_child(cases, hash_seed: str) -> list[str]:

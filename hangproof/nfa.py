@@ -371,6 +371,10 @@ class _Builder:
             return _Fragment({}, {}, gated(node.gate))
         if isinstance(node, Backref):
             self.exact = False
+            if node.literal:
+                # the group's one string: a superset of what the backreference
+                # matches (the group may not have taken part), never a subset
+                return self._sequence([self.fragment(char) for char in node.literal])
             return _Fragment({}, {}, gated(syntax.UNKNOWN))
         if isinstance(node, Conditional):
             return self._conditional(node)

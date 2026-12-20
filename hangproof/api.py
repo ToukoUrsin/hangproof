@@ -67,8 +67,10 @@ _SEVERITY = (Verdict.INVALID, Verdict.SAFE, Verdict.UNSUPPORTED, Verdict.CAN_HAN
 def _worse_with_hint(as_given: Result, meant: Result, hint: Hint) -> Result:
     """The more alarming of the two results, with a note saying which pattern it is for."""
     if _SEVERITY.index(meant.verdict) > _SEVERITY.index(as_given.verdict):
+        # The evidence (attack, proof, fix) is about the meant regex, so the result
+        # carries that pattern; the note keeps the text as typed in view.
         note = (f"{hint.note}; this report is for {hint.meant}, which is worse than the "
-                f"text as given ({as_given.verdict.value})")
+                f"text as typed, {as_given.pattern} ({as_given.verdict.value})")
         return replace(meant, notes=(note, *meant.notes))
     note = f"{hint.note}; that pattern was checked too and is no worse ({meant.verdict.value})"
     return replace(as_given, notes=(note, *as_given.notes))

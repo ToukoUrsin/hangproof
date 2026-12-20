@@ -37,6 +37,7 @@ measured growth. This module only searches and ranks.
 """
 from __future__ import annotations
 
+import itertools
 from collections import deque
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -386,12 +387,13 @@ class _PumpFinder:
         number of loops in it). Trying further chains matters: the longest
         one on paper can be blocked by an assertion while a shorter one is not."""
         loops = self._loops(view)
-        links = self._links(view, loops, pairs)
+        links, spanning = self._links(view, loops, pairs)
         if not links:
             return
         words = list(dict.fromkeys(links.values()))
         if len(words) > 1:
             words.append(tuple(mask for word in words for mask in word))
+        words += [word for word in spanning if word not in words]
         candidates = []
         for word in words[:MAX_CHAIN_WORDS]:
             found = self._chain(view, loops, links, word, pairs)
@@ -464,10 +466,12 @@ class _PumpFinder:
                 found.append(members)
         return found
 
-    def _links(self, view: View, loops: list, pairs: dict) -> dict[tuple[int, int], tuple]:
+    def _links(self, view: View, loops: list,
+               pairs: dict) -> tuple[dict[tuple[int, int], tuple], list[tuple]]:
         """(i, j) -> letters of a word that loops in loops[i], leads into
-        loops[j] and loops there, found in the triple product."""
-        links = {}
+        loops[j] and loops there, found in the triple product; and the
+        spanning words found beside one-letter links (see _spanning_word)."""
+        links, spanning = {}, []
         for i, j in self._ordered_pairs(view, loops):
             for p, r in self._link_candidates(loops[i], loops[j], pairs):
                 self.budget.check()
@@ -480,8 +484,9 @@ class _PumpFinder:
                     MAX_LINK_SEARCH_STATES, self.budget)
                 if word:
                     links[i, j] = word
+                    spanning.append(self._spanning_word(view, p, r, word))
                     break
-        return links
+        return links, [word for word in dict.fromkeys(spanning) if word]
 
     def _quick_link_word(self, view: View, p: int, r: int) -> tuple[int, ...] | None:
         """A short link word found run by run instead of in the triple product.
@@ -508,6 +513,27 @@ class _PumpFinder:
             for word in words:
                 if len(word) > 1 and self._links_run_by_run(view, p, r, word):
                     return self._widened(view, p, r, word)
+        return None
+
+    def _spanning_word(self, view: View, p: int, r: int,
+                       word: tuple[int, ...]) -> tuple[int, ...] | None:
+        r"""Beside a one-letter link, a longer one that also reads a character
+        the letter does not allow, when assertions could block the short one.
+
+        In (w+s+)*w+. the letter w links the search scan to w+, but
+        "a" * n passes  at one start only, so that pump grows linearly. The
+        quadratic one runs across words, "a " * n: re.search retries at every
+        word start, where  passes. Only the short words of _quick_link_word
+        are tried."""
+        if len(word) != 1 or not self.automaton.assertions or not view.independent:
+            return None
+        outside = [ch for ch in self.attacks.killers if not self.automaton.bit(ch) & word[0]]
+        for length in range(2, QUICK_WORD_LENGTH + 1):
+            for letters in itertools.product(self.attacks.killers, repeat=length):
+                spelled = "".join(letters)
+                if any(ch in outside for ch in spelled) and \
+                        self._links_run_by_run(view, p, r, spelled):
+                    return self._widened(view, p, r, spelled)
         return None
 
     def _widened(self, view: View, p: int, r: int, word: str) -> tuple[int, ...]:

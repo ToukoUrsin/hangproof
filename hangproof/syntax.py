@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import _sre
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from re import _casefix, _parser
@@ -233,6 +234,8 @@ class Assertion:
 @dataclass(frozen=True)
 class Backref:
     group: int
+    # the group's characters, when it can only ever match that one string
+    literal: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -329,6 +332,18 @@ class _Converter:
     def __init__(self) -> None:
         self.unsupported = Notes()
         self.notes = Notes()
+        self.fixed_groups: dict[int, tuple] = {}   # group number -> its only string, as Chars
+        # inside an alternative, a repeat, a lookaround or a conditional, a
+        # group may not take part in the match, and a backreference to it fails
+        self.optional_depth = 0
+
+    @contextmanager
+    def _optional(self):
+        self.optional_depth += 1
+        try:
+            yield
+        finally:
+            self.optional_depth -= 1
 
     def sequence(self, subpattern, flags: int):
         parts = tuple(self.item(op, av, flags) for op, av in subpattern)
@@ -338,27 +353,41 @@ class _Converter:
         if op in (sre.LITERAL, sre.NOT_LITERAL, sre.ANY, sre.IN):
             return Char(self.charset(op, av, flags))
         if op is sre.BRANCH:
-            return Alt(tuple(self.sequence(option, flags) for option in av[1]))
+            with self._optional():
+                return Alt(tuple(self.sequence(option, flags) for option in av[1]))
         if op is sre.SUBPATTERN:
             index, add_flags, del_flags, body = av
-            return Group(self.sequence(body, (flags | add_flags) & ~del_flags), index)
+            group = Group(self.sequence(body, (flags | add_flags) & ~del_flags), index)
+            fixed = _fixed_string(group.body)
+            if index is not None and fixed and not self.optional_depth:
+                self.fixed_groups[index] = fixed
+            return group
         if op is sre.ATOMIC_GROUP:
             return Atomic(self.sequence(av, flags))
         if op in (sre.MAX_REPEAT, sre.MIN_REPEAT, sre.POSSESSIVE_REPEAT):
-            return self.repeat(op, av, flags)
+            with self._optional():
+                return self.repeat(op, av, flags)
         if op is sre.AT:
             return self.anchor(av, flags)
         if op in (sre.ASSERT, sre.ASSERT_NOT):
-            return self.lookaround(op, av, flags)
+            with self._optional():
+                return self.lookaround(op, av, flags)
         if op is sre.GROUPREF:
             self.unsupported.add(f"backreference \\{av}: what it matches depends on the input")
-            return Backref(av)
+            if av in self.fixed_groups:
+                # (a)\1(b+)+$ is reached only through "aa": spelled as the group's
+                # one string, the attack prefix gets past the backreference
+                text = "".join(char.charset.text for char in self.fixed_groups[av])
+                self.notes.add(f"\\{av} refers to a group that only ever matches {text!r}: "
+                               f"attacks are spelled with that text in its place")
+            return Backref(av, self.fixed_groups.get(av, ()))
         if op is sre.GROUPREF_EXISTS:
             group, yes, no = av
             self.unsupported.add(f"conditional (?({group})...): "
                                  f"which branch runs depends on the input")
-            no_branch = self.sequence(no, flags) if no else None
-            return Conditional(group, self.sequence(yes, flags), no_branch)
+            with self._optional():
+                no_branch = self.sequence(no, flags) if no else None
+                return Conditional(group, self.sequence(yes, flags), no_branch)
         self.unsupported.add(f"construct {op} is not analysed")
         return Assertion(UNKNOWN, str(op))
 
@@ -433,6 +462,17 @@ class _Converter:
                            "attack strings are then checked against them exactly")
             width = body.getwidth()[0]
         return Look(self.sequence(body, flags), direction == 1, op is sre.ASSERT_NOT, width)
+
+
+def _fixed_string(node) -> tuple:
+    """node's Chars if it matches exactly one string (each a single literal
+    character), else ()."""
+    parts = node.parts if isinstance(node, Seq) else (node,)
+    if parts and all(isinstance(part, Char) and len(part.charset.items) == 1
+                     and part.charset.items[0][0] == "char" and not part.charset.negated
+                     for part in parts):
+        return parts
+    return ()
 
 
 def gate_holds(gate: str, subject: str, index: int, ascii_only: bool) -> bool:
