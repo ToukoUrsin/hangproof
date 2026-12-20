@@ -32,6 +32,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from collections import Counter
@@ -62,7 +63,24 @@ SLOW_TESTS = (
     "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_hang_is_measured",   # 0.8 s
     "tests.test_cli.CommandLineUsageTest.test_wrong_calls",   # 1.2 s, argument errors only
     "tests.test_fix.TimeBoundTest",   # 3 tests, 2-11.6 s each: the fixer's deadlines
-    "tests.test_engine.JudgeRoundOneTest",   # times real hangs in-process, one ran past 100 s
+    "tests.test_engine.AttackShapeAndWorkLimitTest",   # times real hangs in-process, one ran past 100 s
+    # Measured 2026-12-20 on 2 vCPU, all over a second; without them the fast
+    # part runs in about 16 s instead of 109 s.
+    "tests.test_fix.SuggestTest.test_known_hangs_get_a_verified_fast_rewrite",   # 29.0 s
+    "tests.test_engine.LookaheadAndCycleChoiceTest.test_an_unreachable_cycle",   # 22.6 s
+    "tests.test_fix.SuggestTest.test_too_slow_an_original",   # 7.2 s
+    "tests.test_fix.FlagshipTest.test_cloudflare_2019",   # 4.9 s
+    "tests.test_engine.FiniteBlowupTest.test_russ_cox_pattern_is_proven",   # 4.3 s
+    "tests.test_diff.DiffCommandTest.test_the_diff_applies",   # 4.3 s
+    "tests.test_engine.BranchPriorityAndReachTest.test_a_later_branch",   # 4.1 s
+    "tests.test_engine.BranchPriorityAndReachTest.test_an_alternative_that_matches",   # 4.1 s
+    "tests.test_fix.CallShapeTest.test_an_anchored_collapse",   # 2.6 s
+    "tests.test_fix.FixedInputFixTest.test_a_finite_pump_gets_a_fix",   # 2.4 s
+    "tests.test_engine.LookaroundEvaluationTest.test_cloudflare_rewrite_keeps",   # 1.9 s
+    "tests.test_engine.BranchPriorityAndReachTest.test_an_atomic_loop_that_reads",   # 1.5 s
+    "tests.test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_loop_rereads",   # 1.5 s
+    "tests.test_fix.SuggestTest.test_a_tested_not_proven_rewrite",   # 1.4 s
+    "tests.test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_inside_an_atomic",   # 1.1 s
 )
 # Left out because they load the machine themselves to test that the answer
 # does not depend on load; with every copy of the suite running at once they
@@ -74,6 +92,7 @@ LOAD_SENSITIVE_TESTS = (
 # unmutated suite's time (with a floor for a slow start), and counts as killed.
 TIME_LIMIT_FACTOR = 3.0
 TIME_LIMIT_FLOOR_S = 30.0
+CHECKPOINT_EVERY = 10
 
 _FLIPPED = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
             ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn, ast.NotIn: ast.In,
@@ -349,9 +368,15 @@ class Baseline:
     seconds: float
 
 
-def run(mutants: list[Mutant], workers: int, test_ids: list[str]) -> tuple[list[Outcome], Baseline]:
+def run(mutants: list[Mutant], workers: int, test_ids: list[str],
+        checkpoint: Callable[[list, Baseline], None]) -> None:
     """Each mutant against the tests that pass unmutated, workers at a time,
-    each worker in its own copy of the checkout."""
+    each worker in its own copy of the checkout.
+
+    checkpoint(outcomes, baseline) gets the outcomes so far (None for a
+    mutant not yet run) every CHECKPOINT_EVERY mutants and at the end, so a
+    run stopped from outside still leaves its results behind.
+    """
     with tempfile.TemporaryDirectory(prefix="hangproof-mutants-") as scratch:
         free: queue.Queue = queue.Queue()
         for number in range(workers):
@@ -359,21 +384,26 @@ def run(mutants: list[Mutant], workers: int, test_ids: list[str]) -> tuple[list[
         baseline = _baseline(free, workers, test_ids)
         test_ids = [test for test in test_ids if not test.startswith(baseline.failing)]
         limit_s = max(TIME_LIMIT_FACTOR * baseline.seconds, TIME_LIMIT_FLOOR_S)
-        done = 0
+        outcomes: list[Outcome | None] = [None] * len(mutants)
+        finished = threading.Lock()
 
-        def one(mutant: Mutant) -> Outcome:
-            nonlocal done
+        def one(index: int) -> None:
             workspace = free.get()
             try:
-                return try_mutant(mutant, workspace, test_ids, limit_s)
+                outcome = try_mutant(mutants[index], workspace, test_ids, limit_s)
             finally:
                 free.put(workspace)
-                done += 1
-                if done % 10 == 0:
+            with finished:
+                outcomes[index] = outcome
+                done = sum(result is not None for result in outcomes)
+                # The last checkpoint, with every outcome, comes after the pool.
+                if done % CHECKPOINT_EVERY == 0 and done < len(mutants):
                     print(f"mutation: {done}/{len(mutants)}", file=sys.stderr, flush=True)
+                    checkpoint(outcomes, baseline)
 
         with ThreadPoolExecutor(workers) as pool:
-            return list(pool.map(one, mutants)), baseline
+            list(pool.map(one, range(len(mutants))))
+        checkpoint(outcomes, baseline)
 
 
 def _baseline(free: queue.Queue, workers: int, test_ids: list[str]) -> Baseline:
@@ -401,14 +431,15 @@ def _baseline(free: queue.Queue, workers: int, test_ids: list[str]) -> Baseline:
     return Baseline(failing, max(outcome.seconds for outcome in loaded))
 
 
-def summarise(mutants: list[Mutant], outcomes: list[Outcome], sites: Counter, test_ids: list[str],
+def summarise(mutants: list[Mutant], outcomes: list[Outcome | None], sites: Counter, test_ids: list[str],
               baseline: Baseline, arguments: dict, seconds: float) -> dict:
-    rows = list(zip(mutants, outcomes))
+    rows = [(mutant, outcome) for mutant, outcome in zip(mutants, outcomes) if outcome is not None]
     used = [test for test in test_ids if not test.startswith(baseline.failing)]
     return {
         "command": "python3 -m bench.mutation " + " ".join(f"--{k} {v}" for k, v in arguments.items()),
         "python": platform.python_version(),
         "seconds": round(seconds, 1),
+        "complete": len(rows) == len(mutants),
         "tests": {"modules": list(FAST_MODULES), "excluded_as_slow": list(SLOW_TESTS),
                   "excluded_as_load_sensitive": list(LOAD_SENSITIVE_TESTS),
                   "failing_unmutated": list(baseline.failing), "count": len(used),
@@ -449,12 +480,17 @@ def main(argv=None) -> int:
     start = time.perf_counter()
     mutants, sites = sample_mutants(args.mutants, args.seed)
     test_ids = fast_test_ids()
-    outcomes, baseline = run(mutants, args.workers, test_ids)
     arguments = {"mutants": args.mutants, "seed": args.seed, "workers": args.workers}
-    summary = summarise(mutants, outcomes, sites, test_ids, baseline, arguments,
-                        time.perf_counter() - start)
-    args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(json.dumps({key: summary[key] for key in ("mutants", "killed", "survived", "timeouts", "score")}))
+
+    def checkpoint(outcomes: list, baseline: Baseline) -> None:
+        summary = summarise(mutants, outcomes, sites, test_ids, baseline, arguments,
+                            time.perf_counter() - start)
+        args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if summary["complete"]:
+            print(json.dumps({key: summary[key] for key in ("mutants", "killed", "survived",
+                                                              "timeouts", "score")}))
+
+    run(mutants, args.workers, test_ids, checkpoint)
     return 0
 
 
