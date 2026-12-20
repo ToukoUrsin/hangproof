@@ -468,7 +468,10 @@ the same mutants. Timings differ between machines; the counts of findings should
 has a rule for: classes (\w \W \d \s . [^a] [a-c]), alternation, capturing, non-capturing and atomic
 groups, greedy, lazy and possessive quantifiers including {m,n}, anchors (^ $ \A \Z), \b and \B,
 lookaheads and fixed-width lookbehinds, plus the backreferences and conditionals hangproof must
-refuse. Each pattern gets random flags (none, IGNORECASE, MULTILINE, DOTALL, ASCII) and a random call
+refuse. Two shapes that judges found false SAFEs in are generated on purpose: word lists (a guard
+such as \b or (?<!\w), then (word separator) repeated, then a last word and a terminator, as in
+\b(\w+\s+)*\w+\.) and nested small bounded repeats (as in (a{1,5}){1,5}b). Each pattern gets
+random flags (none, IGNORECASE, MULTILINE, DOTALL, ASCII) and a random call
 mode. Every claim hangproof makes about it is then checked by something hangproof does not control:
 
 | claim | check | finding |
@@ -477,7 +480,7 @@ mode. Every claim hangproof makes about it is then checked by something hangproo
 | any verdict | the static analysis takes at most its 10 s time safety net plus 2 s | over_time_limit |
 | INVALID | re.compile itself rejects the pattern, and accepts every pattern not called INVALID | invalid_mismatch |
 | SAFE | CPython's own parse tree has no backreference or conditional | unanalysed_called_safe |
-| SAFE | 344 generic attacks (each of a b c A 0 space newline, and each ordered pair of letters, repeated to 20,000 characters after a head of "", a, b or c and before a killer of "", !, newline, a, b, c or 0), each in a killable interpreter; a run of 1 s or more is confirmed with bench.measure.time_call in a fresh interpreter (the faster of two runs, or one run killed at 2 s) | false_safe |
+| SAFE | 576 generic attacks (each of a b c A 0 space newline, each ordered pair of letters, and each word-and-separator unit "a " "a," "a-" "a:" "ab " "ab," "ab-" "ab:", repeated to 20,000 characters after a head of "", a, b or c and before a killer of "", !, newline, a, b, c or 0; plus a, 0, ab and "a " repeated to 100,000 characters, alone or before !, because nested bounded repeats such as (a{1,5}){1,5}b cost a large but fixed amount at every start and only pass 1 s on long inputs), each in a killable interpreter; a run of 1 s or more is confirmed with bench.measure.time_call in a fresh interpreter (the faster of two runs, or one run killed at 2 s) | false_safe |
 | SAFE | the slowest attack, if it takes 0.05 s or more, is timed at half its length (faster of two runs each); a ratio of 3 or more is quadratic-or-worse growth that has not reached 1 s yet | superlinear_safe |
 | a verified fix | rewrite and original compared on 50,000 fresh strings: every string over "ab" up to 10 characters, over "abc" up to 6 and over the 8-character alphabet up to 3; each pump's attack at 0-23 pumps with each killer; one or two random edits of walks of either pattern (hangproof.generate under a seed the fixer never uses); random strings. A different match, span or group span, or no answer from the rewrite within 0.5 s where the original answered, is a disagreement | false_fix_disagrees |
 | a verified fix | each of the first 3 pumps' attack at 20,000 characters (four times the length the fixer measured) on the rewrite; 1 s or more, confirmed as above | false_fix_slow |

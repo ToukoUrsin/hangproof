@@ -8,10 +8,11 @@ hangproof does not control:
   another hash seed, must call a pattern INVALID exactly when re.compile
   rejects it, and must never call SAFE a pattern with a backreference or a
   conditional, which it does not analyse.
-* SAFE. Generic attacks (a long run of each alphabet character and of each
-  pair of letters, after a few heads and before a few killers, about 20,000
-  characters each) are timed in a separate interpreter that is killed when a
-  run overruns. A run of 1 s or more, confirmed twice by bench.measure in a
+* SAFE. Generic attacks (a long run of each alphabet character, of each
+  pair of letters and of a word with its separator such as "a ", after a few
+  heads and before a few killers, about 20,000 characters each, plus a few
+  plain runs of 100,000) are timed in a separate interpreter that is killed
+  when a run overruns. A run of 1 s or more, confirmed twice by bench.measure in a
   fresh interpreter, is a FALSE SAFE. Short of that, if the slowest attack
   takes three times as long at 20,000 characters as at 10,000, the pattern
   is SUPERLINEAR: SAFE promises linear time, and that growth is quadratic.
@@ -67,17 +68,28 @@ MODES = ("search", "match", "fullmatch")
 LETTERS = "abc"
 # The letters, plus one character for each thing a generated class or flag
 # treats differently: 'A' for IGNORECASE, '0' for \d, ' ' for \s and \W,
-# '\n' for '.', '$' and MULTILINE, and '!', which no generated class names.
-ALPHABET = "abcA0 \n!"
+# '\n' for '.', '$' and MULTILINE, the separators and terminators of
+# delimited word lists (, - : .), and '!', which no generated class names.
+ALPHABET = "abcA0 \n,-:.!"
 # Each flag set with its weight; most real patterns carry no flags.
 FLAG_CHOICES = ((0, 12), (re.I, 2), (re.M, 2), (re.S, 1), (re.A, 1), (re.I | re.M, 1))
 
 ATTACK_CHARS = 20_000
 ATTACK_HEADS = ("", "a", "b", "c")
 # Every alphabet character but the killer '!', then every ordered pair of
-# distinct letters (overlapping alternatives such as (ab|a)* need a pair).
-ATTACK_UNITS = ("a", "b", "c", "A", "0", " ", "\n", "ab", "ac", "ba", "bc", "ca", "cb")
+# distinct letters (overlapping alternatives such as (ab|a)* need a pair),
+# then a word and its separator: a list like "a a a ...!" walks a pattern
+# such as \b(\w+\s+)*\w+\. one word at a time, at every word boundary.
+ATTACK_UNITS = ("a", "b", "c", "A", "0", " ", "\n", "ab", "ac", "ba", "bc", "ca", "cb",
+                "a ", "a,", "a-", "a:", "ab ", "ab,", "ab-", "ab:")
 ATTACK_KILLERS = ("", "!", "\n", "a", "b", "c", "0")
+# Nested bounded repeats such as (a{1,5}){1,5}b cost a large but fixed amount
+# at every start of re.search, so their time grows only linearly and takes
+# far more than 20,000 characters to reach a second: a few plain runs are
+# also tried at 100,000.
+LONG_ATTACK_CHARS = 100_000
+LONG_ATTACK_UNITS = ("a", "0", "ab", "a ")
+LONG_ATTACK_KILLERS = ("", "!")
 # A screening run is killed a little after the hang line, so that the runs
 # just over it still report a measured time.
 SCREEN_KILL_S = 1.5
@@ -154,6 +166,16 @@ class PatternGenerator:
 
     MAX_DEPTH = 3
     CLASSES = ("[ab]", "[bc]", "[^a]", "[a-c]", ".", r"\w", r"\W", r"\d", r"\s")
+    # Word lists: an optional guard, then (word separator) repeated, then a
+    # last word and a terminator, as in \b(\w+\s+)*\w+\. .
+    LIST_GUARDS = ("", r"\b", r"(?<!\w)", r"(?<![a-c])", "^")
+    LIST_WORDS = (r"\w+", r"[a-c]+", r"[ab]+", r"\w*", "a+")
+    LIST_SEPARATORS = (r"\s+", r"\s*", " ", ",", "-", ":", r"[ ,]+", r"\W+", r",\s*")
+    LIST_REPEATS = ("*", "+", "{1,3}")
+    LIST_TERMINATORS = (r"\.", ",", "-", ":", "!", "$", "")
+    # Nested small bounded repeats, as in (a{1,5}){1,5}b.
+    BOUNDED_BODIES = ("a", "[ab]", r"\w", r"\d", ".", "(?:ab)")
+    BOUNDED_FOLLOWERS = ("a", "b", "c", r"\.", ",", "!", "")
     ANCHORS = ("^", "$", r"\A", r"\Z", r"\b", r"\B")
     LOOKBEHINDS = ("(?<=a)", "(?<!b)")
     GROUP_OPENERS = ("(", "(?:", "(?>")
@@ -181,8 +203,9 @@ class PatternGenerator:
     def _item(self, depth: int) -> str:
         nests = depth < self.MAX_DEPTH
         kinds = ("literal", "class", "group", "lookahead", "lookbehind", "anchor",
-                 "backreference", "conditional")
-        weights = (8, 5, 6 if nests else 0, 1 if nests else 0, 1, 2, 1, 1 if nests else 0)
+                 "backreference", "conditional", "word list", "nested bounded")
+        weights = (8, 5, 6 if nests else 0, 1 if nests else 0, 1, 2, 1, 1 if nests else 0,
+                   2 if nests else 0, 2 if nests else 0)
         kind = self._rng.choices(kinds, weights=weights)[0]
         if kind == "literal":
             return self._quantified(self._rng.choice(LETTERS))
@@ -198,7 +221,32 @@ class PatternGenerator:
             return self._rng.choice(self.ANCHORS)
         if kind == "backreference":
             return self._backreference()
+        if kind == "word list":
+            return self._word_list()
+        if kind == "nested bounded":
+            return self._nested_bounded()
         return self._conditional(depth)
+
+    def _word_list(self) -> str:
+        word = self._rng.choice(self.LIST_WORDS)
+        repeated = self._capturing_or_not(word + self._rng.choice(self.LIST_SEPARATORS))
+        return (self._rng.choice(self.LIST_GUARDS) + repeated + self._rng.choice(self.LIST_REPEATS)
+                + word + self._rng.choice(self.LIST_TERMINATORS))
+
+    def _nested_bounded(self) -> str:
+        inner = self._rng.choice(self.BOUNDED_BODIES) + self._small_bounds()
+        return (self._capturing_or_not(inner) + self._small_bounds()
+                + self._rng.choice(self.BOUNDED_FOLLOWERS))
+
+    def _small_bounds(self) -> str:
+        low = self._rng.randint(0, 2)
+        return f"{{{low},{self._rng.randint(max(low, 2), 6)}}}"
+
+    def _capturing_or_not(self, body: str) -> str:
+        if self._rng.random() < 0.5:
+            self._closed_groups += 1
+            return f"({body})"
+        return f"(?:{body})"
 
     def _group(self, depth: int) -> str:
         opener = self._rng.choice(self.GROUP_OPENERS)
@@ -510,12 +558,21 @@ def hash_seed_fingerprint(case: Case) -> str:
 # --- promise 2: SAFE ----------------------------------------------------------
 
 def attack_shapes(chars: int = ATTACK_CHARS) -> list[tuple[str, str, int, str]]:
-    """head + unit * n + killer at about chars characters, for every combination."""
+    """head + unit * n + killer at about chars characters, for every
+    combination, then the few plain runs at LONG_ATTACK_CHARS (scaled with
+    chars, so a shorter screening stays proportionally shorter)."""
     shapes = []
     for head, unit, killer in itertools.product(ATTACK_HEADS, ATTACK_UNITS, ATTACK_KILLERS):
         if killer != unit:
-            shapes.append((head, unit, (chars - len(head) - len(killer)) // len(unit), killer))
+            shapes.append(_shape(head, unit, killer, chars))
+    long_chars = chars * LONG_ATTACK_CHARS // ATTACK_CHARS
+    for unit, killer in itertools.product(LONG_ATTACK_UNITS, LONG_ATTACK_KILLERS):
+        shapes.append(_shape("", unit, killer, long_chars))
     return shapes
+
+
+def _shape(head: str, unit: str, killer: str, chars: int) -> tuple[str, str, int, str]:
+    return (head, unit, (chars - len(head) - len(killer)) // len(unit), killer)
 
 
 @dataclass(frozen=True)
