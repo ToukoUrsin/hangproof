@@ -1526,6 +1526,36 @@ class GrowthWordingTest(unittest.TestCase):
         self.assertIn("too fast", describe_growth("exponential", [], 2))
 
 
+class RoundSevenProbeTest(EngineCase):
+    """QA's hostile probes after round 7 (H3, H4) and the empty-sweep note."""
+
+    def test_bounded_blow_up_under_search_is_proven_on_a_longer_input(self):
+        # H3: the fixed 24-character attack took 0.93 s, under the budget,
+        # while re.search on "a" * 100 ran past 60 s of CPU
+        pattern = r"([a-z]{1,10}){1,10}!"
+        pump = analyse(pattern).pumps[0]
+        self.assertGreater(len(pump.prefix), 100)
+        result = check(pattern, 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_a_counted_repeat_measured_linear_is_not_degree_2(self):
+        # H4: (?:a|b){1000}c costs about 0.4 s of CPU at 100,000 characters,
+        # doubling with the input: bounded work per start
+        from hangproof.api import BOUNDED_AND_LINEAR
+        result = check(r"(?:a|b){1000}c", 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.SAFE, result.notes)
+        self.assertTrue(any(note.startswith(BOUNDED_AND_LINEAR) for note in result.notes))
+
+    def test_a_literal_claims_no_sweep_it_did_not_run(self):
+        result = check("a" * 99_999, 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.SAFE)
+        self.assertFalse(any("measured sweep of 0" in note for note in result.notes), result.notes)
+
+    def test_an_empty_sweep_says_it_ran_nothing(self):
+        from hangproof.sweep import Sweep
+        self.assertNotIn("found no growth", Sweep(0).note)
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first

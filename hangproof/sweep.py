@@ -97,6 +97,9 @@ class Sweep:
 
     @property
     def note(self) -> str:
+        if self.pump is None and not self.attacks:
+            # never claim a measurement that ran nothing
+            return "no measured sweep ran (no generic attack was timed): this rests on the analysis"
         if self.pump is None:
             return f"a measured sweep of {self.attacks} attacks found no growth beyond linear"
         return FOUND_BY_SWEEP

@@ -436,6 +436,7 @@ class _PumpFinder:
                 candidates.append(Candidate(*found, word))
         candidates.sort(key=lambda candidate: (-len(candidate.loops), len(candidate.word)))
         confirmed: list[Confirmed] = []
+        chain_positions: dict[int, frozenset] = {}   # id of a confirmed chain -> its loops' positions
         for chain, holding, word in candidates:
             if sum(found.fails for found in confirmed) >= MAX_CONFIRMED_CHAINS:
                 break
@@ -455,29 +456,36 @@ class _PumpFinder:
                                          self._scoped(view, where), idle)
             if found is not None:
                 confirmed.append(found)
+                chain_positions[id(found)] = frozenset().union(*(loops[i] for i in chain))
         if confirmed:
             # an attack that makes the match fail beats a steeper one that may not
-            self._keep(view, max(confirmed, key=lambda found: (
+            best = max(confirmed, key=lambda found: (
                 found.fails, found.pump.degree,
                 round(self.attacks.committed_growth(view, found.position, found.pump)),
-                -len(found.pump.pump))))
+                -len(found.pump.pump)))
+            self._keep(view, best, chain_positions[id(best)])
 
-    def _keep(self, view: View, found: Confirmed) -> None:
+    def _keep(self, view: View, found: Confirmed, positions: frozenset | None = None) -> None:
         """Pumps whose attack makes the match fail are confirmed; the others
         are kept (never called safe) but ranked after them, with the ending
         most likely to keep the matcher busy."""
+        positions = positions or frozenset({found.position})
         if found.fails:
-            self.pumps.append(self._with_bound(found.position, found.pump))
+            self.pumps.append(self._with_bound(positions, found.pump))
         else:
             pump = self.attacks.slow_attack(view, found.position, found.pump)
-            self.unconfirmed.append(self._with_bound(found.position, pump))
+            self.unconfirmed.append(self._with_bound(positions, pump))
 
-    def _with_bound(self, position: int, pump: Pump) -> Pump:
+    def _with_bound(self, positions: frozenset, pump: Pump) -> Pump:
         """The pump with the repeat count after which it stops growing, when
-        every loop around its position is a counted repeat built as a loop:
-        (?:a|b|...|ab|cd|ef){1,16}x is too large to unroll 16 times, so its
-        pump looks exponential, but 16 repeats is all it can ever take."""
-        loops = self.automaton.positions[position].loops
+        every loop around its positions (a chain's: every position of its
+        loops) is a counted repeat built as a loop: (?:a|b|...|ab|cd|ef){1,16}x
+        is too large to unroll 16 times, so its pump looks exponential, but 16
+        repeats is all it can ever take. The search scan does not count: it
+        repeats bounded work at every start, which (?:a|b){1000}c shows is
+        linear (about 0.4 s of CPU at 100,000 characters, doubling with n)."""
+        loops = {loop for x in positions for loop in self.automaton.positions[x].loops
+                 if loop != SEARCH_SCAN}
         bounds = self.automaton.loop_bounds
         if not loops or any(loop not in bounds for loop in loops):
             return pump

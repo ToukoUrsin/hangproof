@@ -403,6 +403,14 @@ class AttackBuilder:
                 best = ch * needed
         if best is None:
             return self._per_character_blowup(view, length)
+        if self.automaton.search_scan is not None:
+            # Under re.search the starts multiply the fixed input's parses: a
+            # longer attack that still fails is the stronger one. On its 24
+            # fixed characters ([a-z]{1,10}){1,10}! took 0.93 s, under the
+            # budget, while "a" * 100 ran past 60 s of CPU (QA, round 7).
+            repeated = self._per_character_blowup(view, length, must_fail=True)
+            if repeated is not None:
+                return repeated
         where = "the pattern itself: no loop, but its parses multiply with its size"
         self.notes.add(f"{len(best)} characters already give the matcher over {FINITE_RUNS:,} "
                        f"ways to try: the work grows with the pattern, not with the input")
@@ -410,7 +418,8 @@ class AttackBuilder:
         # confirmed by the run count itself, whether or not the attack fails
         return Confirmed(Pump(FINITE, None, attack.prefix, "", attack.suffix, where), True, START)
 
-    def _per_character_blowup(self, view: View, window: int) -> Confirmed | None:
+    def _per_character_blowup(self, view: View, window: int,
+                              must_fail: bool = False) -> Confirmed | None:
         r"""A fixed number of parses retried at every character of the input.
 
         (a{1,5}){1,5}b has no loop, but on "a" * n each start splits the next
@@ -427,7 +436,9 @@ class AttackBuilder:
         behind \b only the first start works, so \b(a{1,5}){1,5}\b on
         "a" * n stays cheap and is not flagged. Units are single characters
         and the pairs of characters the automaton reads in a row, since
-        ((?:ab){0,5}){2,6} only blows up on "ab" * n."""
+        ((?:ab){0,5}){2,6} only blows up on "ab" * n. With must_fail, only an
+        attack with an ending that makes the match fail is returned (where a
+        short fixed attack exists, a long one that matches is no better)."""
         if view.scope != TOP_SCOPE:
             return None
         best = None
@@ -443,15 +454,21 @@ class AttackBuilder:
         if best is None:
             return None
         unit, per_char = best
-        length = min(MAX_SCAN_ATTACK_LENGTH, -(-SCAN_ATTACK_RUNS // per_char))
+        # the ending is chosen on a short stand-in: simulating the whole attack costs as much
+        sample = unit * (2 * -(-window // len(unit)))
+        attack = self._failing_attack(view, START, sample, "")
+        fails = attack is not None and attack.prefix == sample
+        if must_fail and not fails:
+            return None
+        ending = attack.suffix if fails else self._plain_ending()
+        # never shorter than the two windows measured: a start needs that many
+        # characters ahead of it to meet all its parses
+        length = min(MAX_SCAN_ATTACK_LENGTH,
+                     max(len(sample), -(-SCAN_ATTACK_RUNS // per_char)))
         self.notes.add(f"every character of {unit!r} * n makes the matcher retry about "
                        f"{per_char:,} ways: the work grows linearly with the input, but "
                        f"{per_char:,} times over ({length:,} characters give about "
                        f"{length * per_char:,} runs)")
-        # the ending is chosen on a short stand-in: simulating the whole attack costs as much
-        sample = unit * (2 * -(-window // len(unit)))
-        attack = self._failing_attack(view, START, sample, "")
-        ending = attack.suffix if attack and attack.prefix == sample else self._plain_ending()
         where = "every character of the input: no pump, but each retry has many parses"
         prefix = unit * -(-length // len(unit))
         return Confirmed(Pump(FINITE, None, prefix, "", ending, where), True, START)

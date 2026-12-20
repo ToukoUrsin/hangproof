@@ -115,7 +115,8 @@ def _measured(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bo
         # only SAFE when every construct was analysed.
         if analysis.unsupported:
             return replace(base, verdict=Verdict.UNSUPPORTED)
-        if not run_proof:
+        # Without a repeat or an alternation nothing can backtrack: no sweep to run.
+        if not run_proof or ambiguity.STRAIGHT_NOTE in analysis.notes:
             return base
         return _swept(base, pattern, flags, mode, find_fix, budget_s)
 
@@ -126,10 +127,18 @@ def _measured(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bo
     proof = None
     if run_proof:
         ranked, proof = _prove_steepest(pattern, flags, mode, ranked, budget_s)
-        if _stays_linear(proof) and _every_attack_matches(pattern, flags, mode, ranked):
+        harmless = _why_harmless(pattern, flags, mode, ranked, proof)
+        if harmless is not None:
             return _harmless_or_swept(base, pattern, flags, mode, ranked, proof, find_fix,
-                                      budget_s)
+                                      budget_s, harmless)
         if not proof.proven:
+            # The analysis' attacks did not pass the budget: the sweep's generic
+            # ones may, before the verdict settles on an unproven CAN_HANG.
+            found = sweep.sweep(pattern, flags, mode, budget_s)
+            notes.append(found.note)
+            if found.proof is not None and found.proof.proven:
+                return _with_fix(base, pattern, flags, mode, (found.pump, *ranked), found.proof,
+                                 notes, find_fix)
             notes.append(_unproven_note(budget_s))
     else:
         notes.append("proof not run: this is a static finding only")
@@ -139,6 +148,11 @@ def _measured(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bo
 # The verdict for a loop that is ambiguous on paper but harmless in the engine.
 NO_FAILING_ENDING = ("an ambiguous loop exists, but no input makes the match fail after it, "
                      "and measured runs stay linear up to 100,000 characters")
+# The same for loops that are counted repeats: their work at each start is
+# bounded by the count, so the whole stays linear, as measured.
+BOUNDED_AND_LINEAR = ("every ambiguous loop found is a counted repeat, so the work at each start "
+                      "is bounded by its count, and measured runs stay linear up to 100,000 "
+                      "characters")
 # Each reported attack is run at about this length to see whether the match succeeds:
 # long enough to go round the loop many times, short enough to stay cheap.
 MATCH_CHECK_CHARS = 1_000
@@ -149,9 +163,25 @@ MATCH_CHECK_CPU_S = 0.1
 MATCH_CHECK_WALL_S = 20.0
 
 
+def _why_harmless(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...],
+                  proof: Proof) -> str | None:
+    r"""Why the pumps cannot hang re, when the measurement agrees: the proof
+    stayed linear to the input cap, and every pump is bounded by a counted
+    repeat ((?:a|b){1000}c: about 0.4 s of CPU at 100,000 characters,
+    doubling with the input, which a degree-2 label contradicted) or every
+    attack matches (see _every_attack_matches). None if neither holds."""
+    if not _stays_linear(proof):
+        return None
+    if all(pump.bound is not None for pump in ranked):
+        return BOUNDED_AND_LINEAR
+    if _every_attack_matches(pattern, flags, mode, ranked):
+        return NO_FAILING_ENDING
+    return None
+
+
 def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
                        ranked: tuple[Pump, ...], proof: Proof, find_fix: bool,
-                       budget_s: float) -> Result:
+                       budget_s: float, harmless: str = NO_FAILING_ENDING) -> Result:
     r"""SAFE, without a fix, for pumps whose attacks all match and whose
     proof stayed linear, once the sweep's generic attacks agree; a hang the
     sweep proves is reported instead, and a mere suspicion keeps CAN_HANG.
@@ -162,7 +192,7 @@ def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
     """
     found = sweep.sweep(pattern, flags, mode, budget_s)
     if found.pump is None:
-        stays = f"{NO_FAILING_ENDING} ({_measured_at_cap(proof)})"
+        stays = f"{harmless} ({_measured_at_cap(proof)})"
         return replace(base, notes=(*base.notes, stays, found.note))
     notes = [*base.notes, found.note]
     if found.proof.proven:
