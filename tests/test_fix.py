@@ -522,10 +522,12 @@ class TimeBoundTest(unittest.TestCase):
         self.assertTrue(too_little_evidence or found.fix.counterexample is not None, found.fix.how)
 
     def test_whole_check_of_the_russ_cox_case_is_bounded(self):
-        # Measured on a 2-vCPU sandbox; the bound leaves room for a slow machine.
+        # The point is "bounded", not a speed: before the fix search had limits
+        # this check ran past 1,000 s. It takes about 10 s on a quiet 2-vCPU
+        # sandbox and 30 s under heavy load; 120 s leaves a slow laptop room.
         started = time.monotonic()
         result = check(RUSS_COX, 0, "fullmatch")
-        self.assertLess(time.monotonic() - started, 30.0)
+        self.assertLess(time.monotonic() - started, 120.0)
         self.assertIsNotNone(result.proof)
         says_what_fix_did = (result.fix is not None
                              or any("rewrite" in note for note in result.notes))
