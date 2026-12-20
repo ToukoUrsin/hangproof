@@ -19,7 +19,8 @@ CLOUDFLARE = ROOT / "docs" / "demo-cloudflare.txt"
 # (README sentence just before the block, file whose text the block holds)
 BLOCKS = (
     ("Real output (exit code 1 means a measured hang", NESTED),
-    ("Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt).", CLOUDFLARE),
+    # A prefix: the link target differs between README.md and docs/RESULTS.md.
+    ("Real output, also in [docs/demo-cloudflare.txt]", CLOUDFLARE),
 )
 
 PROSE_FRAGMENTS = (
