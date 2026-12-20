@@ -190,6 +190,9 @@ class RunAlternativeTest(unittest.TestCase):
         self.assertEqual(rewritten(possessive_rewrite, r"<!\[CDATA\[([^\]]+|\][^\]]|\]\][^>])*\]\]>"),
                          r"<!\[CDATA\[((?:[^\]]++|\][^\]]|\]\][^>]))*\]\]>")
 
+    def test_a_run_after_one_character_of_its_class_counts_too(self):
+        self.assertEqual(rewritten(possessive_rewrite, r"(?:b|a[ a]*)*?>"), r"(?:b|a[\ a]*+)*?>")
+
     def test_a_run_another_alternative_or_the_follower_can_start_in_stays_greedy(self):
         self.assertIsNone(rewritten(possessive_rewrite, r"(a+|ab)*b"))
         self.assertIsNone(rewritten(possessive_rewrite, r"(a+|b)*a"))

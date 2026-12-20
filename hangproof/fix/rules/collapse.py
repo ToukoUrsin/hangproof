@@ -70,7 +70,7 @@ class _Collapser:
         r"""X{a,} (M? X{b,})? R -> X{a,} (M X{b,})? R for one character class
         X, b >= 1, M never empty and unable to start with an X, and R never
         empty, its first characters known and none of them an X. The group
-        may hold a capture. (^[0-9]+(.?[0-9]+)?$ is the classic case.)
+        may hold a capture. (^[0-9]+(\.?[0-9]+)?$ is the classic case.)
 
         Exact. M can only match where the run of X ends. The first repeat
         is tried from the run's end down; at the run's end the group's M is

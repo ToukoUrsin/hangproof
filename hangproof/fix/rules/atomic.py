@@ -79,7 +79,7 @@ def _one_way_to_go_on(sets: FirstSets, tree: Tree, location: tuple, body) -> boo
     (a >= 1, greedy, unbounded) and, before or after it, one part T that is
     one character class S or a greedy or possessive repeat of one, with S and C disjoint,
     and no character of C or S can start what follows the loop (a final $
-    excepted, see _follow_at). (w+s?)* and (s*w+)* are the classic cases.
+    excepted, see _follow_at). (\w+\s?)* and (\s*\w+)* are the classic cases.
 
     Proof. The atomic group keeps the first end e1 of a round and drops its
     other ends. Both forms try everything that goes on from e1 first, in the

@@ -133,8 +133,8 @@ def _short_rounds(body) -> list | None:
     more round (it has no upper bound, and a round more only helps a lower
     one), and everything from i matches as before. A start right after a
     round is therefore never the leftmost, which is what re.search reports.
-    ((w+s?)*; under re.search on "a " * n: each word would start a scan
-    to the end; the guards (?<!w)(?<!ws) start it once.)
+    ((\w+\s?)*; under re.search on "a " * n: each word would start a scan
+    to the end; the guards (?<!\w)(?<!\w\s) start it once.)
     """
     while len(body) == 1 and body[0][0] is C.SUBPATTERN and not body[0][1][1] and not body[0][1][2]:
         body = body[0][1][3]

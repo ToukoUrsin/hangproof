@@ -177,20 +177,22 @@ class _PossessiveWriter:
         return True
 
     def _possessive_run_alternatives(self, body, flags: int, follow: frozenset) -> list:
-        r"""The body of a greedy loop (B1|...|X{a,}|...|Bk)*, with each
-        alternative that is a run X{a,} of one class (a >= 1) made
-        possessive when no other alternative, and nothing after the loop,
-        can start with an X. ([^]]+|][^]]|]][^>])* is the classic case.
+        r"""The body of a loop (B1|...|A|...|Bk)* (greedy or lazy), with the
+        run X{a,} of each alternative A made possessive when A is that run
+        alone (a >= 1) or one character class P inside X followed by it (any
+        a), and no other alternative, and nothing after the loop, can start
+        with an X. ([^\]]+|\][^\]]|\]\][^>])* and (?:"[^"]*"|\s[^<'">/]*)*? are the
+        classic cases.
 
-        Exact. A round of X{a,} that stops inside a run of X leaves an X
-        next, where no other alternative and nothing after the loop can
-        start: only another round of X{a,} goes on, and every way on
-        reaches the run's end inside such a round, in the same state as the
-        longer round that greedy tried first (a split only uses up rounds,
-        so an upper bound leaves it no more ways on). So no match uses a
-        round that stops inside a run, and the possessive form only drops
-        those rounds. A group around the body holds the last round, a whole
-        run in every match, in both forms.
+        Exact. A round of A that stops inside a run of X leaves an X next,
+        where no other alternative and nothing after the loop can start:
+        only another round of A goes on (when that X is also a P), and every
+        way on reaches the run's end inside such a round, in the same state
+        as the longer round tried first (greedily within the round; a split
+        only uses up rounds, so an upper bound leaves it no more ways on).
+        So no match uses a round that stops inside a run, and the possessive
+        form only drops those rounds. A group around the body holds the last
+        round, which in every match runs to the run's end, in both forms.
         """
         group = body[0] if len(body) == 1 and body[0][0] is C.SUBPATTERN else None
         if group is not None and (group[1][1] or group[1][2]):
@@ -206,23 +208,37 @@ class _PossessiveWriter:
         for index, alternative in enumerate(alternatives):
             others = frozenset().union(follow, *(first for other, (first, _) in enumerate(firsts)
                                                  if other != index))
-            if _is_run_of_one_class(alternative) and not (
-                    self._sets.chars(*alternative[0][1][2][0], flags) & others):
-                possessive = (C.POSSESSIVE_REPEAT, alternative[0][1])
-                self.steps.append(FixStep("possessive", write_node(*alternative[0], self._names),
+            run = self._run_alternative(alternative, flags)
+            if run is not None and not self._sets.chars(*run[1][2][0], flags) & others:
+                possessive = (C.POSSESSIVE_REPEAT, run[1])
+                self.steps.append(FixStep("possessive", write_node(*run, self._names),
                                           write_node(*possessive, self._names),
                                           "only another round of the same run could go on "
                                           "inside it"))
-                alternative = [possessive]
+                alternative = alternative[:-1] + [possessive]
             rebuilt.append(alternative)
         branch = [(C.BRANCH, (None, rebuilt))]
         return [(C.SUBPATTERN, (*group[1][:3], branch))] if group else branch
+
+    def _run_alternative(self, alternative, flags: int):
+        """The run X{a,} of an alternative that is [X{a,}] or [P, X{a,}] with
+        P one character class inside X; None for any other alternative."""
+        op, av = alternative[-1]
+        if op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or not is_single_character(av[2]):
+            return None
+        run = alternative[-1]
+        if len(alternative) == 1:
+            return run if av[0] >= 1 else None   # a round of X* alone could be empty
+        if len(alternative) == 2 and alternative[0][0] in SINGLE_CHARACTER_OPS and \
+                self._sets.chars(*alternative[0], flags) <= self._sets.chars(*run[1][2][0], flags):
+            return run
+        return None
 
     def _node(self, op, av, flags: int, follow: frozenset | None, to_end: list | None):
         """The node with eligible repeats inside it made possessive."""
         if op in REPEATS:
             low, high, body = av
-            if op is C.MAX_REPEAT and follow is not None:
+            if op in (C.MAX_REPEAT, C.MIN_REPEAT) and follow is not None:
                 body = self._possessive_run_alternatives(body, flags, follow)
             body_first, _ = self._sets.sequence(body, flags)
             # A round of the body is followed by another round or by what follows the repeat.
