@@ -522,20 +522,27 @@ mutant is hangproof with one deliberate change made on its syntax tree: a compar
 an if/while condition negated or a not removed, a return value replaced by None, or a statement inside
 a function replaced by pass. The sample is drawn uniformly from every possible mutant in
 hangproof/*.py and hangproof/fix/**/*.py. Each mutant runs in its own copy of the checkout (the
-source files of the checkout are never written) against the fast tests: tests/test_model,
-test_engine, test_fix, test_prove, test_scan, test_diff and test_cli, minus the slow tests listed in
-bench/mutation.py (each spends a second or more timing a real hang or waiting out a deadline). A
-mutant is killed when any test fails or the run passes three times the unmutated run's time.
+source files of the checkout are never written) against the quick tier (`python3 -m unittest
+tests.quick`: the whole suite minus the slow tests listed in tests/quick.py, each of which spends a
+second or more timing a real hang or waiting out a deadline). A mutant is killed when any test fails
+or the run passes three times the unmutated run's time.
 
 Before any mutant runs, the unmutated copies run the same tests twice: once alone, so that a test
 already failing on the current code is left out and listed (tests.failing_unmutated) instead of
 killing every mutant, and once in every copy at the same time, so that a test that only fails under
-load stops the run instead of killing mutants by noise. Bytecode caching is off, because a mutant of
+load is left out and listed too (tests.unstable_under_load) instead of killing mutants by noise; if
+the loaded run still fails after three such rounds, no mutant runs at all. Bytecode caching is off, because a mutant of
 the same size written in the same second would otherwise run as the cached original.
 
-A surviving mutant is either a bug the fast tests would miss or an equivalent change (moving a
-limit such as MAX_LINK_CANDIDATES from 8 to 9 changes no answer on any test input). bench/mutation.json
-lists every survivor with its file, line, change and the original line, so a reader can tell which.
+A surviving mutant is either a bug the fast tests would miss or an equivalent change, one no input
+can tell from the original. The equivalent ones are listed in bench/mutation.py's EQUIVALENT table,
+each with its argument (for example, `items[0]` changed to `items[-1]` right after a check that
+the list has one item); mutation.json reports them apart ("equivalent", with the reason) and gives
+score_without_equivalent beside the raw score. A test checks that every entry of the table still
+matches a mutant of its line. A changed limit, such as MAX_LINK_CANDIDATES from 8 to 9, is not
+equivalent (some pattern could need the ninth candidate) and stays a survivor. mutation.json lists
+every survivor with its file, line, change and the original line, and tests/test_mutation_gaps.py
+holds a test for each survivor of earlier samples that pointed at untested behaviour.
 
 **Reading the committed files.** bench/fuzz.json gives, for the committed run, the number of
 patterns, the verdicts they got, every finding kind with its count (0 is the expected value of each),
