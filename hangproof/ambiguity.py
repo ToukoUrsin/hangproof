@@ -1,10 +1,15 @@
-"""Find pumps: strings whose repetition makes CPython's backtracking matcher do
+r"""Find pumps: strings whose repetition makes CPython's backtracking matcher do
 exponential or polynomial work, with a prefix that reaches them and a suffix
 that makes the match fail, so that the matcher has to try every parse.
+See docs/DESIGN.md, "views.py and ambiguity.py: finding pumps (EDA and IDA)".
 
 Method: Weideman, van der Merwe, Berglund and Watson, "Analyzing matching time
 behavior of backtracking regular expression matchers by using ambiguity of
-NFA" (CIAA 2016), applied to the automaton of nfa.py:
+NFA" (CIAA 2016), applied to the automaton of nfa.py. Its two criteria are
+the classical ones for the degree of ambiguity of an automaton (Weber and
+Seidl, "On the degree of ambiguity of finite automata", TCS 88, 1991;
+Allauzen, Mohri and Rastogi, "General algorithms for testing the ambiguity
+of finite automata", DLT 2008):
 
 * EDA, exponential: in the product of the automaton with itself, a pair (q, q)
   lies on one cycle with a pair (p, r), p != r, or the cycle takes an edge
@@ -14,15 +19,25 @@ NFA" (CIAA 2016), applied to the automaton of nfa.py:
   from Ci to Ci+1 and loops in Ci+1 (a path in the triple product). w * n can
   be split between the k loops in ~n^(k-1) ways, each tried at cost ~n.
 
+Algorithm, in plain words: explore the pair product from the start, group
+it into strongly connected components (Tarjan, graphs.py) and look in each
+for a cycle through the diagonal and off it (EDA); then find the loops of the
+automaton, link loops by a word read in the triple product, and take the
+longest chain of links a single word holds (IDA). Each candidate is handed to
+attacks.py to be spelled and checked. With no pump, a fixed input with too
+many parses is looked for (FINITE). When the exact automaton is too large
+for the work limit, counted repeats are analysed again as loops (the coarse
+try), and a pattern with no loop but the search scan skips both searches.
+
 Dead ends follow the matcher: re.match and re.search stop at the first
-success, so a pump may not cycle through a position where the match may end
-(the spike's finding 3): there, the next failure backtracks into ending.
-Paths may cross such positions on the way to a pump, though, since the
-matcher tries its other options first (a(?:a+a+b|) explores a+a+b before the
-empty branch). re.fullmatch succeeds only at the end of the string. re.search
-also tries every start position, which the automaton models as a scan loop in
-front of the pattern; a loop in an atomic group or lookahead that reads the
-rest of a run costs n at each start too, even when its body then succeeds.
+success, so a pump may not cycle through a position where the match may end:
+there, the next failure backtracks into ending. Paths may cross such
+positions on the way to a pump, though, since the matcher tries its other
+options first (a(?:a+a+b|) explores a+a+b before the empty branch).
+re.fullmatch succeeds only at the end of the string. re.search also tries
+every start position, which the automaton models as a scan loop in front of
+the pattern; a loop in an atomic group or lookahead that reads the rest of a
+run costs n at each start too, even when its body then succeeds.
 
 The search for exponential pumps gets half of the work limit, so that a
 pattern whose pair product is huge (a*a*...a* x 300) still gets its

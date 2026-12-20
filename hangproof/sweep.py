@@ -1,4 +1,5 @@
 """A measured safety net for a SAFE verdict: generic attacks, timed in CPython's re.
+See docs/DESIGN.md, "sweep.py: a measured check before SAFE".
 
 The analysis can miss a pump (every static method has blind spots), and a
 SAFE verdict is otherwise never measured. Before SAFE stands, this module
@@ -12,9 +13,13 @@ start with goes before a run of another character or of a pair.
 Every attack is first timed on short texts (up to EARLY_CHARS); longer
 texts, up to the README's 100,000 characters, only for the attacks whose
 curve so far is not clearly cheap, steepest first, so the screening stays
-within a few seconds. An attack that turns heavy (a string costing
-SCREEN_CPU_S of CPU) or grows at least x3 per doubling twice in a row is
-handed to the prover; a measured run past the budget makes it a proven hang.
+within a few seconds of CPU (a CpuAllowance, so a busy machine runs the same
+attacks). An attack that turns heavy (a string costing SCREEN_CPU_S of CPU)
+or grows at least x3 per doubling twice in a row is handed to the prover; a
+measured run past the budget makes it a proven hang. It also runs before an
+unproven finding settles on CAN_HANG. The procedure is the project's own; it
+is a dynamic check that complements the static analysis, with no outside
+reference.
 """
 from __future__ import annotations
 

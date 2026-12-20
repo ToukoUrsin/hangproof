@@ -1,9 +1,18 @@
 """The budget every stage of the analysis spends from.
+See docs/DESIGN.md, "budget.py: work units and the safety net".
+
+What it computes: whether the analysis may go on. The inner loops report the
+work they do in units (an edge looked at, a product state built, a character
+simulated); past the work limit the analysis stops with BudgetExceeded and
+the pattern is reported as not fully analysed, never as safe. A stage can be
+given a portion of what is left (the EDA search gets half).
 
 The key decision: the limit counts units of work, not seconds, so that a
 pattern gets the same verdict on any machine; a cap in seconds of CPU remains
 only as a safety net, reported apart because it is the one machine-dependent
-stop.
+stop. CPU, not wall time, so that a busy machine does not stop an analysis
+early; the wall clock backs it up, WALL_BACKSTOP_FACTOR times longer. This is
+the project's own design, with no outside reference.
 """
 from __future__ import annotations
 

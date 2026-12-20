@@ -1,4 +1,5 @@
 r"""Turn a pump found in the products into an attack, and check that it grows.
+See docs/DESIGN.md, "attacks.py: spelling and checking a pump".
 
 The products of views.py assume every assertion passes and spell nothing.
 This module makes the claim concrete and checks it on strings:
@@ -16,9 +17,25 @@ This module makes the claim concrete and checks it on strings:
   hang it and is dropped: that is what keeps assertions from causing false
   alarms without ever hiding a real hang.
 
-The key decision is that dropping is decided only by that over-counting
-check; everything that is not an upper bound (choosing a spelling, an ending
-or the stronger of two chains) only ranks pumps that have already passed it.
+Algorithm, in plain words: prefixes are a breadth-first search over (position,
+last characters read) from the start; the leads in front of a pump and the
+endings after it are breadth-first searches that keep one string per state
+the matcher can be left in; a match is simulated as a set of positions read
+character by character; runs are counted by dynamic programming over the
+automaton (the number of paths ending at each position after each
+character). Growth is the log2 of the run count's ratio when the pumps
+double (32 to 64), looked at again at 128 pumps before a pump is dropped, so
+that a large fixed cost at one start cannot hide a quadratic. With no pump,
+the same counting finds a fixed input with over FINITE_RUNS runs (Russ Cox's
+a?^n a^n), or a fixed number of runs repeated at every character under
+re.search (nested bounded repeats).
+
+The attack shape prefix + pump * n + suffix is the one of Weideman et al.
+(CIAA 2016, see ambiguity.py); the run counting and the growth check are this
+project's. The key decision is that dropping is decided only by that
+over-counting check; everything that is not an upper bound (choosing a
+spelling, an ending or the stronger of two chains) only ranks pumps that
+have already passed it.
 """
 from __future__ import annotations
 

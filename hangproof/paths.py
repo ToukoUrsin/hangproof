@@ -1,5 +1,10 @@
 """The empty paths between two positions of the automaton: parse counts and gates.
 
+What it computes: for two positions of the automaton of nfa.py, every way
+the matcher can get from one to the other without consuming a character,
+summarised as a set of (assertions crossed, number of parses). See
+docs/DESIGN.md, "nfa.py and paths.py: the automaton".
+
 Between consuming one character and the next, the matcher can take several
 paths that consume nothing: through empty alternatives, skipped optionals and
 zero-width assertions. Two facts about them decide backtracking, and Paths
@@ -10,6 +15,14 @@ keeps both:
   turned it into (a(?:|))*: the two parses then live only in empty paths;
 * which assertions each parse crosses (its gates), so that a simulation on a
   concrete string can evaluate them exactly instead of assuming they pass.
+
+Algorithm, in plain words: paths in sequence multiply their counts and join
+their gates (then); paths side by side add their counts (plus); both cap at
+2, and past MAX_GATE_SETS sets of gates the rest fold into one unknown gate
+that simulation lets pass, an over-approximation. This is the project's own
+bookkeeping on top of the Glushkov construction; the idea that a position
+automaton must keep edge multiplicities to show ambiguity is standard in the
+ambiguity literature cited in ambiguity.py.
 """
 from __future__ import annotations
 

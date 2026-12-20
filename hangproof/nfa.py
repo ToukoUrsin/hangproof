@@ -1,9 +1,22 @@
-"""Glushkov automaton of a parsed pattern, with the facts backtracking depends on.
+r"""Glushkov automaton of a parsed pattern, with the facts backtracking depends on.
 
-A Glushkov automaton has one state per character position of the pattern and
-no empty moves, so a run of the automaton is a path the backtracking matcher
-can walk, one character at a time. Three additions keep it faithful to
-CPython's matcher:
+What it computes: from the node tree of syntax.py, an automaton with one
+state per character position of the pattern (plus a start state, and under
+re.search a scan state that loops on any character in front of the pattern).
+See docs/DESIGN.md, "nfa.py and paths.py: the automaton".
+
+Algorithm, in plain words: the Glushkov (position) construction, built bottom
+up over the tree. Every sub-pattern gets its first positions, its last
+positions and whether it can match empty; a sequence links the last
+positions of one part to the first positions of the next, a loop links its
+own last positions back to its first ones. A position automaton has no empty
+moves, so a run of it is a path the backtracking matcher can walk, one
+character at a time. Counted repeats x{m,n} are unrolled into copies up to
+REPEAT_EXPANSION_LIMIT and otherwise become a loop with their bound
+recorded; an alternation of plain words becomes a prefix tree whose common
+endings are shared too.
+
+Three additions keep it faithful to CPython's matcher:
 
 * Parse counts. An edge remembers how many distinct parses lead from one
   position to the next without consuming a character (capped at 2: we only
@@ -18,8 +31,12 @@ CPython's matcher:
   possessive repeats and lookarounds it lies in, because the matcher never
   re-enters those to try another parse once they have succeeded.
 
-The empty paths with their counts and gates are paths.Paths; the characters
-the automaton reads are the samples of alphabet.py.
+References: V. M. Glushkov, "The abstract theory of automata", Russian
+Mathematical Surveys 16 (1961), and G. Berry and R. Sethi, "From regular
+expressions to deterministic automata", TCS 48 (1986), for the construction.
+The parse counts, gates and scopes are this project's additions. The empty
+paths with their counts and gates are paths.Paths; the characters the
+automaton reads are the samples of alphabet.py.
 """
 from __future__ import annotations
 

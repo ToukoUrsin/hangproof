@@ -1,10 +1,28 @@
-"""Prove a hang: time CPython's own re on a growing attack string.
+r"""Prove a hang: time CPython's own re on a growing attack string.
+See docs/DESIGN.md, "prove.py: measuring the hang".
 
 A static finding says a pattern *can* backtrack badly; this module turns it
 into a measurement. Each timing runs the real re call in a separate Python
 process, because a runaway match spins inside C code holding the GIL and
 cannot be interrupted from the process that started it: the only reliable
 way to stop it is to kill the process.
+
+Algorithm, in plain words: time pump.attack(n) for growing n (one pump at a
+time for an exponential pump, then an eighth of n; doubling for a polynomial
+one) until a run takes longer than the budget, up to CAP_CHARS characters.
+A run far past the budget is bisected down to one between the budget and
+OVERSHOOT_FACTOR times it, so the headline is a measured time, not a lower
+bound. A fixed (FINITE) attack is timed as it is. Every time is the CPU time
+of the re call in the child (a kernel CPU timer stops it at its limit), so a
+busy machine neither inflates a time nor changes a verdict; CpuAllowance
+counts the CPU a whole proof may spend. The growth is a least-squares fit:
+log(time) against length for an exponential pump (a factor per pump),
+log(time) against log(length) for a polynomial one (the degree), on runs of
+at least FIT_FLOOR_S, with runs added between lengths when there are too few.
+
+The definition of a hang (a measured run past the budget, by default 1 s on
+at most 100,000 characters) is the README's; there is no outside reference
+for the procedure.
 """
 from __future__ import annotations
 
