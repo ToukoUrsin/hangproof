@@ -102,12 +102,14 @@ SLOW = frozenset((
     "test_fix.MachineIndependenceTest.test_the_work_limit_stops_at_the_same_point_each_time",  # 2.1 s
     "test_fix.StillHangingRewriteTest.test_a_guard_and_a_proven_atomic_group_end_the_hang_together",  # 12 s
     "test_fix.StillHangingRewriteTest.test_a_rewrite_that_still_hangs_is_only_a_labelled_partial",  # 31 s
+    "test_fix.SuggestTest.test_a_pattern_that_blows_up_on_its_own_test_strings_is_verified_on_cut_ones",  # 17 s
     "test_fix.SuggestTest.test_a_tested_not_proven_rewrite_needs_three_times_the_evidence",  # 6.1 s
     "test_fix.SuggestTest.test_an_html_comment_scan_is_exact_but_still_a_partial",  # 13 s
+    "test_fix.SuggestTest.test_an_original_too_slow_on_its_long_test_strings_is_compared_on_cut_ones",  # 11 s
     "test_fix.SuggestTest.test_judge_round_7_hangs_get_exact_verified_fixes",  # 14 s
     "test_fix.SuggestTest.test_known_hangs_get_a_verified_fast_rewrite",  # 114 s
     "test_fix.SuggestTest.test_meaning_changing_rewrite_is_never_called_verified",  # 3.0 s
-    "test_fix.SuggestTest.test_too_slow_an_original_leaves_a_rewrite_unverified",  # 14 s
+    "test_fix.SuggestTest.test_the_evidence_is_worded_once_for_every_surface",  # 15 s
     "test_fix.SweptResidualTest.test_a_slow_rewrite_is_not_called_safe",  # 1.2 s
     "test_fix.SweptResidualTest.test_the_sweep_alone_finds_it_where_the_analysis_does_not",  # 1.9 s
     "test_fix.TimeBoundTest.test_fix_search_ends_at_its_deadline_and_says_so",  # 2.7 s
@@ -145,6 +147,7 @@ SLOW = frozenset((
     "test_web.DemoServerTest.test_a_measurement_past_its_limit_answers_with_the_static_verdict_marked_unfinished",  # 2.7 s
     "test_web.DemoServerTest.test_a_safe_pattern_is_answered_with_a_full_result",  # 1.0 s
     "test_web.DemoServerTest.test_flags_reach_the_check",  # 6.0 s
+    "test_web.DemoServerTest.test_only_the_check_counts_against_the_rate_limit_not_its_fix_follow_up",  # 12 s
     "test_web.DemoServerTest.test_the_fix_request_reuses_the_measured_verdict",  # 17 s
     "test_web.DemoServerTest.test_with_nothing_remembered_the_fix_request_proves_as_before",  # 17 s
     "test_web.DemoServerTest.test_without_the_fix_search_no_fix_is_returned",  # 3.9 s
