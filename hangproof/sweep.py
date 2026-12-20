@@ -27,6 +27,8 @@ from .sre_tree import (SINGLE_CHARACTER_OPS, accepts, children, parse_tree, samp
                        scoped_flags)
 
 SWEEP_DEADLINE_S = 2.0
+# One screening budget shared by the sweeps of several call modes.
+SHARED_SWEEP_DEADLINE_S = 4.0
 FIRST_CHARS = 64
 MAX_CHARS = 50_000
 # A string of at most MAX_CHARS that costs this much CPU is heavy backtracking.
@@ -45,6 +47,10 @@ KILLERS = ("", "!", "\n")
 MAX_ATTACKS = 120
 PROOF_DEADLINE_S = 20.0
 FOUND_BY_SWEEP = "found by the measured sweep, not by the analysis"
+# How a report names a proven hang whose time grows only linearly (a pump of
+# kind POLYNOMIAL with degree 1, which only the sweep produces): it is not
+# backtracking blow-up but one large, fixed cost paid again at every start.
+LINEAR_BUT_SLOW = "linear but slow: a large fixed cost at every start (re.search tries every start)"
 
 
 @dataclass(frozen=True)

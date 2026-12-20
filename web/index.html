@@ -220,7 +220,9 @@ function setSub(r) {
       ? "A fixed input: the work grows with the size of the pattern, not the input."
       : r.pumps[0].kind === "exponential"
       ? "Time grows " + r.proof.growth.replace(/^x/, "×").replace(" chars", " characters") + " (exponential backtracking)."
-      : "Time grows like n^" + r.pumps[0].degree + " (polynomial backtracking; measured " + r.proof.growth.replace("~", "") + ").";
+      : r.pumps[0].degree === 1
+        ? "Linear but slow: a large fixed cost at every start (re.search tries every start); measured " + r.proof.growth.replace("~", "") + "."
+        : "Time grows like n^" + r.pumps[0].degree + " (polynomial backtracking; measured " + r.proof.growth.replace("~", "") + ").";
     sub.append(growth + " The culprit: ");
     const code = document.createElement("code");
     code.className = "where";

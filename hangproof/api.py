@@ -114,10 +114,10 @@ def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
 
 
 def _swept(base: Result, pattern: str, flags: int, mode: str, find_fix: bool,
-           budget_s: float) -> Result:
+           budget_s: float, deadline_s: float = sweep.SWEEP_DEADLINE_S) -> Result:
     """A SAFE verdict measured before it stands: the generic attacks of the
     sweep, and the steepest one that grows, proved and reported as such."""
-    found = sweep.sweep(pattern, flags, mode, budget_s)
+    found = sweep.sweep(pattern, flags, mode, budget_s, deadline_s)
     notes = [*base.notes, found.note]
     if found.pump is None:
         return replace(base, notes=tuple(notes))
@@ -161,9 +161,27 @@ def check_worst(pattern: str, flags: int, modes: Iterable[str], prove: bool = Tr
     static = [check(pattern, flags, mode, prove=False, fix=False, budget_s=budget_s)
               for mode in modes]
     worst = max(static, key=_danger)
+    if prove and all(result.verdict is Verdict.SAFE for result in static):
+        return _worst_swept(pattern, flags, static, fix, budget_s)
     if worst.verdict is not Verdict.CAN_HANG or not (prove or fix):
         return worst
     return check(pattern, flags, worst.mode, prove, fix, budget_s)
+
+
+def _worst_swept(pattern: str, flags: int, static: list[Result], find_fix: bool,
+                 budget_s: float) -> Result:
+    """Every mode SAFE on paper: sweep each, search first (it tries every start,
+    so it is where a missed pump most often shows), within one shared
+    screening budget, and return the most dangerous result."""
+    ordered = sorted(static, key=lambda result: result.mode != "search")
+    give_up_at = time.monotonic() + sweep.SHARED_SWEEP_DEADLINE_S
+    swept = []
+    for result in ordered:
+        remaining = give_up_at - time.monotonic()
+        if remaining <= 0:
+            break
+        swept.append(_swept(result, pattern, flags, result.mode, find_fix, budget_s, remaining))
+    return max(swept, key=_danger) if swept else ordered[0]
 
 
 def validate_arguments(pattern: str, mode: str, budget_s: float) -> None:
@@ -230,8 +248,9 @@ def _prove_steepest(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...
 
 
 def _danger(result: Result) -> tuple[int, float]:
-    """Sort key: which of several static results deserves the user's attention most."""
-    order = (Verdict.SAFE, Verdict.INVALID, Verdict.UNSUPPORTED, Verdict.CAN_HANG)
+    """Sort key: which of several results deserves the user's attention most."""
+    order = (Verdict.SAFE, Verdict.INVALID, Verdict.UNSUPPORTED, Verdict.CAN_HANG,
+             Verdict.HANGS_PROVEN)
     if not result.pumps:
         return order.index(result.verdict), 0.0
     steepest = result.pumps[0]

@@ -8,7 +8,7 @@ import time
 import unittest
 
 from hangproof import sweep
-from hangproof.api import check
+from hangproof.api import check, check_worst
 from hangproof.model import EXPONENTIAL, POLYNOMIAL, Verdict
 from hangproof.sweep import _pump_of, _Screened
 
@@ -46,6 +46,33 @@ class SweepFindsWhatIsMissedTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 result = check(pattern, 0, mode, fix=False, budget_s=BUDGET_S)
                 self.assertEqual(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+
+class LinearButSlowTest(unittest.TestCase):
+    def test_a_large_fixed_cost_at_every_start_is_a_degree_one_pump(self):
+        # (a{1,5}){1,5}b pays the same bounded but large cost at every start
+        # of re.search: proven slow, yet its time grows only linearly.
+        found = sweep.sweep(r"(a{1,5}){1,5}b", 0, "search", budget_s=BUDGET_S)
+        self.assertEqual((found.pump.kind, found.pump.degree), (POLYNOMIAL, 1))
+        self.assertTrue(found.proof.proven)
+
+
+class CheckWorstSweepsTest(unittest.TestCase):
+    """check_worst sweeps every mode when all of them are SAFE on paper."""
+
+    def test_a_hang_the_analysis_misses_in_every_mode_is_still_found(self):
+        result = check_worst(r"(a{1,5}){1,5}b", 0, ("fullmatch", "match", "search"), fix=False,
+                             budget_s=BUDGET_S)
+        # Whether the analysis (the engine now names this case) or the sweep finds it.
+        self.assertEqual(result.verdict, Verdict.HANGS_PROVEN)
+        self.assertEqual(result.mode, "search")
+
+    def test_a_linear_pattern_stays_safe_within_the_shared_budget(self):
+        started = time.monotonic()
+        result = check_worst(r"^[a-z]+$", 0, ("search", "match", "fullmatch"), fix=False)
+        self.assertLess(time.monotonic() - started, sweep.SHARED_SWEEP_DEADLINE_S + 1.0)
+        self.assertEqual(result.verdict, Verdict.SAFE)
+        self.assertTrue(any(note.startswith("a measured sweep of") for note in result.notes))
 
 
 class SafeControlsTest(unittest.TestCase):
