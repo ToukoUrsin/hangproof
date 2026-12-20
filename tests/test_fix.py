@@ -775,6 +775,30 @@ class _StoppingVerifier:
         raise OutOfWork
 
 
+class StillHangingRewriteTest(unittest.TestCase):
+    """A rewrite in which the prover still finds a hang (a run past 1 s on at
+    most 100,000 characters) is never the fix (QA probes, judge round 7)."""
+
+    def test_a_rewrite_that_still_hangs_is_only_a_labelled_partial(self):
+        # (?>(\w+\s?))*; means the same but re.search on "a" * 25,000 took
+        # 3.08 s; (?>(a{1,100})){1,100}b took 2.28 s at 100,000 characters.
+        for pattern in (r"(\w+\s?)*;", r"(a{1,100}){1,100}b"):
+            with self.subTest(pattern=pattern):
+                fix = check(pattern, 0, "search").fix
+                self.assertFalse(fix.verified, fix.how)
+                self.assertRegex(fix.shortfall,
+                                 r"^partial: defuses the found attack, still hangs at [\d,]+ chars$")
+
+    def test_a_partial_never_outranks_a_rewrite_that_no_longer_hangs(self):
+        choice = _Choice()
+        hanging = Residual("static: polynomial, degree 2", 0.5, 2)
+        choice.offer_partial(Fix("p", "how", 0.001, 3000, 0), hanging, 16_385)
+        self.assertEqual(choice.best_so_far().shortfall,
+                         "partial: defuses the found attack, still hangs at 16,385 chars")
+        choice.offer_verified(Fix("v", "how", 0.001, 3000, 0), Residual("static: x", 0.9, 1))
+        self.assertEqual(choice.best_so_far().pattern, "v")
+
+
 class BestSoFarTest(unittest.TestCase):
     def test_a_residual_the_limit_cut_off_is_reported_not_measured(self):
         choice = _Choice()
@@ -862,9 +886,14 @@ class FlagshipTest(unittest.TestCase):
     """The two outages the demos show, fixed by the general rules above."""
 
     def test_cloudflare_2019(self):
+        # Every rewrite that means the same keeps .*=.* under re.search, which
+        # "0a" * 25,000 + "!" still keeps busy for 1.3 s of CPU: by the
+        # README's definition it still hangs, so the best one is a partial.
         attack = Pump("polynomial", 4, '""', '"', "\n", "test")
         fix = suggest(CLOUDFLARE_2019, 0, "search", [attack], samples=TEST_SAMPLES, attack_chars=515)
-        self.assert_honest_fix(fix)
+        self.assertEqual((fix.disagreed, fix.counterexample), (0, None), fix.how)
+        self.assertLess(fix.attack_seconds_after, FAST_S)
+        self.assertRegex(fix.shortfall, r"^partial: defuses the found attack, still hangs at ")
         # Of the verified rewrites, the pick is the one with the least left:
         # the possessive-only one keeps .*.*= and its cubic attack.
         measured = re.search(r"measured growth ~n\^([\d.]+)", fix.residual)
@@ -915,8 +944,7 @@ class SuggestTest(unittest.TestCase):
                 self.assertTrue(fix.residual)
 
     def test_judge_round_7_hangs_get_exact_verified_fixes(self):
-        cases = [(r"<!--(.|\s)*?-->", "search", pump("<!-- ", "  ", "!")),
-                 (r"(?m)^(\s*\w)+$", "search", pump("", "\n", "!", "polynomial")),
+        cases = [(r"(?m)^(\s*\w)+$", "search", pump("", "\n", "!", "polynomial")),
                  (r"^(?:a|aa|ab)*b$", "search", pump("a", "aa", "!")),
                  (r"(a|b|ab)*?c", "search", pump("a", "ba", "!"))]
         for pattern, mode, attack in cases:
@@ -925,6 +953,15 @@ class SuggestTest(unittest.TestCase):
                 self.assertTrue(fix.verified, fix.how)
                 self.assertTrue(all(step.exact for step in fix.steps), fix.how)
                 self.assertLess(fix.attack_seconds_after, FAST_S)
+
+    def test_an_html_comment_scan_is_exact_but_still_a_partial(self):
+        # <!--[\s\S]*?--> means the same as <!--(.|\s)*?--> and is no longer
+        # exponential, but re.search still scans to the end from every <!--.
+        fix = suggest(r"<!--(.|\s)*?-->", 0, "search", [pump("<!-- ", "  ", "!")],
+                      samples=TEST_SAMPLES)
+        self.assertTrue(all(step.exact for step in fix.steps), fix.how)
+        self.assertEqual(fix.disagreed, 0)
+        self.assertRegex(fix.shortfall, r"^partial: ")
 
     def test_too_slow_an_original_leaves_a_rewrite_unverified(self):
         # (x+x+)+ is exponential on the very x-runs its test strings are made

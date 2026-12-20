@@ -3,15 +3,18 @@
 A rewrite is only offered with evidence (verify.py): the attack that hung must
 now run in under 10 ms, the old and new patterns must agree on thousands of
 generated strings, and what a fresh analysis still finds in the rewrite is
-measured and reported as its residual. A candidate that is fast but disagrees
+measured and reported as its residual. A rewrite in which the prover still
+finds a hang is never the fix: it is shown, labelled partial, only when
+nothing better exists. A candidate that is fast but disagrees
 is still returned, with verified False and a counterexample, so a report can
 say why no safe rewrite was found.
 
 Layout: rules/ holds one module per rewrite rule with its proof of
 exactness; writer.py turns a rewritten tree back into pattern text;
 verify.py gathers the evidence; tree.py holds the shared tree helpers (and
-hangproof/firstchars.py the character sets the rules compare). The key decision lives here: rewrites that keep meaning by
-construction are tried before the atomic group, which does not.
+hangproof/firstchars.py the character sets the rules compare). The key
+decision lives here: rewrites that keep meaning by construction are tried
+before the atomic group, which does not.
 """
 from __future__ import annotations
 
@@ -144,20 +147,26 @@ def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> Non
             continue
         try:
             remaining = verifier.residual(candidate)
+            hang_chars = verifier.hang_length(candidate, remaining)
         except SearchStopped:
             choice.offer_unmeasured(fix)
             raise
-        if choice.offer_verified(fix, remaining):
+        if hang_chars is not None:
+            choice.offer_partial(fix, remaining, hang_chars)
+        elif choice.offer_verified(fix, remaining):
             return
 
 
 class _Choice:
-    """The best fix seen so far: verified ones ranked by residual, else the
-    unverified one with the fewest disagreements."""
+    """The best fix seen so far: verified ones that no longer hang, ranked by
+    residual; else the best rewrite that means the same but still hangs,
+    labelled partial; else the unverified one with the fewest disagreements."""
 
     def __init__(self) -> None:
         self.best: Fix | None = None
         self.best_residual: Residual | None = None
+        self.partial: Fix | None = None
+        self.partial_residual: Residual | None = None
         self.closest: Fix | None = None
 
     def offer_verified(self, fix: Fix, remaining: Residual) -> bool:
@@ -165,6 +174,15 @@ class _Choice:
         if self.best_residual is None or remaining.outranks(self.best_residual):
             self.best, self.best_residual = replace(fix, residual=remaining.text), remaining
         return remaining.text == "safe"
+
+    def offer_partial(self, fix: Fix, remaining: Residual, hang_chars: int) -> None:
+        """A rewrite that means the same and defuses the attack found, yet
+        still hangs: never the fix (its shortfall makes it unverified), but
+        shown when nothing better is found."""
+        if self.partial_residual is None or remaining.outranks(self.partial_residual):
+            shortfall = f"partial: defuses the found attack, still hangs at {hang_chars:,} chars"
+            self.partial = replace(fix, residual=remaining.text, shortfall=shortfall)
+            self.partial_residual = remaining
 
     def offer_unmeasured(self, fix: Fix) -> None:
         """A verified fix whose residual the deadline cut off: kept if nothing better was found."""
@@ -177,16 +195,16 @@ class _Choice:
 
     def best_so_far(self) -> Fix | None:
         """The pick when the deadline struck: no time is left to measure more."""
-        if self.best is not None:
-            return self.best
+        if self.best is not None or self.partial is not None:
+            return self.best or self.partial
         if self.closest is None:
             return None
         return replace(self.closest, residual=NOT_MEASURED)
 
     def final(self, verifier: Verifier) -> Fix | None:
         """The pick after every candidate was checked."""
-        if self.best is not None or self.closest is None:
-            return self.best
+        if self.best is not None or self.partial is not None or self.closest is None:
+            return self.best or self.partial
         try:
             residual = verifier.residual(self.closest.pattern).text
         except SearchStopped:

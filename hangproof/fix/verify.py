@@ -28,7 +28,7 @@ from functools import partial
 from .. import ambiguity, sweep
 from ..generate import sample
 from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
-from ..prove import ChildMatcher, MatchRun
+from ..prove import ChildMatcher, MatchRun, prove
 from .tree import describe_step
 
 # All limits below are on a call's CPU time, which does not stretch when
@@ -69,6 +69,9 @@ SHAPE_WORDS = {"search": "re.search", "match": "re.match", "fullmatch": "re.full
 # at the few hundred characters where an exponential original hangs, a
 # quadratic residual still looks instant.
 RESIDUAL_ATTACK_CHARS = 50_000
+# The hang check's proof of a rewrite stops after this long, so that one slow
+# candidate cannot use up the whole search's safety net.
+HANG_PROOF_DEADLINE_S = 20.0
 # A run this slow is not noise, so it is not repeated.
 CLEARLY_SLOW_S = 0.1
 # Residual times under a millisecond, or within a factor of two of each
@@ -93,6 +96,8 @@ class Residual:
     text: str
     seconds: float
     degree: float
+    # The attack whose time this is, which the hang check proves further.
+    pump: Pump | None = None
 
     def outranks(self, other: Residual) -> bool:
         """Whether this residual makes a better fix than other's.
@@ -274,19 +279,39 @@ class Verifier:
         self._check_time()
         chars = max(self._attack_chars, RESIDUAL_ATTACK_CHARS)
         if analysis.pumps:
-            timed = [(self._best_time(candidate, self._attack(pump, chars)), pump)
-                     for pump in analysis.pumps]
-            seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
+            seconds, slowest_pump = self._slowest(candidate, analysis.pumps, chars)
             found, degree = _static_label(analysis.pumps[0])
             return self._timed_residual(candidate, found, degree, slowest_pump, seconds, chars)
         if not analysis.unsupported:
             return self._swept_residual(candidate, chars)
         # No static finding to time, so the original's own attacks are
         # timed at the same length: still a measurement rewrites can be ranked by.
-        seconds = self._slowest(candidate, self._pumps, chars)
+        seconds, slowest_pump = self._slowest(candidate, self._pumps, chars)
         text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
                 f"attack measured {_measured(seconds, chars)}")
-        return Residual(text, seconds, math.inf)
+        return Residual(text, seconds, math.inf, slowest_pump)
+
+    def hang_length(self, candidate: str, residual: Residual) -> int | None:
+        """The input length at which the rewrite still hangs by the README's
+        definition (a run past sweep.HANG_S on at most the prover's input
+        cap), proved by the prover on the residual's attack; None if the
+        proof does not get there.
+
+        Timing the residual at one length can understate it many times over
+        (a quadratic rewrite at 50,000 characters is a quarter of itself at
+        100,000), so a rewrite is only a fix once the same proof that found
+        the hang fails to find one in it. A residual under a millisecond is
+        not proved further: even quartic growth stays far below a second at
+        twice the length.
+        """
+        if residual.pump is None or residual.seconds < RESIDUAL_FLOOR_S:
+            return None
+        self._check_time()
+        remaining = min(HANG_PROOF_DEADLINE_S, self._deadline - time.monotonic())
+        proof = prove(candidate, self._flags, self._mode, residual.pump, budget_s=sweep.HANG_S,
+                      deadline_s=remaining)
+        self._check_time()
+        return proof.curve[-1][0] if proof.proven else None
 
     def _swept_residual(self, candidate: str, chars: int) -> Residual:
         """The analysis found nothing; "safe" stands only if the measured
@@ -314,7 +339,8 @@ class Verifier:
             shown_chars = chars
         if growth is not None:
             degree = growth   # what the real engine did outranks what the analysis allows
-        return Residual(describe_residual(found, seconds, shown_chars, growth), seconds, degree)
+        return Residual(describe_residual(found, seconds, shown_chars, growth), seconds, degree,
+                        pump)
 
     def _measured_growth(self, candidate: str, pump: Pump, chars: int,
                          seconds: float) -> float | None:
@@ -338,12 +364,14 @@ class Verifier:
 
     def _attack_seconds(self, candidate: str) -> float | None:
         """The slowest pump's best time on the candidate, or None if any is not fast."""
-        worst = self._slowest(candidate, self._pumps, self._attack_chars)
+        worst, _ = self._slowest(candidate, self._pumps, self._attack_chars)
         return worst if worst < FAST_S else None
 
-    def _slowest(self, candidate: str, pumps, chars: int) -> float:
-        """The slowest best time of the candidate on the pumps' attacks at chars characters."""
-        return max(self._best_time(candidate, self._attack(pump, chars)) for pump in pumps)
+    def _slowest(self, candidate: str, pumps, chars: int) -> tuple[float, Pump]:
+        """The slowest best time of the candidate on the pumps' attacks at
+        chars characters, and the pump whose attack took it."""
+        timed = [(self._best_time(candidate, self._attack(pump, chars)), pump) for pump in pumps]
+        return max(timed, key=lambda pair: pair[0])
 
     @staticmethod
     def _attack(pump: Pump, chars: int) -> str:
