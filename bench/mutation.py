@@ -72,6 +72,14 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "its one caller is an if: None and False are both false",
     ("hangproof/syntax.py", "_lowering_classes", "@lru_cache(maxsize=1)", "1 -> 0"):
         "maxsize=0 turns the cache off: the same table is rebuilt on every call, only slower",
+    ("hangproof/ambiguity.py", "_ordered_pairs", "if component[0] in loop_of:", "0 -> -1"):
+        "the components are _loops' strongly connected components: every member of a loop "
+        "component is in loop_of and no member of another is, so [0] and [-1] agree",
+    ("hangproof/attacks.py", "_growth_past_a_constant", "if large <= small or larger <= large:",
+     "<= -> <"):
+        "for the first comparison: run counts never fall, so large == small with larger > large "
+        "would need work flat from 32 to 64 pumps that then grows, which a pump never shows; "
+        "the second comparison's mutant raises on log2(0) and is killed",
 }
 CHECKPOINT_EVERY = 10
 # Set in every test run of a copy, whose sources ast.unparse has rewritten:
