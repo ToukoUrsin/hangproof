@@ -67,6 +67,7 @@ from .nfa import LOOKBEHIND, NFA, SEARCH_SCAN, START, TOP_SCOPE, build
 from .notes import Notes
 from .syntax import Alt, Atomic, Conditional, Group, Look, Repeat, Seq
 from .views import View
+from .why import explain
 
 __all__ = ["Analysis", "analyse", "MODES", "BUDGET_EXCEEDED", "TIME_SAFETY_NET"]
 
@@ -451,7 +452,7 @@ class _PumpFinder:
                 candidates.append(Candidate(*found, word))
         candidates.sort(key=lambda candidate: (-len(candidate.loops), len(candidate.word)))
         confirmed: list[Confirmed] = []
-        chain_positions: dict[int, frozenset] = {}   # id of a confirmed chain -> its loops' positions
+        chain_parts: dict[int, list[frozenset]] = {}   # id of a confirmed chain -> its loops
         for chain, holding, word in candidates:
             if sum(found.fails for found in confirmed) >= MAX_CONFIRMED_CHAINS:
                 break
@@ -471,25 +472,25 @@ class _PumpFinder:
                                          self._scoped(view, where), idle)
             if found is not None:
                 confirmed.append(found)
-                chain_positions[id(found)] = frozenset().union(*(loops[i] for i in chain))
+                chain_parts[id(found)] = [loops[i] for i in chain]
         if confirmed:
             # an attack that makes the match fail beats a steeper one that may not
             best = max(confirmed, key=lambda found: (
                 found.fails, found.pump.degree,
                 round(self.attacks.committed_growth(view, found.position, found.pump)),
                 -len(found.pump.pump)))
-            self._keep(view, best, chain_positions[id(best)])
+            self._keep(view, best, chain_parts[id(best)])
 
-    def _keep(self, view: View, found: Confirmed, positions: frozenset | None = None) -> None:
+    def _keep(self, view: View, found: Confirmed, parts: list[frozenset] | None = None) -> None:
         """Pumps whose attack makes the match fail are confirmed; the others
         are kept (never called safe) but ranked after them, with the ending
         most likely to keep the matcher busy."""
-        positions = positions or frozenset({found.position})
-        if found.fails:
-            self.pumps.append(self._with_bound(positions, found.pump))
-        else:
-            pump = self.attacks.slow_attack(view, found.position, found.pump)
-            self.unconfirmed.append(self._with_bound(positions, pump))
+        positions = frozenset().union(*parts) if parts else frozenset({found.position})
+        pump = found.pump if found.fails else self.attacks.slow_attack(view, found.position,
+                                                                       found.pump)
+        why = explain(self.automaton, pump.kind, pump.degree, found.position, parts, pump.pump)
+        pump = replace(self._with_bound(positions, pump), why=why)
+        (self.pumps if found.fails else self.unconfirmed).append(pump)
 
     def _with_bound(self, positions: frozenset, pump: Pump) -> Pump:
         """The pump with the repeat count after which it stops growing, when

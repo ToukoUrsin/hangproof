@@ -13,7 +13,7 @@ import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
 from .model import (EXPONENTIAL, FINITE, SEVERE, SEVERE_INPUT_CHARS, Fix, FixStep, Proof, Pump,
-                    Result, Verdict)
+                    Result, Verdict, Why)
 from .sweep import LINEAR_BUT_SLOW
 
 # 2: a rewrite that failed verification moved from "fix" to "candidate", so a
@@ -156,9 +156,15 @@ def result_to_json(result: Result) -> dict:
     severity     null | "severe" | "needs-long-input", for hangs-proven only: severe when
                  the proof needed at most 1,000 characters of input
     attack_length  null | int, characters of the input the proof rests on (hangs-proven)
-    pumps        [{kind, degree, prefix, pump, suffix, where, bound}], the attack first;
+    pumps        [{kind, degree, prefix, pump, suffix, where, bound, why}], the attack first;
                  bound is null, or the repeat count of a counted repeat x{m,n} after
-                 which that pump stops growing
+                 which that pump stops growing; why is null, or why it hangs:
+                 {pattern (the regex as Python's parser reads it; spans index into it),
+                  pump, loop_spans [[start, end], ...] (the loops it lives in),
+                  readings [[{char_index, pattern_span [start, end], restarts null or
+                  [start, end] of the loop whose new round that character starts}, ...],
+                  ...] (two different readings of the pump for an exponential pump,
+                  one per loop for a polynomial one), text (one line)}
     attack       str | null, Python that reproduces the attack against P
     proof        null | {call, curve: [[chars, seconds], ...], proven, growth, stopped}; stopped
                  means the last run was killed at the time limit, its seconds a lower bound
@@ -271,6 +277,8 @@ def _evidence_lines(result: Result, width: int) -> list[str]:
     if attack:
         lines += _labelled("attack", [attack])
         lines += _labelled("where", [result.pumps[0].where])
+        if result.pumps[0].why is not None:
+            lines += _labelled("why", [result.pumps[0].why.text])
     if result.proof:
         lines += _labelled("curve", _curve_rows(result.proof))
         lines += _labelled("growth", [result.proof.growth])
@@ -498,7 +506,21 @@ def _scan_summary(checked, skipped, files_scanned: int) -> str:
 
 def _pump_to_json(pump: Pump) -> dict:
     return {"kind": pump.kind, "degree": pump.degree, "prefix": pump.prefix,
-            "pump": pump.pump, "suffix": pump.suffix, "where": pump.where, "bound": pump.bound}
+            "pump": pump.pump, "suffix": pump.suffix, "where": pump.where, "bound": pump.bound,
+            "why": _why_to_json(pump.why)}
+
+
+def _why_to_json(why: Why | None) -> dict | None:
+    if why is None:
+        return None
+    return {"pattern": why.pattern, "pump": why.pump,
+            "loop_spans": [list(span) for span in why.loops], "text": why.text,
+            "readings": [[{"char_index": index,
+                           "pattern_span": list(span) if span else None,
+                           "restarts": list(restart) if restart else None}
+                          for index, (span, restart) in enumerate(zip(reading.spans,
+                                                                      reading.restarts))]
+                         for reading in why.readings]}
 
 
 def _proof_to_json(proof: Proof | None) -> dict | None:

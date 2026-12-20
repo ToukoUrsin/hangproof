@@ -508,35 +508,67 @@ def _char_text(cp: int) -> str:
 def render(node) -> str:
     """The node written back as a pattern: what Python's parser made of the
     input, which is what pump locations are reported in."""
+    return _written(node, 0, None)
+
+
+def source_spans(root) -> tuple[str, dict[int, tuple[int, int]]]:
+    """The tree written back (render), and where in that text each Char and
+    each Repeat node is, as (start, end) offsets keyed by the node's id."""
+    spans: dict[int, tuple[int, int]] = {}
+    return _written(root, 0, spans), spans
+
+
+def _written(node, start: int, spans: dict | None) -> str:
+    """render(node), written at offset start of the whole text; with spans,
+    the spans of node's Char and Repeat nodes are recorded too."""
+    text = _written_parts(node, start, spans)
+    if spans is not None and isinstance(node, (Char, Repeat)):
+        spans[id(node)] = (start, start + len(text))
+    return text
+
+
+def _written_parts(node, start: int, spans: dict | None) -> str:
+    def joined(parts, separator=""):
+        out = ""
+        for index, (opener, part, closer) in enumerate(parts):
+            if index:
+                out += separator
+            out += opener
+            out += _written(part, start + len(out), spans)
+            out += closer
+        return out
+
     if isinstance(node, Char):
         return node.charset.text
     if isinstance(node, Seq):
         # an alternation inside a sequence is a group of its own in sre's tree
-        return "".join("(?:" + render(part) + ")" if isinstance(part, Alt) else render(part)
-                       for part in node.parts)
+        return joined([("(?:", part, ")") if isinstance(part, Alt) else ("", part, "")
+                       for part in node.parts])
     if isinstance(node, Alt):
-        return "|".join(render(option) for option in node.options)
+        return joined([("", option, "") for option in node.options], "|")
     if isinstance(node, Group):
-        return ("(?:" if node.index is None else "(") + render(node.body) + ")"
+        return joined([("(?:" if node.index is None else "(", node.body, ")")])
     if isinstance(node, Repeat):
-        return _render_repeat(node)
+        wrapped = isinstance(node.body, (Seq, Alt, Repeat))
+        return joined([("(?:" if wrapped else "", node.body, ")" if wrapped else "")]) \
+            + _quantifier(node)
     if isinstance(node, Atomic):
-        return "(?>" + render(node.body) + ")"
+        return joined([("(?>", node.body, ")")])
     if isinstance(node, Look):
         opener = ("(?" if node.ahead else "(?<") + ("!" if node.negative else "=")
-        return opener + render(node.body) + ")"
+        return joined([(opener, node.body, ")")])
     if isinstance(node, Assertion):
         return node.text
     if isinstance(node, Backref):
         return f"\\{node.group}"
-    no = "|" + render(node.no) if node.no is not None else ""
-    return f"(?({node.group}){render(node.yes)}{no})"
+    opener = f"(?({node.group})"
+    if node.no is None:
+        return joined([(opener, node.yes, ")")])
+    # (?(1)yes|no): the bar sits between the branches inside one group
+    return joined([(opener, node.yes, ""), ("", node.no, ")")], "|")
 
 
-def _render_repeat(node: Repeat) -> str:
-    body = render(node.body)
-    if isinstance(node.body, (Seq, Alt, Repeat)):
-        body = "(?:" + body + ")"
+def _quantifier(node: Repeat) -> str:
     if (node.lo, node.hi) == (0, None):
         quantifier = "*"
     elif (node.lo, node.hi) == (1, None):
@@ -547,5 +579,4 @@ def _render_repeat(node: Repeat) -> str:
         quantifier = f"{{{node.lo}}}"
     else:
         quantifier = f"{{{node.lo},{'' if node.hi is None else node.hi}}}"
-    suffix = {GREEDY: "", LAZY: "?", POSSESSIVE: "+"}[node.kind]
-    return body + quantifier + suffix
+    return quantifier + {GREEDY: "", LAZY: "?", POSSESSIVE: "+"}[node.kind]

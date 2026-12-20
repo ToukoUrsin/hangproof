@@ -40,7 +40,7 @@ automaton reads are the samples of alphabet.py.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import reduce
 
 from . import syntax
@@ -84,6 +84,10 @@ class Position:
     text: str                    # the predicate as written
     loops: tuple[str, ...]       # enclosing unbounded repeats, outermost first
     scopes: tuple[int, ...]      # enclosing scopes, from TOP_SCOPE down
+    # where the character is in NFA.pattern_text (start, end); None for the start and scan
+    span: tuple[int, int] | None = None
+    # where each enclosing unbounded repeat is in NFA.pattern_text, as loops
+    loop_places: tuple[tuple[int, int] | None, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,12 @@ class NFA:
     # loops (by their text in Position.loops) that are counted repeats x{m,n}
     # built as unbounded, with their n: a pump in them stops growing there
     loop_bounds: dict[str, int] = field(default_factory=dict)
+    # For explaining a pump (why.py): the pattern as Python's parser reads it,
+    # and for each edge (x, y) what made it: the loop whose round it starts
+    # again (its place in pattern_text, or its text when it has none) or None
+    # for any other link, with the parses each gave (capped at 2).
+    pattern_text: str = ""
+    edge_sources: dict[tuple[int, int], dict] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._bit = {ch: 1 << i for i, ch in enumerate(self.alphabet)}
@@ -236,7 +246,9 @@ def build(parsed: Parsed, search: bool, budget: Budget, coarse: bool = False) ->
     coarse=True every counted repeat x{m,n} (n > 1) is a loop with at most
     one required copy, x+ or x*: a smaller automaton with at least the same
     parses, for when the exact one is too large to search."""
-    builder = _Builder(alphabet(parsed.root), budget, coarse)
+    text, spans = syntax.source_spans(parsed.root)
+    builder = _Builder(alphabet(parsed.root), budget, coarse, spans)
+    builder.pattern_text = text
     return builder.finish(builder.fragment(parsed.root), search, parsed.ascii_only,
                           parsed.min_width)
 
@@ -261,23 +273,24 @@ def _unrolled_size(node) -> int:
 
 class _WordNode:
     """A letter of the prefix tree of a word list (see _Builder._word_list)."""
-    __slots__ = ("text", "ends", "children")
+    __slots__ = ("text", "span", "ends", "children")
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, span: tuple[int, int] | None) -> None:
         self.text = text
+        self.span = span                         # the first word's letter, when merged
         self.ends = 0                            # words that end with this letter
-        self.children: dict[int, _WordNode] = {}  # next letters, by mask
+        self.children: dict[tuple[int, str], _WordNode] = {}  # next letters, by (mask, text)
 
 
-def _words(node: Alt) -> list[tuple[CharSet, ...]] | None:
-    """The options of an alternation as words of character sets, if every
-    option is a plain sequence of characters (keywords, say); else None."""
+def _words(node: Alt) -> list[tuple[Char, ...]] | None:
+    """The options of an alternation as words of characters, if every option
+    is a plain sequence of characters (keywords, say); else None."""
     words = []
     for option in node.options:
         parts = option.parts if isinstance(option, Seq) else (option,)
         if not all(isinstance(part, Char) for part in parts):
             return None
-        words.append(tuple(part.charset for part in parts))
+        words.append(tuple(parts))
     return words
 
 
@@ -319,9 +332,14 @@ def _committed(fragment: _Fragment) -> _Fragment:
 class _Builder:
     """Builds positions and edges bottom-up over the node tree."""
 
-    def __init__(self, alphabet: tuple[str, ...], budget: Budget, coarse: bool = False) -> None:
+    def __init__(self, alphabet: tuple[str, ...], budget: Budget, coarse: bool = False,
+                 spans: dict[int, tuple[int, int]] | None = None) -> None:
         self.alphabet = alphabet
         self.budget = budget
+        self.spans = spans or {}
+        self.pattern_text = ""
+        self.loop_places: list[tuple[int, int] | None] = []
+        self.edge_sources: dict[tuple[int, int], dict] = {}
         self.expansion_limit = COARSE_LIMIT if coarse else REPEAT_EXPANSION_LIMIT
         self.required_limit = COARSE_LIMIT if coarse else REQUIRED_COPIES_LIMIT
         self.positions: list[Position] = []
@@ -341,11 +359,12 @@ class _Builder:
         self.conditional: set[int] = set()
         self._position(0, "", ())
 
-    def _position(self, mask: int, text: str, loops: tuple[str, ...]) -> int:
+    def _position(self, mask: int, text: str, loops: tuple[str, ...],
+                  span: tuple[int, int] | None = None) -> int:
         if len(self.positions) >= MAX_POSITIONS:
             raise BudgetExceeded("size")
         scopes = self.scopes[self.scope_stack[-1]].path
-        self.positions.append(Position(mask, text, loops, scopes))
+        self.positions.append(Position(mask, text, loops, scopes, span, tuple(self.loop_places)))
         self.edges.append({})
         return len(self.positions) - 1
 
@@ -355,9 +374,10 @@ class _Builder:
                                       if charset.matches(ch))
         return self.masks[charset]
 
-    def link(self, last: dict[int, Paths], first: dict[int, Paths]) -> None:
+    def link(self, last: dict[int, Paths], first: dict[int, Paths], loop=None) -> None:
         """Add an edge from every position that can end the left part to every
-        position that can start the right part, tagged with the current scope."""
+        position that can start the right part, tagged with the current scope;
+        loop names the loop whose next round the edge starts, if it does."""
         scope = self.scope_stack[-1]
         for x, before in last.items():
             self.budget.spend(1 + len(first))
@@ -365,6 +385,8 @@ class _Builder:
                 paths = possible(before.then(after), x == START, char_follows=True)
                 if paths is not None:
                     self._add_edge(x, y, scope, paths)
+                    sources = self.edge_sources.setdefault((x, y), {})
+                    sources[loop] = min(2, sources.get(loop, 0) + paths.count)
 
     def _add_edge(self, x: int, y: int, scope: int, paths: Paths) -> None:
         by_scope = self.edges[x].setdefault(y, {})
@@ -377,7 +399,8 @@ class _Builder:
     def fragment(self, node) -> _Fragment:
         self.budget.check()
         if isinstance(node, Char):
-            x = self._position(self._mask(node.charset), node.charset.text, tuple(self.loops))
+            x = self._position(self._mask(node.charset), node.charset.text, tuple(self.loops),
+                               self.spans.get(id(node)))
             return _Fragment({x: FREE}, {x: FREE}, None)
         if isinstance(node, Seq):
             return self._sequence([self.fragment(part) for part in node.parts])
@@ -407,7 +430,7 @@ class _Builder:
             return self._conditional(node)
         raise TypeError(f"unexpected node {node!r}")
 
-    def _word_list(self, words: list[tuple[CharSet, ...]]) -> _Fragment:
+    def _word_list(self, words: list[tuple[Char, ...]]) -> _Fragment:
         """An alternation of words, one character set per letter, as the
         smallest automaton with the same parses: words share the positions of
         a common beginning (a prefix tree), and of a common ending (two letters
@@ -429,8 +452,10 @@ class _Builder:
                 empty += 1
                 continue
             level = roots
-            for charset in word:
-                node = level.setdefault(self._mask(charset), _WordNode(charset.text))
+            for char in word:
+                # by text too, so that k and the Kelvin sign stay two letters (why.py)
+                node = level.setdefault((self._mask(char.charset), char.charset.text),
+                                        _WordNode(char.charset.text, self.spans.get(id(char))))
                 level = node.children
             node.ends += 1
         first, last = self._word_positions(roots)
@@ -444,23 +469,29 @@ class _Builder:
         shared: dict[tuple, int] = {}
         position_of: dict[int, int] = {}
         last: dict[int, Paths] = {}
-        stack = [(mask, node, False) for mask, node in roots.items()]
+        stack = [(mask, node, False) for (mask, _), node in roots.items()]
         while stack:
             self.budget.check()
             mask, node, children_done = stack.pop()
             if not children_done:
                 stack.append((mask, node, True))
-                stack.extend((m, child, False) for m, child in node.children.items())
+                stack.extend((m, child, False) for (m, _), child in node.children.items())
                 continue
             following = frozenset(position_of[id(child)] for child in node.children.values())
             ends = min(2, node.ends)
-            key = (mask, ends, following)
+            # the text too: k and the Kelvin sign match alike under IGNORECASE,
+            # but an explanation (why.py) must not show one as the other
+            key = (mask, node.text, ends, following)
             if key not in shared:
-                x = shared[key] = self._position(mask, node.text, tuple(self.loops))
+                x = shared[key] = self._position(mask, node.text, tuple(self.loops), node.span)
                 for y in sorted(following):
                     self._add_edge(x, y, scope, FREE)
+                    self.edge_sources.setdefault((x, y), {})[None] = 1
                 if ends:
                     last[x] = Paths.of({frozenset(): ends})
+            elif self.positions[shared[key]].span != node.span:
+                # letters of several words share this position: no one place to show
+                self.positions[shared[key]] = replace(self.positions[shared[key]], span=None)
             position_of[id(node)] = shared[key]
         return {position_of[id(node)]: FREE for node in roots.values()}, last
 
@@ -522,12 +553,16 @@ class _Builder:
         joined only through consumed characters: sre stops a repeat after an
         iteration that matched nothing, so empty parses never loop."""
         fragments = [self.fragment(node.body) for _ in range(max(lo, 1) - 1)]
-        self.loops.append(render(node))
+        text = render(node)
+        place = self.spans.get(id(node))
+        self.loops.append(text)
+        self.loop_places.append(place)
         if node.hi is not None:
-            self.loop_bounds[render(node)] = node.hi
+            self.loop_bounds[text] = node.hi
         loop = self.fragment(node.body)
         self.loops.pop()
-        self.link(loop.last, loop.first)
+        self.loop_places.pop()
+        self.link(loop.last, loop.first, place or text)
         fragments.append(loop if lo > 0 else _optional(loop))
         return self._sequence(fragments)
 
@@ -615,7 +650,8 @@ class _Builder:
                    history=self.history,
                    assertions=any(p.gates for p in self._all_paths(final)),
                    conditional=frozenset(self.conditional), min_width=min_width,
-                   notes=self.notes.as_tuple(), loop_bounds=dict(self.loop_bounds))
+                   notes=self.notes.as_tuple(), loop_bounds=dict(self.loop_bounds),
+                   pattern_text=self.pattern_text, edge_sources=self.edge_sources)
 
     def _all_paths(self, final: dict[int, Paths]) -> list[Paths]:
         return [p for targets in self.edges for by_scope in targets.values()

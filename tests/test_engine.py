@@ -1605,6 +1605,76 @@ class MutationGapTest(EngineCase):
         self.assertTrue(any("as a static finding" in note for note in result.notes))
 
 
+class WhyTest(EngineCase):
+    """Every pump the analysis finds says why it hangs, on the pattern: the
+    readings of the pump string the automaton holds, with spans of the regex
+    as Python's parser reads it (what the page highlights)."""
+
+    def why(self, pattern, mode="search"):
+        pump = analyse(pattern, 0, mode).pumps[0]
+        self.assertIsNotNone(pump.why, pump)
+        return pump.why
+
+    @staticmethod
+    def texts(why, reading):
+        return [why.pattern[s:e] if (s, e) != (None, None) else None
+                for s, e in (span or (None, None) for span in reading.spans)]
+
+    def test_nested_plus_reads_the_pump_in_one_round_or_as_a_new_round(self):
+        why = self.why(r"^(a+)+$")
+        self.assertIn("inside one round or as a new round", why.text)
+        self.assertEqual([why.pattern[s:e] for s, e in why.loops], ["(a+)+"])
+        self.assertEqual(len(why.readings), 2)
+        self.assertEqual([self.texts(why, r) for r in why.readings], [["a"], ["a"]])
+        restarted = [why.pattern[s:e] for r in why.readings for s, e in r.restarts]
+        self.assertEqual(sorted(restarted), ["(a+)+", "a+"])
+
+    def test_a_word_loop_with_an_optional_space_names_its_loop(self):
+        why = self.why(r"^(\w+\s?)*$")
+        self.assertIn(r"(\w+\s?)*", why.text)
+        self.assertEqual(len(why.readings), 2)
+        self.assertNotEqual(why.readings[0], why.readings[1])
+
+    def test_trailing_spaces_under_search_are_read_from_every_start(self):
+        why = self.why(r"\s+$")
+        self.assertTrue(why.text.startswith("re.search tries every start"), why.text)
+        self.assertEqual([self.texts(why, r) for r in why.readings], [[r"\s"]])
+
+    def test_three_stars_each_take_the_run(self):
+        why = self.why(r"a*a*a*b", "match")
+        self.assertIn("between 3 loops", why.text)
+        spans = {reading.spans for reading in why.readings}
+        self.assertEqual(len(spans), 3, "each loop reads the pump at its own place")
+
+    def test_the_kelvin_sign_is_shown_as_itself(self):
+        why = self.why("(?i)^(k|\u212a\u212a)*$")
+        letters = [self.texts(why, r) for r in why.readings]
+        self.assertNotEqual(letters[0], letters[1])
+        self.assertIn("\u212a", "".join(letters[0] + letters[1]))
+
+    def test_the_json_gives_spans_into_the_pattern(self):
+        from hangproof import report
+        result = check(r"^(a+)+$", 0, "search", prove=False, fix=False)
+        why = report.result_to_json(result)["pumps"][0]["why"]
+        self.assertEqual(set(why), {"pattern", "pump", "loop_spans", "readings", "text"})
+        for reading in why["readings"]:
+            self.assertEqual([step["char_index"] for step in reading], list(range(len(why["pump"]))))
+            for step in reading:
+                start, end = step["pattern_span"]
+                self.assertEqual(why["pattern"][start:end], "a")
+        self.assertIn("why      ", report.render_text(result))
+
+    def test_a_fixed_attack_has_no_readings_to_show(self):
+        self.assertIsNone(analyse("a?" * 20 + "a" * 20, 0, "fullmatch").pumps[0].why)
+
+    def test_rendering_with_spans_writes_the_same_text(self):
+        for pattern in (r"^(a+)+$", r"(?i)(?=a)(b|c{2,5})*?(?(1)x|y)\1", r"[^a-c]+(?<!x)\Z"):
+            with self.subTest(pattern=pattern):
+                root = parse(pattern).root
+                text, _ = syntax.source_spans(root)
+                self.assertEqual(text, render(root))
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first
