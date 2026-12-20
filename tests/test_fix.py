@@ -400,10 +400,22 @@ class AtomicRewritesTest(unittest.TestCase):
                          [r"(?>(a+)b)+"])
 
     def test_atomic_steps_say_tested_not_proven(self):
-        tree = parse_tree(r"^(\w+\s?)*$", 0)
+        tree = parse_tree(r"^(\w+\s?,?)*$", 0)
         (step,) = atomic_rewrites(tree)[0].steps
         self.assertFalse(step.exact)
         self.assertTrue(step.reason.startswith("tested, not proven"))
+
+    def test_a_run_beside_one_part_of_another_class_is_proven(self):
+        # Rounds end only inside the runs, where nothing after can start.
+        for pattern in (r"^(\w+\s?)*$", r"^(\s*\w+)*$", r"^\s*([\w_]+\s*)+\(", r"(b{1,2}a+)+c"):
+            with self.subTest(pattern=pattern):
+                (rewrite,) = atomic_rewrites(parse_tree(pattern, 0))
+                self.assertTrue(all(step.exact for step in rewrite.steps), rewrite.how)
+
+    def test_what_follows_starting_like_a_round_leaves_it_unproven(self):
+        # A b after the loop could take the place of a round's leading b.
+        (rewrite,) = atomic_rewrites(parse_tree(r"(b?a+)*bc", 0))
+        self.assertFalse(rewrite.steps[0].exact)
 
     def test_a_body_with_a_lazy_repeat_is_left_alone(self):
         # The atomic group would commit to c?? taking nothing, which the c
@@ -919,7 +931,7 @@ class SuggestTest(unittest.TestCase):
         self.assertIn("gave no answer", fix.how)
 
     def test_a_tested_not_proven_rewrite_needs_three_times_the_evidence(self):
-        fix = suggest(r"^(\w+\s?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        fix = suggest(r"^(\w+\s?,?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES)
         self.assertTrue(fix.verified, fix.how)
         self.assertIn("tested, not proven", fix.how)
         self.assertGreaterEqual(fix.agreed, 6_000)
