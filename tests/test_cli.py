@@ -217,8 +217,7 @@ class InProcessCommandTest(unittest.TestCase):
                          [os.path.join(first, "app.py"), os.path.join(second, "app.py")])
 
     def test_scan_diff_prints_the_diff_and_one_account_line_per_site(self):
-        everywhere = ("search", "match", "fullmatch", "finditer", "search_from")
-        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=everywhere)
+        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=proving.CALLS)
         with tempfile.TemporaryDirectory() as root:
             Path(root, "app.py").write_text('import re\nre.match(r"^(a+)+$", "a")\n')
             with ExitStack() as stack:
@@ -234,8 +233,7 @@ class InProcessCommandTest(unittest.TestCase):
             "app.py:2  hangs-proven  rewritten"])
 
     def test_scan_diff_of_several_folders_names_files_from_their_common_parent(self):
-        everywhere = ("search", "match", "fullmatch", "finditer", "search_from")
-        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=everywhere)
+        rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=proving.CALLS)
         with tempfile.TemporaryDirectory() as parent:
             for name in ("first", "second"):
                 Path(parent, name).mkdir()
@@ -606,8 +604,7 @@ class TextReportTest(unittest.TestCase):
                          ["search", "match", "fullmatch", "finditer"])
 
     def test_a_fix_verified_for_every_call_has_no_not_a_drop_in_line(self):
-        everywhere = Fix("x", "collapsed a|a -> a", 0.0001, 900, 0,
-                         verified_for=("search", "match", "fullmatch", "finditer", "search_from"))
+        everywhere = Fix("x", "collapsed a|a -> a", 0.0001, 900, 0, verified_for=proving.CALLS)
         self.assertNotIn("not a drop-in", report.render_text(a_result(fix=everywhere), width=100))
 
     def test_a_rejected_rewrite_is_never_in_the_fix_slot_and_has_no_residual(self):
