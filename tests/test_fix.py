@@ -450,9 +450,9 @@ class CallShapeTest(unittest.TestCase):
 
 @contextlib.contextmanager
 def _cpu_hog():
-    """Every CPU kept busy, twice over, for the length of the block."""
+    """Every CPU kept busy four times over for the length of the block."""
     hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
-            for _ in range(2 * (os.cpu_count() or 1))]
+            for _ in range(4 * (os.cpu_count() or 1))]
     try:
         yield
     finally:
@@ -539,7 +539,8 @@ class _ScriptedChild:
     def __init__(self, attack, attack_times):
         self._attack, self._times = attack, list(attack_times)
 
-    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None,
+            cpu_limit_s=None):
         if texts == [self._attack]:
             return [MatchRun(self._times.pop(0), None)]
         return [MatchRun(0.0, None) for _ in texts]
@@ -574,7 +575,8 @@ class _TimedChild:
     def __init__(self, scale):
         self._scale = scale
 
-    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None,
+            cpu_limit_s=None):
         return [MatchRun(self._scale * (len(text) / 50_000) ** 2, None) for text in texts]
 
 
@@ -613,21 +615,25 @@ class BestSoFarTest(unittest.TestCase):
 class _DyingChild(_ScriptedChild):
     """A child whose process dies on the attack."""
 
-    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None,
+            cpu_limit_s=None):
         if texts == [self._attack]:
             return [MatchRun(0.0, None, timed_out=True, crashed=True)]
-        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline)
+        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline,
+                               cpu_limit_s)
 
 
 class _RaisingChild(_ScriptedChild):
     """A child on which re raises for every test string of the original."""
 
-    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None,
+            cpu_limit_s=None):
         if texts == [self._attack]:
             return [MatchRun(0.002, None)]
         if pattern == r"^a+$":
             return [MatchRun(0.0, None, error="re raised SystemError: test") for _ in texts]
-        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline)
+        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline,
+                               cpu_limit_s)
 
 
 class ReRaisedTest(unittest.TestCase):

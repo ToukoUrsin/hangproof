@@ -119,6 +119,18 @@ class ChildMatcherTest(unittest.TestCase):
         self.assertFalse(runs[0].answered)
         self.assertTrue(runs[1].answered, "the same child carries on")
 
+    def test_a_cpu_limit_times_out_at_exactly_that_cost(self):
+        # The wall-clock limit is far away; the call's own CPU time stops it.
+        with ChildMatcher() as child:
+            started = time.monotonic()
+            run = child.run(RUNAWAY_PATTERN, 0, "fullmatch", [RUNAWAY_TEXT], 30.0, cpu_limit_s=0.2)[0]
+            elapsed = time.monotonic() - started
+            after = child.time("a", 0, "search", "a", 5.0)
+        self.assertTrue(run.timed_out)
+        self.assertEqual(run.cost, 0.2)
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(after.regs, ((0, 1),))
+
     def test_stop_at_timeout_leaves_the_rest_unrun(self):
         with ChildMatcher() as child:
             runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", ["a", RUNAWAY_TEXT, "aa"], 0.3,

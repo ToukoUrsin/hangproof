@@ -28,6 +28,8 @@ from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
 from ..prove import ChildMatcher, MatchRun
 from .tree import describe_step
 
+# All limits below are on a call's CPU time, which does not stretch when
+# other programs load the machine, so the same calls hit them anywhere.
 FAST_S = 0.010
 ATTACK_TIMEOUT_S = 0.5
 # The fastest of a few runs: the minimum is the run least disturbed by
@@ -37,6 +39,10 @@ ATTACK_REPEATS = 3
 # backtracking: the original's answer is then unknown, and a rewrite that
 # slow is not a fix.
 SAMPLE_TIMEOUT_S = 0.1
+# The parent's wall-clock kill, as a multiple of a call's CPU limit. On POSIX
+# the child's own CPU timer stops a call first, unless the machine gives it
+# less than this share of a CPU; elsewhere this kill is what stops a runaway.
+WALL_SAFETY_FACTOR = 20
 # A rewrite is only called verified when the original answered on all but
 # this share of the test strings; otherwise the comparison proves too little.
 UNANSWERED_SHARE_ALLOWED = 0.1
@@ -124,7 +130,7 @@ class _Tally:
     def shortfall(self, minimum: int) -> str | None:
         """Why the agreement is too little evidence, or None when it is enough."""
         if self.unanswered > UNANSWERED_SHARE_ALLOWED * self.total:
-            return (f"the original gave no answer within {SAMPLE_TIMEOUT_S:g} s on "
+            return (f"the original gave no answer within {SAMPLE_TIMEOUT_S:g} s of CPU time on "
                     f"{self.unanswered} of {self.total} test strings, so only {self.agreed} "
                     "could be compared")
         if self.agreed < minimum:
@@ -365,18 +371,20 @@ class Verifier:
         self._old_runs.update(((shape, text), run) for text, run in zip(missing, runs))
         return [self._old_runs[shape, text] for text in texts]
 
-    def _run(self, pattern: str, texts: list[str], timeout_s: float,
+    def _run(self, pattern: str, texts: list[str], cpu_limit_s: float,
              stop_at_timeout: bool = False, method: str | None = None) -> list[MatchRun]:
         """ChildMatcher.run (in the pattern's mode unless method says
-        otherwise), counted as work; OutOfWork or OutOfTime past the limits.
+        otherwise) with a CPU limit per call, counted as work; OutOfWork or
+        OutOfTime past the limits.
 
         Work counts the strings actually run, after the call, so it does not
         depend on how the batch was split.
         """
         if self.work >= self._work_limit:
             raise OutOfWork
-        runs = self._child.run(pattern, self._flags, method or self._mode, texts, timeout_s,
-                               stop_at_timeout=stop_at_timeout, deadline=self._deadline)
+        runs = self._child.run(pattern, self._flags, method or self._mode, texts,
+                               WALL_SAFETY_FACTOR * cpu_limit_s, stop_at_timeout=stop_at_timeout,
+                               deadline=self._deadline, cpu_limit_s=cpu_limit_s)
         self.work += len(runs)
         self._check_time()
         return runs
@@ -438,7 +446,7 @@ def _visible(run: MatchRun, with_groups: bool, shape: str):
 
 def _describe(run: MatchRun, with_groups: bool) -> str:
     if run.timed_out:
-        return f"no answer within {SAMPLE_TIMEOUT_S:g} s"
+        return f"no answer within {SAMPLE_TIMEOUT_S:g} s of CPU time"
     if run.regs is None:
         return "no match"
     text = f"span {run.regs[0]}"

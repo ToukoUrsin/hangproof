@@ -12,6 +12,7 @@ import json
 import math
 import queue
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -53,7 +54,10 @@ EXPONENTIAL_SINGLE_STEPS = 64
 # the child around the re call alone: process start-up, compilation and the
 # pipe never count towards a measured time.
 _CHILD_SOURCE = """\
-import json, re, sys, time
+import json, re, signal, sys, time
+# A CPU-time limit per call: when it passes, the kernel ends this process with
+# SIGPROF (no handler is installed, and a match running in C could not run one).
+CPU_TIMER = getattr(signal, "setitimer", None)
 def regs(found):
     return found.regs if found else None
 def answer(regex, method, text):
@@ -65,16 +69,20 @@ def answer(regex, method, text):
     return regs(getattr(regex, method)(text))
 compiled = {}
 for line in sys.stdin:
-    pattern, flags, method, texts = json.loads(line)
+    pattern, flags, method, texts, cpu_limit = json.loads(line)
     if (pattern, flags) not in compiled:
         compiled[pattern, flags] = re.compile(pattern, flags)
     regex = compiled[pattern, flags]
     for text in texts:
         start, cpu_start = time.perf_counter(), time.process_time()
+        if cpu_limit and CPU_TIMER:
+            CPU_TIMER(signal.ITIMER_PROF, cpu_limit)
         try:
             result, error = answer(regex, method, text), None
         except Exception as exc:  # re itself can fail on a valid pattern (a CPython bug)
             result, error = None, f"re raised {type(exc).__name__}: {exc}"
+        if cpu_limit and CPU_TIMER:
+            CPU_TIMER(signal.ITIMER_PROF, 0)
         seconds = time.perf_counter() - start
         cpu = time.process_time() - cpu_start
         print(json.dumps([seconds, cpu, result, error]), flush=True)
@@ -149,7 +157,8 @@ class ChildMatcher:
         return self.run(pattern, flags, method, [text], timeout_s)[0]
 
     def run(self, pattern: str, flags: int, method: str, texts: list[str], timeout_s: float,
-            stop_at_timeout: bool = False, deadline: float | None = None) -> list[MatchRun]:
+            stop_at_timeout: bool = False, deadline: float | None = None,
+            cpu_limit_s: float | None = None) -> list[MatchRun]:
         """re.<method>(pattern, text, flags) for each text, in order.
 
         A call still running after timeout_s is killed with its process and
@@ -159,30 +168,45 @@ class ChildMatcher:
         parent from the moment it started waiting. deadline (a
         time.monotonic() value) bounds the whole batch: no wait runs past
         it, and once it has passed the remaining texts are not run.
+
+        cpu_limit_s, when given, is a limit on each call's CPU time, which
+        unlike wall time does not stretch when other programs load the
+        machine: a call over it is timed out at exactly that cost, so the
+        same strings time out on a quiet and a busy machine. On POSIX the
+        child's kernel enforces it (SIGPROF); elsewhere a finished call over
+        it is marked timed out, and timeout_s alone stops a runaway.
         """
         if method not in CALLS:
             raise ValueError(f"method must be one of {', '.join(CALLS)}, not {method!r}")
         runs: list[MatchRun] = []
         while len(runs) < len(texts):
             remaining = texts[len(runs):]
-            self._send([pattern, flags, method, remaining])
+            self._send([pattern, flags, method, remaining, cpu_limit_s])
             for _ in remaining:
                 wait = _wait_until(timeout_s, deadline)
                 line = self._read_line(wait) if wait > 0 else None
                 if line is _DIED:
-                    self.close()
-                    runs.append(MatchRun(0.0, None, timed_out=True, crashed=True))
+                    runs.append(self._death(cpu_limit_s))
                     break
                 if line is None:
                     self.close()
                     if wait > 0:
                         runs.append(MatchRun(wait, None, timed_out=True))
                     break
-                runs.append(_parse_answer(line))
+                runs.append(_within(_parse_answer(line), cpu_limit_s))
             out_of_time = deadline is not None and time.monotonic() >= deadline
             if out_of_time or (stop_at_timeout and runs and runs[-1].timed_out):
                 break
         return runs
+
+    def _death(self, cpu_limit_s: float | None) -> MatchRun:
+        """The run whose answer never came because the child ended: its CPU
+        limit (SIGPROF), which is a time-out at that cost, or a crash."""
+        code = self._process.wait()
+        self.close()
+        if cpu_limit_s and code == -_CPU_LIMIT_SIGNAL:
+            return MatchRun(cpu_limit_s, None, timed_out=True, cpu_seconds=cpu_limit_s)
+        return MatchRun(0.0, None, timed_out=True, crashed=True)
 
     def _send(self, request: list) -> None:
         """Hand the request to the child, starting a fresh one if it is gone."""
@@ -221,6 +245,16 @@ class ChildMatcher:
 
 # What _read_line returns when the child's output ended before its answer.
 _DIED = object()
+# The signal the child's CPU timer ends it with; None where there is none (Windows).
+_CPU_LIMIT_SIGNAL = getattr(signal, "SIGPROF", None)
+
+
+def _within(run: MatchRun, cpu_limit_s: float | None) -> MatchRun:
+    """run, marked timed out at the limit if it finished but used more CPU
+    time than cpu_limit_s (where no kernel timer stopped it first)."""
+    if cpu_limit_s is None or run.cpu_seconds is None or run.cpu_seconds <= cpu_limit_s:
+        return run
+    return MatchRun(cpu_limit_s, None, timed_out=True, cpu_seconds=cpu_limit_s)
 
 
 def _wait_until(timeout_s: float, deadline: float | None) -> float:

@@ -6,8 +6,8 @@ own syntax tree (ast) so it always parses: a comparison flipped (< to <=,
 with "or", a condition negated, a return value replaced by None, or a
 statement inside a function dropped. A seeded sample of every such site in
 hangproof/*.py and hangproof/fix/**/*.py is tested against the fast part of
-the suite (FAST_MODULES without SLOW_TESTS), each mutant in its own copy of
-the checkout, several at once. A mutant is killed when any test fails or
+the suite (FAST_MODULES without SLOW_TESTS and LOAD_SENSITIVE_TESTS), each
+mutant in its own copy of the checkout, several at once. A mutant is killed when any test fails or
 the run passes its time limit; one that survives is a bug the suite would
 not catch, or a change that means the same (an equivalent mutant), and is
 listed with its file, line and change so that a reader can tell which.
@@ -63,6 +63,12 @@ SLOW_TESTS = (
     "tests.test_cli.CommandLineUsageTest.test_wrong_calls",   # 1.2 s, argument errors only
     "tests.test_fix.TimeBoundTest",   # 3 tests, 2-11.6 s each: the fixer's deadlines
     "tests.test_engine.JudgeRoundOneTest",   # times real hangs in-process, one ran past 100 s
+)
+# Left out because they load the machine themselves to test that the answer
+# does not depend on load; with every copy of the suite running at once they
+# failed (2026-12-20, 8 copies on 8 vCPU), which would kill mutants by noise.
+LOAD_SENSITIVE_TESTS = (
+    "tests.test_fix.MachineIndependenceTest",
 )
 # A mutant can make a loop run for ever; it is stopped at this many times the
 # unmutated suite's time (with a floor for a slow start), and counts as killed.
@@ -237,9 +243,11 @@ def mutated_source(source: str, mutant: Mutant) -> str:
 # --- running the suite against a mutant --------------------------------------
 
 def fast_test_ids() -> list[str]:
-    """Every test in FAST_MODULES whose id does not start with a SLOW_TESTS entry."""
+    """Every test in FAST_MODULES whose id does not start with an entry of
+    SLOW_TESTS or LOAD_SENSITIVE_TESTS."""
+    left_out = SLOW_TESTS + LOAD_SENSITIVE_TESTS
     suite = unittest.TestLoader().loadTestsFromNames(FAST_MODULES)
-    return [test.id() for test in _flatten(suite) if not test.id().startswith(SLOW_TESTS)]
+    return [test.id() for test in _flatten(suite) if not test.id().startswith(left_out)]
 
 
 def _flatten(suite):
@@ -402,6 +410,7 @@ def summarise(mutants: list[Mutant], outcomes: list[Outcome], sites: Counter, te
         "python": platform.python_version(),
         "seconds": round(seconds, 1),
         "tests": {"modules": list(FAST_MODULES), "excluded_as_slow": list(SLOW_TESTS),
+                  "excluded_as_load_sensitive": list(LOAD_SENSITIVE_TESTS),
                   "failing_unmutated": list(baseline.failing), "count": len(used),
                   "unmutated_seconds": round(baseline.seconds, 1)},
         "possible_mutants": sum(sites.values()),
