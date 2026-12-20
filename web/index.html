@@ -341,7 +341,9 @@ function readingRow(why, reading, k) {
   const words = [];
   codePoints(why.pump).slice(0, MAX_WHY_CHARS).forEach((ch, i) => {
     const span = reading.spans[i], restart = reading.restarts[i];
-    const by = span ? fragment(why, span) : "?";
+    // No span: a letter several words of a list share has no single place in the
+    // pattern (docs/DESIGN.md, why.py), so it is named as shared instead.
+    const by = span ? fragment(why, span) : "shared";
     const cell = document.createElement("span");
     cell.className = "cell" + (restart ? " restart" : "");
     const glyph = document.createElement("code");
@@ -351,7 +353,8 @@ function readingRow(why, reading, k) {
     note.textContent = restart ? by + " \u21bb " + fragment(why, restart) : by;
     cell.append(glyph, note);
     row.append(cell);
-    words.push(pyRepr(ch) + " read by " + by + (restart ? ", starting a new round of " + fragment(why, restart) : ""));
+    const reader = span ? "read by " + by : "read by a letter several of the words share";
+    words.push(pyRepr(ch) + " " + reader + (restart ? ", starting a new round of " + fragment(why, restart) : ""));
   });
   if (codePoints(why.pump).length > MAX_WHY_CHARS) row.append("\u2026");
   row.setAttribute("aria-label", "Way " + (k + 1) + ": " + words.join("; "));
