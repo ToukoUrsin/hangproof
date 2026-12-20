@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 
 from .. import ambiguity
 from ..generate import sample
-from ..model import EXPONENTIAL, Fix, FixStep, Pump
+from ..model import EXPONENTIAL, FINITE, Fix, FixStep, Pump
 from ..prove import ChildMatcher, MatchRun
 from .tree import describe_step
 
@@ -49,6 +49,9 @@ MIN_DECIDED = 2_000
 # needs this many times the evidence, drawn from a wider sample.
 UNPROVEN_FACTOR = 3
 UNPROVEN_SAMPLES = 8_000
+# Strings compared per child call: small enough to stop soon after the first
+# disagreement, large enough that the pipe is not the cost.
+COMPARE_CHUNK = 500
 # Every way the comparison is made, and how a report names a missing one.
 CALL_SHAPES = ("search", "match", "fullmatch", "finditer", "search_from")
 SHAPE_WORDS = {"search": "re.search", "match": "re.match", "fullmatch": "re.fullmatch",
@@ -139,31 +142,45 @@ class _Tally:
 _UNANSWERED = MatchRun(0.0, None, timed_out=True)
 
 
-class OutOfTime(Exception):
-    """The fix search reached its deadline; the evidence for the current candidate is incomplete."""
+class SearchStopped(Exception):
+    """The fix search reached a limit; the current candidate's evidence is incomplete."""
+
+
+class OutOfWork(SearchStopped):
+    """The work limit: strings run in the child. It falls at the same point of
+    the search on every machine, so the same input gets the same fix."""
+
+
+class OutOfTime(SearchStopped):
+    """The wall-clock safety net, reached only on a very slow or busy machine."""
 
 
 
 class Verifier:
     """Checks candidate rewrites of one pattern against the same evidence.
 
-    Every measurement stops at deadline (a time.monotonic() value); a method
-    that cannot finish its evidence by then raises OutOfTime rather than
-    report a half-measured result.
+    Each string run in the child counts as one unit of work; past work_limit
+    units the next measurement raises OutOfWork, the same point on every
+    machine. Every measurement also stops at deadline (a time.monotonic()
+    value), the safety net, and then raises OutOfTime. Either way no
+    half-measured result is reported.
     """
 
     def __init__(self, pattern: str, flags: int, mode: str, pumps: tuple[Pump, ...],
                  samples: int, seed: int, attack_chars: int, child: ChildMatcher,
-                 deadline: float = math.inf):
+                 deadline: float = math.inf, work_limit: float = math.inf):
         self.pattern, self._flags, self._mode = pattern, flags, mode
         self._pumps, self._samples, self._seed = pumps, samples, seed
         self._attack_chars = attack_chars
         self._child = child
         self._deadline = deadline
+        self._work_limit = work_limit
+        self.work = 0
         self._texts = sample(pattern, flags, samples, seed, pumps)
         self._check_time()
         self._groups = re.compile(pattern, flags).groups
         self._old_runs: dict[tuple[str, str], MatchRun] = {}
+        self._old_timeouts: dict[str, int] = {}
         self._wide: list[str] | None = None
 
     def check(self, candidate: str, steps: tuple[FixStep, ...]) -> Fix | None:
@@ -180,7 +197,9 @@ class Verifier:
         base = self._texts if exact else self._wide_texts()
         own_count = max(1, len(base) // OWN_SAMPLES_SHARE)
         own = sample(candidate, self._flags, own_count, self._seed, self._pumps)
-        texts = list(dict.fromkeys(base + own))
+        # Shortest first: the first disagreement found is then the shortest
+        # counterexample, and comparing can stop there.
+        texts = sorted(dict.fromkeys(base + own), key=len)
         tally = self._tally(candidate, texts, self._mode, same_groups)
         how = "; ".join(describe_step(step) for step in steps)
         fix = Fix(candidate, how, attack_seconds, tally.agreed, len(tally.differing), steps=steps)
@@ -214,14 +233,22 @@ class Verifier:
         return self._wide
 
     def _tally(self, candidate: str, texts: list[str], shape: str, same_groups: bool) -> _Tally:
-        """Old and new compared on texts when both are called as shape."""
-        old_runs = self._old(texts, shape)
-        # A rewrite that takes too long on a test string is no fix: stop it there.
-        new_runs = self._run(candidate, texts, SAMPLE_TIMEOUT_S, stop_at_timeout=True, method=shape)
-        tally = _Tally(shape, len(texts))
-        for text, old, new in zip(texts, old_runs, new_runs):
-            tally.add(text, old, new, same_groups)
-        tally.unanswered = sum(run.timed_out for run in old_runs)
+        """Old and new compared on texts when both are called as shape, a
+        chunk at a time, stopping after the chunk with the first disagreement:
+        one is enough to reject the rewrite."""
+        tally = _Tally(shape, 0)
+        for start in range(0, len(texts), COMPARE_CHUNK):
+            chunk = texts[start:start + COMPARE_CHUNK]
+            old_runs = self._old(chunk, shape)
+            # A rewrite that takes too long on a test string is no fix: stop it there.
+            new_runs = self._run(candidate, chunk, SAMPLE_TIMEOUT_S, stop_at_timeout=True,
+                                 method=shape)
+            for text, old, new in zip(chunk, old_runs, new_runs):
+                tally.add(text, old, new, same_groups)
+            tally.total += len(chunk)
+            tally.unanswered += sum(run.timed_out for run in old_runs)
+            if tally.differing:
+                break
         return tally
 
     def residual(self, candidate: str) -> Residual:
@@ -249,15 +276,16 @@ class Verifier:
         timed = [(self._best_time(candidate, self._attack(pump, chars)), pump)
                  for pump in analysis.pumps]
         seconds, slowest_pump = max(timed, key=lambda pair: pair[0])
-        growth = self._measured_growth(candidate, slowest_pump, chars, seconds)
-        worst = analysis.pumps[0]
-        if worst.kind == EXPONENTIAL:
-            found, degree = EXPONENTIAL, math.inf
+        if slowest_pump.kind == FINITE:
+            # A fixed input has no length to vary, so no growth can be measured.
+            growth, shown_chars = None, len(self._attack(slowest_pump, chars))
         else:
-            found, degree = f"polynomial, degree {worst.degree}", worst.degree
+            growth = self._measured_growth(candidate, slowest_pump, chars, seconds)
+            shown_chars = chars
+        found, degree = _static_label(analysis.pumps[0])
         if growth is not None:
             degree = growth   # what the real engine did outranks what the analysis allows
-        return Residual(describe_residual(found, seconds, chars, growth), seconds, degree)
+        return Residual(describe_residual(found, seconds, shown_chars, growth), seconds, degree)
 
     def _measured_growth(self, candidate: str, pump: Pump, chars: int,
                          seconds: float) -> float | None:
@@ -290,20 +318,25 @@ class Verifier:
 
     @staticmethod
     def _attack(pump: Pump, chars: int) -> str:
-        """The pump's attack string at about chars characters."""
+        """The pump's attack string at about chars characters (a finite pump's
+        attack is fixed: its length is set by the pattern, not by chars)."""
+        if pump.kind == FINITE:
+            return pump.attack(0)
         n = max(1, (chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump))
         return pump.attack(n)
 
     def _best_time(self, candidate: str, attack: str) -> float:
         """Best of up to ATTACK_REPEATS runs, stopping at the first fast one
         or a clearly slow one. A run killed at ATTACK_TIMEOUT_S counts as
-        that time; a run whose process died counts as infinitely slow."""
+        that time; a run whose process died counts as infinitely slow. The
+        time is the call's CPU time, the same on a quiet and a busy machine."""
         best = math.inf
         for _ in range(ATTACK_REPEATS):
             run = self._run(candidate, [attack], ATTACK_TIMEOUT_S)[0]
             if run.crashed:
                 return math.inf   # no time was measured, so it cannot vouch for speed
-            best = min(best, run.seconds)
+            # CPU time, so that a busy machine does not turn a fast rewrite slow.
+            best = min(best, run.cost)
             if best < FAST_S or best > CLEARLY_SLOW_S:
                 break
         return best
@@ -312,8 +345,8 @@ class Verifier:
         """The original's runs as shape, made once per text and shared by all candidates.
 
         Shortest texts first, because the original is slowest on long ones:
-        after ORIGINAL_TIMEOUTS_ALLOWED timeouts the longer rest is left
-        unanswered rather than costing SAMPLE_TIMEOUT_S each. In the other
+        after ORIGINAL_TIMEOUTS_ALLOWED timeouts in one call shape the longer
+        rest is left unanswered rather than costing SAMPLE_TIMEOUT_S each. In the other
         call shapes, texts the original could not answer in its own mode are
         not tried again.
         """
@@ -323,28 +356,43 @@ class Verifier:
             self._old_runs.update(((shape, text), _UNANSWERED) for text in hopeless)
             missing = [text for text in missing if (shape, text) not in self._old_runs]
         runs: list[MatchRun] = []
-        timeouts = 0
-        while len(runs) < len(missing) and timeouts < ORIGINAL_TIMEOUTS_ALLOWED:
+        while len(runs) < len(missing) and self._old_timeouts.get(shape, 0) < ORIGINAL_TIMEOUTS_ALLOWED:
             batch = self._run(self.pattern, missing[len(runs):], SAMPLE_TIMEOUT_S,
                               stop_at_timeout=True, method=shape)
             runs += batch
-            timeouts += batch[-1].timed_out
+            self._old_timeouts[shape] = self._old_timeouts.get(shape, 0) + batch[-1].timed_out
         runs += [_UNANSWERED] * (len(missing) - len(runs))
         self._old_runs.update(((shape, text), run) for text, run in zip(missing, runs))
         return [self._old_runs[shape, text] for text in texts]
 
     def _run(self, pattern: str, texts: list[str], timeout_s: float,
              stop_at_timeout: bool = False, method: str | None = None) -> list[MatchRun]:
-        """ChildMatcher.run under the deadline (in the pattern's mode unless
-        method says otherwise); OutOfTime if the deadline was reached."""
+        """ChildMatcher.run (in the pattern's mode unless method says
+        otherwise), counted as work; OutOfWork or OutOfTime past the limits.
+
+        Work counts the strings actually run, after the call, so it does not
+        depend on how the batch was split.
+        """
+        if self.work >= self._work_limit:
+            raise OutOfWork
         runs = self._child.run(pattern, self._flags, method or self._mode, texts, timeout_s,
                                stop_at_timeout=stop_at_timeout, deadline=self._deadline)
+        self.work += len(runs)
         self._check_time()
         return runs
 
     def _check_time(self) -> None:
         if time.monotonic() >= self._deadline:
             raise OutOfTime
+
+
+def _static_label(pump: Pump) -> tuple[str, float]:
+    """The analysis's worst pump in words, and the degree it stands for."""
+    if pump.kind == EXPONENTIAL:
+        return EXPONENTIAL, math.inf
+    if pump.kind == FINITE:
+        return "finite (one fixed input, set by the pattern's size)", 0
+    return f"polynomial, degree {pump.degree}", pump.degree
 
 
 def describe_residual(found: str, seconds: float, chars: int, growth: float | None) -> str:

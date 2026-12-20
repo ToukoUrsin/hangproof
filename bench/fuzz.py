@@ -19,7 +19,8 @@ hangproof does not control:
   fresh strings (another seed, plus strings hangproof's own sampler never
   makes: every short string over the alphabet, random strings, and one or two
   edits of walks of either pattern), and every attack the fix claims to
-  defuse is timed on it at four times the length the fixer measured. Any
+  defuse is timed on it at four times the length the fixer measured (a
+  finite attack, which has nothing to repeat, at its own length). Any
   difference, or a run of 1 s or more, is a FALSE FIX. A rewrite whose fresh
   analysis says "safe" also gets the generic attacks, like any SAFE verdict.
 
@@ -43,6 +44,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -114,7 +116,9 @@ HASH_SEEDS = ("1", "2")
 FINDING_KINDS = ("crash", "nondeterministic", "nondeterministic_across_hash_seeds",
                  "over_time_limit", "stuck", "invalid_mismatch", "unanalysed_called_safe",
                  "false_safe", "superlinear_safe", "false_fix_disagrees", "false_fix_slow",
-                 "false_safe_in_fix", "superlinear_safe_in_fix")
+                 "false_safe_in_fix", "superlinear_safe_in_fix",
+                 # the fuzz's own matcher process died on this case: no verdict either way
+                 "matcher_error")
 
 
 @dataclass(frozen=True)
@@ -248,7 +252,11 @@ def generate_cases(seed: int, count: int) -> list[Case]:
 # The child reads one request per line, [calls, shapes], and answers one line
 # per call per shape as soon as it is done, so the parent always knows which
 # call a stuck child is in. A text travels as its shape, head + unit * count
-# + tail, so a 20,000-character attack costs a few bytes on the pipe.
+# + tail, so a 20,000-character attack costs a few bytes on the pipe. An
+# exception raised by re itself is an answer too, named in the third field:
+# CPython 3.12.3 raises SystemError ("The span of capturing group is wrong")
+# for some valid patterns with atomic groups, such as
+# (?>(a{1,3}){2,}|\sa){1,3}+ on fuzz case 3374's strings.
 _CHILD_SOURCE = """\
 import json, re, sys, time
 for line in sys.stdin:
@@ -257,20 +265,26 @@ for line in sys.stdin:
     for head, unit, count, tail in shapes:
         text = head + unit * count + tail
         for method in methods:
+            found = error = None
             start = time.perf_counter()
-            found = method(text)
+            try:
+                found = method(text)
+            except Exception as raised:
+                error = type(raised).__name__
             seconds = time.perf_counter() - start
-            print(json.dumps([seconds, found.regs if found else None]), flush=True)
+            print(json.dumps([seconds, found.regs if found else None, error]), flush=True)
 """
 
 
 @dataclass(frozen=True)
 class Run:
-    """One re call made in the child: its time, and Match.regs (None: no match)."""
+    """One re call made in the child: its time, and Match.regs (None: no
+    match), or the name of the exception re raised."""
 
     seconds: float
     regs: tuple | None
     killed: bool = False
+    error: str | None = None
 
 
 def shape_text(shape) -> str:
@@ -297,6 +311,7 @@ class Matcher:
         self._process: subprocess.Popen | None = None
         self._lines: queue.Queue | None = None
         self._reader: threading.Thread | None = None
+        self._errors = None   # the child's stderr, kept to explain an unexpected exit
 
     def __enter__(self) -> Matcher:
         return self
@@ -314,7 +329,8 @@ class Matcher:
         self._reader.join(READER_JOIN_S)
         self._process.stdin.close()
         self._process.stdout.close()
-        self._process = self._lines = self._reader = None
+        self._errors.close()
+        self._process = self._lines = self._reader = self._errors = None
 
     def run(self, calls, shapes, kill_s: float, max_kills: int | None = None) -> list[list]:
         """For each shape, one Run per call, in order.
@@ -347,8 +363,8 @@ class Matcher:
                 self.close()
                 row.append(Run(kill_s, None, killed=True))
                 return row + [None] * (width - len(row))
-            seconds, regs = json.loads(line)
-            row.append(Run(seconds, None if regs is None else tuple(map(tuple, regs))))
+            seconds, regs, error = json.loads(line)
+            row.append(Run(seconds, None if regs is None else tuple(map(tuple, regs)), error=error))
         return row
 
     def _send(self, request: list) -> None:
@@ -360,9 +376,12 @@ class Matcher:
     def _start(self) -> None:
         # -I: no PYTHON* variables, user site or current directory, so the
         # child runs the standard library's re and nothing else.
+        # stderr goes to a file, not a pipe: nobody reads it while the child
+        # runs, and a full pipe would block the child mid-answer.
+        self._errors = tempfile.TemporaryFile()
         self._process = subprocess.Popen([sys.executable, "-I", "-c", _CHILD_SOURCE],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL)
+                                         stderr=self._errors)
         self._lines = queue.Queue()
         self._reader = threading.Thread(target=_copy_lines, args=(self._process.stdout, self._lines),
                                         daemon=True)
@@ -376,8 +395,10 @@ class Matcher:
             return None
         if line is None:
             code = self._process.wait()
+            self._errors.seek(0)
+            last = (self._errors.read().decode("utf-8", "replace").strip().splitlines() or [""])[-1]
             self.close()
-            raise ChildProcessError(f"the matcher process exited with code {code}")
+            raise ChildProcessError(f"the matcher process exited with code {code}: {last}")
         return line
 
 
@@ -670,6 +691,8 @@ def compare(original: str, rewrite: str, flags: int, mode: str, texts: list[str]
 
 
 def _visible(run: Run, with_groups: bool):
+    if run.error is not None:
+        return ("raises", run.error)
     if run.regs is None:
         return None
     return run.regs if with_groups else run.regs[0]
@@ -678,6 +701,8 @@ def _visible(run: Run, with_groups: bool):
 def _describe(run: Run) -> str:
     if run.killed:
         return f"no answer within {run.seconds:g} s"
+    if run.error is not None:
+        return f"re raises {run.error}"
     return "no match" if run.regs is None else f"regs {run.regs}"
 
 
@@ -716,9 +741,17 @@ def _attack_findings(attacked: AttackReport, case: Case, kind_suffix: str = "",
     return []
 
 
+def _fix_attack_shape(pump) -> tuple[str, str, int, str]:
+    """The pump's attack at FIX_ATTACK_CHARS characters. A finite pump has
+    nothing to repeat: its one fixed input is the attack, at its own length."""
+    if not pump.pump:
+        return (pump.prefix, "", 0, pump.suffix)
+    count = (FIX_ATTACK_CHARS - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
+    return (pump.prefix, pump.pump, count, pump.suffix)
+
+
 def _slowest_attack_on(rewrite: str, case: Case, pumps, matcher: Matcher) -> float:
-    shapes = [(p.prefix, p.pump, (FIX_ATTACK_CHARS - len(p.prefix) - len(p.suffix)) // len(p.pump),
-               p.suffix) for p in pumps]
+    shapes = [_fix_attack_shape(pump) for pump in pumps]
     rows = matcher.run([(rewrite, case.flags, case.mode)], shapes, SCREEN_KILL_S)
     slowest = 0.0
     for shape, (run,) in zip(shapes, rows):
@@ -741,13 +774,17 @@ def examine(case: Case, sample_size: int = FRESH_SAMPLE) -> dict:
               "fingerprint": static.fingerprint}
     if result is None:
         return report
-    with Matcher() as matcher:
-        if result.verdict is Verdict.SAFE:
-            attacked = attack_generically(case.pattern, case.flags, case.mode, matcher)
-            report["attacks"] = attacked.attacks
-            findings += _attack_findings(attacked, case)
-        elif result.verdict is Verdict.CAN_HANG:
-            report["fix"] = _fix_report(case, sample_size, matcher, findings)
+    try:
+        with Matcher() as matcher:
+            if result.verdict is Verdict.SAFE:
+                attacked = attack_generically(case.pattern, case.flags, case.mode, matcher)
+                report["attacks"] = attacked.attacks
+                findings += _attack_findings(attacked, case)
+            elif result.verdict is Verdict.CAN_HANG:
+                report["fix"] = _fix_report(case, sample_size, matcher, findings)
+    except ChildProcessError as error:
+        # The oracle failed, not hangproof: the case is listed, the run goes on.
+        findings.append(Finding("matcher_error", case, str(error)))
     return report
 
 

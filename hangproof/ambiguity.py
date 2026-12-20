@@ -108,6 +108,8 @@ def analyse(pattern: str, flags: int = 0, mode: str = "search",
     budget = Budget(work_limit, time_cap_s)
     try:
         parsed = syntax.parse(pattern, flags)
+    except syntax.NestingTooDeep as deep:
+        return Analysis((), (str(deep),), ())
     except RecursionError:
         return _unfinished((), (), (), BUDGET_EXCEEDED)
     if _straight(parsed.root):
@@ -222,11 +224,22 @@ class _PumpFinder:
             return   # nothing polynomial can be steeper than a confirmed exponential pump
         for view, pairs in zip(self.views, pair_graphs):
             self._polynomial(view, pairs)
+        if not self.pumps and not self.unconfirmed:
+            self._finite_blowup()
         if None in pair_graphs:
             if not self.pumps and not self.unconfirmed:
                 raise BudgetExceeded("work")   # no pump, and the search was not finished
             self.notes.add("the search for exponential pumps ran out of its share of the work "
                            "limit; a steeper pump than the one reported may exist")
+
+    def _finite_blowup(self) -> None:
+        """The last check before a pattern is called safe: no pump grows with
+        the input, but a fixed input may still have too many parses (see
+        AttackBuilder.finite_blowup)."""
+        view = self.views[TOP_SCOPE]
+        found = self.attacks.finite_blowup(view)
+        if found is not None:
+            self._keep(view, found)
 
     def _exponential_within_share(self, views: list[View]) -> list[dict | None]:
         """The pair graphs of the EDA search, which gets EDA_SHARE of the work

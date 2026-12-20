@@ -19,7 +19,7 @@ from pathlib import Path
 
 from bench.fuzz import (Case, Matcher, attack_generically, compare, compiles, fix_findings,
                         fresh_sample, generate_cases, has_unanalysed_construct, hash_seed_fingerprint,
-                        static_findings, superlinear_growth)
+                        plain, static_findings, superlinear_growth)
 from hangproof.api import check
 from hangproof.fix import suggest
 from hangproof.model import Verdict
@@ -51,6 +51,18 @@ class OracleTest(unittest.TestCase):
                                [("a" * 40 + "!", "", 0, ""), ("aa", "", 0, "")], kill_s=0.2)
         self.assertTrue(rows[0][0].killed)
         self.assertEqual(rows[1][0].regs, ((0, 2), (0, 2)))
+
+    def test_an_exception_inside_re_is_an_answer_not_a_dead_matcher(self):
+        # CPython 3.12.3's re raises SystemError on this valid pattern and text
+        # (fuzz case 3374); a fixed re answers normally. Either way the matcher
+        # must answer and go on to the next text.
+        text = "aaaa\na\x0baba\n\u2160 a\x0bb\t\x0b\ra\u0663"
+        with Matcher() as matcher:
+            rows = matcher.run([(r"(?>(a{1,3}){2,}|\sa){1,3}+", 0, "match")],
+                               [plain(text), plain("aa")], kill_s=1.0)
+        self.assertIn(rows[0][0].error, (None, "SystemError"))
+        # {2,} needs two rounds, so the group holds the second "a".
+        self.assertEqual(rows[1][0].regs, ((0, 2), (1, 2)))
 
     def test_generic_attacks_find_a_nested_quantifier_hang(self):
         with Matcher() as matcher:

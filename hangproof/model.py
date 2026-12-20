@@ -16,6 +16,10 @@ MODES = ("search", "match", "fullmatch")
 # Pump.kind. Plain strings, so that results serialise to the same JSON.
 EXPONENTIAL = "exponential"
 POLYNOMIAL = "polynomial"
+# No pump grows with the input, but one input whose length the pattern's own
+# size sets has too many parses: the attack is fixed (prefix + suffix, empty
+# pump), and the work grows with the pattern, not with the input.
+FINITE = "finite"
 
 
 class Verdict(str, enum.Enum):
@@ -28,7 +32,7 @@ class Verdict(str, enum.Enum):
 
 @dataclass(frozen=True)
 class Pump:
-    kind: str                 # EXPONENTIAL or POLYNOMIAL
+    kind: str                 # EXPONENTIAL, POLYNOMIAL or FINITE
     degree: int | None        # polynomial degree k (time ~ n^k); None for exponential
     prefix: str
     pump: str

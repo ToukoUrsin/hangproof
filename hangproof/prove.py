@@ -18,13 +18,17 @@ import threading
 import time
 from dataclasses import dataclass, replace
 
-from .model import EXPONENTIAL, MODES, POLYNOMIAL, Proof, Pump
+from .model import EXPONENTIAL, FINITE, MODES, POLYNOMIAL, Proof, Pump
 
 # What the child can run: one call in a mode, every non-overlapping match
 # (what findall, finditer, sub and split see), or searches from later
 # positions (pattern.search(s, pos), where lookbehinds see before pos).
 CALLS = MODES + ("finditer", "search_from")
-KINDS = (EXPONENTIAL, POLYNOMIAL)
+KINDS = (EXPONENTIAL, POLYNOMIAL, FINITE)
+FIXED_INPUT = "fixed input: the work grows with the pattern, not the input"
+# A fixed attack is timed this many times and its fastest run counts, so a
+# machine hiccup cannot pass the budget for it.
+FIXED_REPEATS = 3
 
 # Runs faster than this are dominated by timer resolution and interpreter
 # noise, so they say nothing about how the time grows.
@@ -66,10 +70,11 @@ for line in sys.stdin:
         compiled[pattern, flags] = re.compile(pattern, flags)
     regex = compiled[pattern, flags]
     for text in texts:
-        start = time.perf_counter()
+        start, cpu_start = time.perf_counter(), time.process_time()
         result = answer(regex, method, text)
         seconds = time.perf_counter() - start
-        print(json.dumps([seconds, result]), flush=True)
+        cpu = time.process_time() - cpu_start
+        print(json.dumps([seconds, cpu, result]), flush=True)
 """
 
 
@@ -85,6 +90,14 @@ class MatchRun:
     # The child process died (out of memory, killed from outside) before it
     # answered: the call has no answer and no time, not even a lower bound.
     crashed: bool = False
+    # CPU time of the call in the child: unlike seconds (wall time) it does
+    # not grow when other programs share the machine.
+    cpu_seconds: float | None = None
+
+    @property
+    def cost(self) -> float:
+        """What the call cost the matcher: its CPU time when measured, else its wall time."""
+        return self.seconds if self.cpu_seconds is None else self.cpu_seconds
 
 
 class ChildMatcher:
@@ -214,8 +227,8 @@ def _copy_lines(stream, answers: queue.Queue) -> None:
 
 
 def _parse_answer(line: bytes) -> MatchRun:
-    seconds, answer = json.loads(line)
-    return MatchRun(seconds, _frozen(answer))
+    seconds, cpu_seconds, answer = json.loads(line)
+    return MatchRun(seconds, _frozen(answer), cpu_seconds=cpu_seconds)
 
 
 def _frozen(value):
@@ -245,6 +258,8 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
     if not (math.isfinite(deadline_s) and deadline_s > 0):
         raise ValueError("deadline_s must be a positive number of seconds")
     re.compile(pattern, flags)  # raise re.error here, not as a dead child process
+    if pump.kind == FINITE:
+        return _prove_fixed(pattern, flags, mode, pump, budget_s, per_try_timeout_s, deadline_s)
     largest_n = (cap_chars - len(pump.prefix) - len(pump.suffix)) // len(pump.pump)
     deadline = _Deadline(deadline_s)
     with ChildMatcher() as child:
@@ -290,6 +305,39 @@ class _Deadline:
         the run's own limit, timeout_s, was longer."""
         if allowed < timeout_s:
             self.reached = True
+
+
+def _prove_fixed(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float,
+                 timeout_s: float, deadline_s: float) -> Proof:
+    """A finite pump's proof: its one fixed attack, timed rather than grown.
+
+    Nothing grows with the input, so there is no curve to fit; the proof is
+    the fastest of FIXED_REPEATS runs. A run under the budget settles it (the
+    fastest can only be faster), and a killed run is not repeated: it already
+    says "at least the limit".
+    """
+    text = pump.attack(0)
+    deadline = _Deadline(deadline_s)
+    best = None
+    with ChildMatcher() as child:
+        for _ in range(FIXED_REPEATS):
+            allowed = deadline.allow(timeout_s)
+            if allowed is None:
+                break
+            run = child.time(pattern, flags, mode, text, allowed)
+            if run.crashed:
+                break
+            if best is None or run.seconds < best.seconds:
+                best = run
+            if run.timed_out or run.seconds <= budget_s:
+                break
+    if best is None:
+        return Proof(f"re.{mode}", (), False, f"{FIXED_INPUT}; the attack was not measured")
+    growth = FIXED_INPUT
+    if best.timed_out:
+        growth += f" (proof run stopped at the {best.seconds:g} s limit: its time is a lower bound)"
+    return Proof(f"re.{mode}", ((len(text), best.seconds),), best.seconds > budget_s, growth,
+                 stopped=best.timed_out)
 
 
 @dataclass(frozen=True)
@@ -383,7 +431,7 @@ def _check_arguments(mode: str, pump: Pump, budget_s: float, cap_chars: int,
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
     if pump.kind not in KINDS:
         raise ValueError(f"pump kind must be one of {', '.join(KINDS)}, not {pump.kind!r}")
-    if not pump.pump:
+    if not pump.pump and pump.kind != FINITE:
         raise ValueError("the pump string is empty, so the attack cannot grow")
     if not (math.isfinite(budget_s) and budget_s > 0):
         raise ValueError("budget_s must be a positive number of seconds")

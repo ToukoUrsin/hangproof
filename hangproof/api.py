@@ -14,7 +14,7 @@ from dataclasses import replace
 from . import ambiguity, fix, prove, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
 from .model import EXPONENTIAL, MODES, Proof, Pump, Result, Verdict
-from .notation import notation_hint
+from .notation import Hint, notation_hint
 
 # Bigger patterns make the pair and triple products of the NFA analysis
 # explode in time and memory; no real-world regex we know of comes close.
@@ -35,20 +35,43 @@ class PatternTooLong(ValueError):
 
 
 def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True,
-          fix: bool = True, budget_s: float = 1.0) -> Result:
+          fix: bool = True, budget_s: float = 1.0, pasted: bool = False) -> Result:
     """Decide whether ``re.<mode>(pattern, s, flags)`` can hang, and prove it.
 
     The verdict is HANGS_PROVEN only when a measured run of CPython's re took
     longer than ``budget_s``; a static finding alone is CAN_HANG. Result.pumps
-    is ordered steepest first, except that the pump the proof measured (if
+    keeps the analysis' order, except that the pump the proof measured (if
     any) is moved to the front, so pumps[0] is always the attack to show.
+
+    pasted says a person typed or pasted the pattern (the CLI, the web page),
+    so it may still wear source notation such as JavaScript's /.../. The
+    regex it probably wraps is then checked too, and the worse result is
+    returned, so an exit code in CI reflects the regex that was meant. A
+    scan passes False: a literal in code is exactly what runs.
     """
     validate_arguments(pattern, mode, budget_s)
-    result = _check(pattern, flags, mode, run_proof=prove, find_fix=fix, budget_s=budget_s)
-    # The pattern as given is always what was analysed; a pasted literal only earns
-    # a note pointing at the regex it probably wraps, first so it is not missed.
-    hint = notation_hint(pattern)
-    return replace(result, notes=(hint, *result.notes)) if hint else result
+    as_given = _check(pattern, flags, mode, run_proof=prove, find_fix=fix, budget_s=budget_s)
+    hint = notation_hint(pattern) if pasted else None
+    if hint is None:
+        return as_given
+    meant = _check(hint.meant, flags | hint.flags, mode, run_proof=prove, find_fix=fix,
+                   budget_s=budget_s)
+    return _worse_with_hint(as_given, meant, hint)
+
+
+# From least to most alarming: an exit code must never be lowered by the choice.
+_SEVERITY = (Verdict.INVALID, Verdict.SAFE, Verdict.UNSUPPORTED, Verdict.CAN_HANG,
+             Verdict.HANGS_PROVEN)
+
+
+def _worse_with_hint(as_given: Result, meant: Result, hint: Hint) -> Result:
+    """The more alarming of the two results, with a note saying which pattern it is for."""
+    if _SEVERITY.index(meant.verdict) > _SEVERITY.index(as_given.verdict):
+        note = (f"{hint.note}; this report is for {hint.meant}, which is worse than the "
+                f"text as given ({as_given.verdict.value})")
+        return replace(meant, notes=(note, *meant.notes))
+    note = f"{hint.note}; that pattern was checked too and is no worse ({meant.verdict.value})"
+    return replace(as_given, notes=(note, *as_given.notes))
 
 
 def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,

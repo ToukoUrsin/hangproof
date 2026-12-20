@@ -12,9 +12,11 @@ import re
 import shutil
 
 from .fix.verify import CALL_SHAPES, SHAPE_WORDS
-from .model import EXPONENTIAL, Fix, FixStep, Proof, Pump, Result, Verdict
+from .model import EXPONENTIAL, FINITE, Fix, FixStep, Proof, Pump, Result, Verdict
 
-JSON_SCHEMA_VERSION = 1
+# 2: a rewrite that failed verification moved from "fix" to "candidate", so a
+# consumer that applies "fix" can never apply an unverified one.
+JSON_SCHEMA_VERSION = 2
 
 # The longest curve that stays a "tiny table"; the earliest rows are the least
 # interesting because they all run in microseconds.
@@ -148,11 +150,13 @@ def result_to_json(result: Result) -> dict:
     attack       str | null, Python that reproduces the attack against P
     proof        null | {call, curve: [[chars, seconds], ...], proven, growth, stopped}; stopped
                  means the last run was killed at the time limit, its seconds a lower bound
-    fix          null | {pattern, how, attack_seconds_after, agreed, disagreed, verified,
-                         counterexample (str | null), residual ("safe", a growth, or ""),
-                         verified_for (call shapes the rewrite was checked in),
-                         steps [{rule, before, after, reason, exact}], shortfall (str | null:
-                         why the agreement is too little evidence)}
+    fix          null | a verified rewrite, safe to apply in the calls verified_for names:
+                 {pattern, how, attack_seconds_after, agreed, disagreed, verified (true),
+                  counterexample (null), residual ("safe", a growth, or ""),
+                  verified_for (call shapes the rewrite was checked in),
+                  steps [{rule, before, after, reason, exact}], shortfall (null)}
+    candidate    null | a rewrite that failed verification, same keys as fix with
+                 verified false and counterexample or shortfall saying why; never apply it
     unsupported  [str], constructs that stopped the analysis
     notes        [str]
     """
@@ -166,7 +170,8 @@ def result_to_json(result: Result) -> dict:
         "pumps": [_pump_to_json(pump) for pump in result.pumps],
         "attack": attack_code(result),
         "proof": _proof_to_json(result.proof),
-        "fix": _fix_to_json(result.fix),
+        "fix": _fix_to_json(result.fix) if result.fix and result.fix.verified else None,
+        "candidate": _fix_to_json(result.fix) if result.fix and not result.fix.verified else None,
         "unsupported": list(result.unsupported),
         "notes": list(result.notes),
     }
@@ -228,7 +233,12 @@ def _headline_parts(result: Result) -> tuple[str, str]:
             timing = f"ran for over {seconds:g} s (stopped)"
         else:
             timing = f"took {format_duration(seconds)}"
-        return "HANGS", f"{result.proof.call} {timing} on a {chars:,}-character input ({growth})"
+        # A finite blow-up has one fixed attack, not a family of growing ones.
+        article = "this" if result.pumps[0].kind == FINITE else "a"
+        return "HANGS", (f"{result.proof.call} {timing} on {article} {chars:,}-character "
+                         f"input ({growth})")
+    if result.pumps[0].kind == FINITE:
+        return "CAN HANG", f"{growth}, under {call}; not proven by a measured run"
     return "CAN HANG", f"{growth} backtracking under {call}; not proven by a measured run"
 
 
@@ -381,6 +391,8 @@ def _residual_text(residual: str) -> str:
 def _growth_kind(pump: Pump) -> str:
     if pump.kind == EXPONENTIAL:
         return "exponential"
+    if pump.kind == FINITE:
+        return "finite blow-up: the work grows with the pattern, not the input"
     return f"polynomial, degree {pump.degree}"
 
 
@@ -395,6 +407,8 @@ def _measured_repeats(pump: Pump, proof: Proof | None) -> int | None:
 
 
 def _attack_subject(pump: Pump, repeats: int | None) -> str:
+    if pump.kind == FINITE:
+        return repr(pump.prefix + pump.suffix)   # one fixed string: nothing to repeat
     count = "n" if repeats is None else str(repeats)
     parts = [f"{pump.pump!r} * {count}"]
     if pump.prefix:

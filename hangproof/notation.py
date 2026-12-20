@@ -3,18 +3,21 @@
 People copy regexes out of code: a JavaScript literal with its slashes, a Python raw
 string with its r and quotes, a Java or non-raw Python string with every backslash
 doubled. Analysed as given, those are different regexes (usually harmless ones), so a
-SAFE verdict would answer the wrong question. A hint is only ever a note: the pattern
-as given is still what is analysed, because it may really be meant that way.
+SAFE verdict would answer the wrong question. A hint never rewrites the input: the
+pattern as given is still analysed, because it may really be meant that way; api.check
+analyses the probably-meant pattern as well and reports the worse of the two.
 """
 from __future__ import annotations
 
 import ast
 import re
 import shlex
+from dataclasses import dataclass
 
 # JavaScript flags with a Python equivalent; g, y, d, u and v change how the regex is
 # called or are already Python's default, so they have no letter here.
 _JS_FLAG_LETTERS = {"i": "I", "m": "M", "s": "S"}
+_FLAG_BITS = {"I": re.IGNORECASE, "M": re.MULTILINE, "S": re.DOTALL}
 
 _JS_LITERAL = re.compile(r"/(?P<body>.+)/(?P<flags>[dgimsuvy]*)", re.DOTALL)
 _RAW_STRING = re.compile(r"(?:[rR][bB]?|[bB][rR])(?P<quote>'''|\"\"\"|'|\")(?s:.*)(?P=quote)")
@@ -23,13 +26,24 @@ _BACKSLASH_RUN = re.compile(r"\\+")
 _DOUBLED_ESCAPE = re.compile(r"\\\\[wWsSdDbBAZ.()\[\]{}+*?|^$]")
 
 
-def notation_hint(pattern: str) -> str | None:
-    """A one-line note when pattern looks like source notation around a regex, else None."""
+@dataclass(frozen=True)
+class Hint:
+    """The regex a pasted pattern probably wraps, and the note that says so."""
+    meant: str
+    flags: int        # flags the notation carried (JavaScript's i, m, s)
+    note: str
+
+
+def notation_hint(pattern: str) -> Hint | None:
+    """What pattern probably means when it looks like source notation around a regex."""
     for spot in (_javascript_literal, _python_raw_string, _doubled_backslashes):
         found = spot(pattern)
         if found is not None:
             what, meant, flag_letters = found
-            return _note(what, meant, flag_letters)
+            flags = 0
+            for letter in flag_letters:
+                flags |= _FLAG_BITS[letter]
+            return Hint(meant, flags, _note(what, meant, flag_letters))
     return None
 
 

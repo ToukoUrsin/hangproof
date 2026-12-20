@@ -57,6 +57,16 @@ class InvalidPattern(ValueError):
     """The input is not a pattern that Python's re can compile."""
 
 
+# Groups inside groups the analysis takes. Each level costs up to four stack
+# frames in the recursive steps (conversion, the automaton's build, rendering),
+# and Python stops at about 1000; real patterns stay far below this.
+MAX_NESTING = 200
+
+
+class NestingTooDeep(Exception):
+    """A valid pattern nested deeper than MAX_NESTING: reported as unsupported."""
+
+
 def is_word_char(ch: str, ascii_only: bool) -> bool:
     r"""What \w and \b mean by a word character, in sre's two modes."""
     if ascii_only:
@@ -248,10 +258,42 @@ def parse(pattern: str, flags: int = 0) -> Parsed:
     """Parse with CPython's own parser; raise InvalidPattern if re would refuse it."""
     _require_compilable(pattern, flags)
     tree = _parser.parse(pattern, flags)
+    depth = _nesting_depth(tree)
+    if depth > MAX_NESTING:
+        raise NestingTooDeep(f"groups nested {depth} deep: the analysis takes at most "
+                             f"{MAX_NESTING} levels")
     converter = _Converter()
     root = converter.sequence(tree, tree.state.flags)
     return Parsed(root, tree.state.flags, converter.unsupported.as_tuple(),
                   converter.notes.as_tuple())
+
+
+def _nesting_depth(tree) -> int:
+    """How deep re._parser's tree nests, walked without recursion."""
+    deepest, stack = 0, [(tree, 0)]
+    while stack:
+        subpattern, depth = stack.pop()
+        deepest = max(deepest, depth)
+        for op, av in subpattern:
+            stack.extend((child, depth + 1) for child in _subpatterns(op, av))
+    return deepest
+
+
+def _subpatterns(op, av) -> list:
+    """The parts of one re._parser item that are patterns of their own."""
+    if op is sre.SUBPATTERN:
+        return [av[3]]
+    if op is sre.BRANCH:
+        return list(av[1])
+    if op in (sre.MAX_REPEAT, sre.MIN_REPEAT, sre.POSSESSIVE_REPEAT):
+        return [av[2]]
+    if op is sre.ATOMIC_GROUP:
+        return [av]
+    if op in (sre.ASSERT, sre.ASSERT_NOT):
+        return [av[1]]
+    if op is sre.GROUPREF_EXISTS:
+        return [part for part in av[1:] if part is not None]
+    return []
 
 
 def charset_of(op, av, flags: int) -> CharSet:

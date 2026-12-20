@@ -5,20 +5,24 @@ the attack and agrees with the original on every generated string; a rewrite
 that changes meaning is never called verified, and names a string where the
 two really differ; and when no rewrite works it says so.
 """
+import contextlib
 import math
+import os
 import re
+import subprocess
+import sys
 import time
 import unittest
 
 from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
-from hangproof.fix import FAST_S, search, suggest
+from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.fix.rules import (atomic_rewrites, collapse_rewrite, first_delimiter_rewrite,
                                  possessive_rewrite, search_start_rewrite)
 from hangproof.fix.verify import CALL_SHAPES, Residual, Verifier, describe_residual
 from hangproof.fix.writer import write_pattern
 from hangproof.generate import StringGenerator, sample
-from hangproof.model import FixStep, Pump
+from hangproof.model import FINITE, Fix, FixStep, Pump
 from hangproof.prove import MatchRun
 from hangproof.sre_tree import accepts, parse_tree
 
@@ -271,6 +275,16 @@ class CollapseRewriteTest(unittest.TestCase):
         self.assertTrue(rewrite.steps[0].reason)
         self.assertEqual(rewrite.how, f"nested repeat: (a+)+ -> (a+) ({rewrite.steps[0].reason})")
 
+    def test_collapse_reaches_into_both_branches_of_a_conditional(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"(a)?(?(1)(?:b+)+|(?:c+)+)"), r"(a)?(?(1)b+|c+)")
+        self.assertEqual(rewritten(collapse_rewrite, r"(a)?(?(1)(?:b+)+)"), r"(a)?(?(1)b+)")
+
+    def test_a_dropped_duplicate_says_what_is_left(self):
+        (step,) = collapse_rewrite(parse_tree(r"(?:ab|cd|ab)", 0)).steps
+        self.assertEqual((step.before, step.after), ("(?:ab|cd|ab)", "(?:ab|cd)"))
+        (step,) = collapse_rewrite(parse_tree(r"(a|a)", 0)).steps
+        self.assertEqual((step.before, step.after), ("(?:|)", "(empty)"))
+
     def test_rewrites_that_could_change_groups_are_not_made(self):
         # (a*)+ may end on an empty round; (a+)* may leave the group unset;
         # a backreference reads the group's intermediate texts.
@@ -298,6 +312,9 @@ class SearchStartRewriteTest(unittest.TestCase):
         # [ab] and c are whole rounds on their own; xy is not.
         self.assertEqual(rewritten(search_start_rewrite, r"(?:[ab]|c|xy)+z", "search"),
                          r"(?<![abc])(?:[ab]|c|xy)+z")
+
+    def test_an_empty_alternative_keeps_its_place(self):
+        self.assertEqual(rewritten(search_start_rewrite, r"(?:|a+)b", "search"), r"(?:|(?<!a)a+)b")
 
     def test_backreferences_rule_out_the_guard(self):
         self.assertIsNone(rewritten(search_start_rewrite, r"(a+)\1", "search"))
@@ -431,6 +448,55 @@ class CallShapeTest(unittest.TestCase):
         self.assertEqual(fix.verified_for, ())
 
 
+@contextlib.contextmanager
+def _cpu_hog():
+    """Every CPU kept busy, twice over, for the length of the block."""
+    hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
+            for _ in range(2 * (os.cpu_count() or 1))]
+    try:
+        yield
+    finally:
+        for hog in hogs:
+            hog.kill()
+            hog.wait()
+
+
+class MachineIndependenceTest(unittest.TestCase):
+    """The fix search is bounded by work, not wall-clock time, and times
+    attacks in CPU time, so a busy machine gets the same fix (judge round 3:
+    the 1-CPU live server stopped where a laptop found a fix)."""
+
+    CASES = ((r"^(\w+\s?)*$", "fullmatch", ("", "a", "!")), (r"(\d+,?)+;", "search", ("", "1", "")))
+
+    def outcome(self, pattern, mode, attack):
+        found = search(pattern, 0, mode, [pump(*attack)], samples=TEST_SAMPLES)
+        fix = found.fix
+        return found.stopped_by, fix and (fix.pattern, fix.verified)
+
+    def test_a_busy_machine_gets_the_same_fixes(self):
+        quiet = [self.outcome(*case) for case in self.CASES]
+        with _cpu_hog():
+            busy = [self.outcome(*case) for case in self.CASES]
+        self.assertEqual(quiet, busy)
+
+    def test_the_work_limit_stops_at_the_same_point_each_time(self):
+        runs = [search(r"^(\w+\s?)*$", 0, "fullmatch", [pump("", "a", "!")], samples=TEST_SAMPLES,
+                       work_limit=3_000) for _ in range(2)]
+        self.assertEqual(runs[0].stopped_by, WORK_LIMIT)
+        self.assertIn("work limit (3,000 strings run)", runs[0].note)
+        self.assertEqual(runs[0].work, runs[1].work)
+        picks = [run.fix and (run.fix.pattern, run.fix.verified, run.fix.agreed) for run in runs]
+        self.assertEqual(picks[0], picks[1])
+
+
+class FixedInputFixTest(unittest.TestCase):
+    def test_a_finite_pump_gets_a_fix_tested_on_its_fixed_attack(self):
+        attack = Pump(FINITE, None, "a" * 20, "", "!", "test")
+        fix = suggest(r"^(a+)+$", 0, "fullmatch", [attack], samples=TEST_SAMPLES)
+        self.assertEqual(fix.pattern, r"^(a+)$")
+        self.assertTrue(fix.verified, fix.how)
+
+
 class TimeBoundTest(unittest.TestCase):
     """hangproof must not hang itself on patterns that hang on their test strings."""
 
@@ -488,6 +554,60 @@ class AttackTimingTest(unittest.TestCase):
         fix = verifier.check(r"^a++$", ())
         self.assertIsNotNone(fix)
         self.assertEqual(fix.attack_seconds_after, 0.002)
+
+
+class AgreementCountTest(unittest.TestCase):
+    def test_agreed_counts_every_compared_string_once(self):
+        attack = pump("", "a", "!")
+        child = _ScriptedChild("a" * 49 + "!", [0.002])
+        verifier = Verifier(r"^a+$", 0, "fullmatch", (attack,), 50, 0, 50, child)
+        fix = verifier.check(r"^a++$", ())
+        base = sample(r"^a+$", 0, 50, 0, (attack,))
+        own = sample(r"^a++$", 0, len(base) // 5, 0, (attack,))
+        self.assertEqual(fix.agreed, len(dict.fromkeys(base + own)))
+
+
+class _TimedChild:
+    """Stands in for ChildMatcher: every call takes scale * (length / 50,000) ** 2
+    seconds, a quadratic, and finds no match."""
+
+    def __init__(self, scale):
+        self._scale = scale
+
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+        return [MatchRun(self._scale * (len(text) / 50_000) ** 2, None) for text in texts]
+
+
+class MeasuredGrowthTest(unittest.TestCase):
+    """The residual's growth comes from the rewrite's times at two lengths."""
+
+    def residual_text(self, scale):
+        verifier = Verifier(r"\s+$", 0, "search", (pump("", " ", "x"),), 50, 0, 50,
+                            _TimedChild(scale))
+        return verifier.residual(r"\s+$").text
+
+    def test_two_lengths_give_the_degree(self):
+        self.assertIn("measured growth ~n^2.0 (200 ms at 50,000 chars)", self.residual_text(0.2))
+
+    def test_past_the_limit_two_shorter_lengths_are_used(self):
+        self.assertIn("measured growth ~n^2.0 (over 0.5 s at 50,000 chars)", self.residual_text(0.8))
+
+    def test_runs_under_the_noise_floor_give_no_degree(self):
+        self.assertIn("too fast to fit a growth", self.residual_text(0.0004))
+
+
+class BestSoFarTest(unittest.TestCase):
+    """What the fix search returns when its deadline strikes first."""
+
+    def test_nothing_checked_is_nothing_returned(self):
+        self.assertIsNone(_Choice().best_so_far())
+
+    def test_the_unverified_rewrite_with_fewest_disagreements_is_kept(self):
+        choice = _Choice()
+        for disagreed in (5, 2, 3):
+            choice.offer_unverified(Fix(f"r{disagreed}", "how", 0.001, 10, disagreed))
+        self.assertEqual(choice.best_so_far().pattern, "r2")
+        self.assertEqual(choice.best_so_far().residual, NOT_MEASURED)
 
 
 class _DyingChild(_ScriptedChild):
@@ -611,6 +731,10 @@ class SuggestTest(unittest.TestCase):
                 self.assertIn("NOT equivalent", fix.how)
                 self.assertTrue(fix.residual)
                 self.assert_counterexample_is_real(pattern, flags, mode, fix)
+
+    def test_a_counterexample_names_the_group_spans(self):
+        fix = suggest(r"^(.*a){3}$", 0, "match", [pump("", "a", "!")], samples=TEST_SAMPLES)
+        self.assertRegex(fix.how, r"the original gives span \(\d+, \d+\), groups \[\(")
 
     def assert_counterexample_is_real(self, pattern, flags, mode, fix):
         """The counterexample really gets different answers from re."""

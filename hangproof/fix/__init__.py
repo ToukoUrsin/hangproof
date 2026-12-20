@@ -20,50 +20,68 @@ import time
 from dataclasses import dataclass, replace
 
 from ..sre_tree import parse_tree
-from ..model import MODES, Fix
+from ..model import FINITE, MODES, Fix
 from ..prove import ChildMatcher
 from .rules import candidates
-from .verify import FAST_S, OutOfTime, Residual, Verifier
+from .verify import FAST_S, OutOfWork, Residual, SearchStopped, Verifier
 from .writer import write_pattern
 
-__all__ = ["DEFAULT_ATTACK_CHARS", "FAST_S", "FIX_DEADLINE_S", "FixSearch", "search", "suggest"]
+__all__ = ["DEFAULT_ATTACK_CHARS", "FAST_S", "FIX_SAFETY_NET_S", "FIX_WORK_LIMIT", "FixSearch",
+           "search", "suggest"]
 
 # The attack length used when the caller does not pass the length that hung:
 # long enough that a rewrite which is merely quadratic instead of exponential
 # (5,000 squared steps) still misses the 10 ms bar.
 DEFAULT_ATTACK_CHARS = 5_000
-# The whole fix search, every measurement included, ends within this many
-# seconds: a pattern that hangs on its own test strings must not hang us.
-FIX_DEADLINE_S = 10.0
-NOT_MEASURED = "not measured: the fix search ran out of time"
+# The fix search's budget, in strings run in the child: the same point of the
+# search on every machine, so the same input gets the same fix anywhere.
+# Measured 2026-12-20 on the development set's 230 proven regexes: the
+# longest complete search ran 89,858 strings (14.5 s on one E2B vCPU), so
+# every one of them finishes, with room for the README examples.
+FIX_WORK_LIMIT = 150_000
+# A wall-clock safety net on top, generous enough that only a very slow or
+# busy machine ever reaches it; reaching it is reported as such.
+FIX_SAFETY_NET_S = 60.0
+NOT_MEASURED = "not measured: the fix search stopped first"
+WORK_LIMIT = "work limit"
+TIME_LIMIT = "time limit"
 
 
 @dataclass(frozen=True)
 class FixSearch:
-    """What the fix search found, and whether its deadline cut it short."""
+    """What the fix search found, and which limit, if any, cut it short."""
 
     fix: Fix | None
-    stopped_after: float | None = None   # seconds, when the deadline stopped the search
+    stopped_after: float | None = None   # seconds, when a limit stopped the search
+    stopped_by: str | None = None        # WORK_LIMIT or TIME_LIMIT
+    work: int = 0                        # strings run in the child
+    work_limit: int = FIX_WORK_LIMIT
+    safety_net_s: float = FIX_SAFETY_NET_S
 
     @property
     def note(self) -> str | None:
         """One honest line for a report when the search was cut short."""
-        if self.stopped_after is None:
-            return None
-        return (f"fix search stopped after {self.stopped_after:.0f} s: "
-                "rewrites not yet checked were not tried")
+        if self.stopped_by == WORK_LIMIT:
+            return (f"fix search stopped at its work limit ({self.work_limit:,} strings run): "
+                    "rewrites not yet checked were not tried")
+        if self.stopped_by == TIME_LIMIT:
+            return (f"fix search stopped after {self.stopped_after:.0f} s by its "
+                    f"{self.safety_net_s:g} s safety net (a slow or busy machine): "
+                    "rewrites not yet checked were not tried")
+        return None
 
 
 def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed: int = 0,
-            attack_chars: int = DEFAULT_ATTACK_CHARS,
-            deadline_s: float = FIX_DEADLINE_S) -> Fix | None:
+            attack_chars: int = DEFAULT_ATTACK_CHARS, work_limit: int = FIX_WORK_LIMIT,
+            deadline_s: float = FIX_SAFETY_NET_S) -> Fix | None:
     """The fix that search() finds; see there."""
-    return search(pattern, flags, mode, pumps, samples, seed, attack_chars, deadline_s).fix
+    return search(pattern, flags, mode, pumps, samples, seed, attack_chars, work_limit,
+                  deadline_s).fix
 
 
 def search(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed: int = 0,
-           attack_chars: int = DEFAULT_ATTACK_CHARS,
-           deadline_s: float = FIX_DEADLINE_S) -> FixSearch:
+           attack_chars: int = DEFAULT_ATTACK_CHARS, work_limit: int = FIX_WORK_LIMIT,
+           deadline_s: float = FIX_SAFETY_NET_S) -> FixSearch:
     """Find a rewrite of pattern that defuses every pump and means the same.
 
     attack_chars is the attack length the rewrite must survive in under
@@ -72,38 +90,42 @@ def search(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed
     rewrites, the one whose residual ranks best (Residual.outranks: measured
     time at one length, then static degree); else the fast candidate with
     the fewest disagreements (verified False, with a counterexample); None
-    when no candidate even defuses the attacks. The whole search, every
-    measurement included, ends within deadline_s seconds; when that cuts it
-    short, stopped_after says after how long, and the fix is the best found.
+    when no candidate even defuses the attacks. The search stops after
+    work_limit strings run in the child, or at the deadline_s safety net;
+    stopped_by then says which, and the fix is the best found so far.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
     if not (math.isfinite(deadline_s) and deadline_s > 0):
         raise ValueError("deadline_s must be a positive number of seconds")
     pumps = tuple(pumps)
-    if any(not pump.pump for pump in pumps):
-        raise ValueError("a pump string is empty, so its attack cannot grow")
+    if any(not pump.pump and pump.kind != FINITE for pump in pumps):
+        raise ValueError("a growing pump's string is empty, so its attack cannot grow")
     if not pumps:
         return FixSearch(None)
     tree = parse_tree(pattern, flags)
     started = time.monotonic()
     choice = _Choice()
+    limits = dict(work_limit=work_limit, safety_net_s=deadline_s)
     with ChildMatcher() as child:
+        verifier = None
         try:
             verifier = Verifier(pattern, flags, mode, pumps, samples, seed, attack_chars, child,
-                                deadline=started + deadline_s)
+                                deadline=started + deadline_s, work_limit=work_limit)
             _try_candidates(tree, mode, verifier, choice)
-        except OutOfTime:
-            return _stopped(choice.best_so_far(), time.monotonic() - started)
-        return FixSearch(choice.final(verifier))
+        except SearchStopped as stop:
+            stopped_by = WORK_LIMIT if isinstance(stop, OutOfWork) else TIME_LIMIT
+            work = 0 if verifier is None else verifier.work
+            return _stopped(FixSearch(choice.best_so_far(), time.monotonic() - started,
+                                      stopped_by, work, **limits))
+        return FixSearch(choice.final(verifier), work=verifier.work, **limits)
 
 
-def _stopped(fix: Fix | None, seconds: float) -> FixSearch:
+def _stopped(result: FixSearch) -> FixSearch:
     """The search cut short: the fix found so far says so too, for callers of suggest()."""
-    search_result = FixSearch(fix, seconds)
-    if fix is None:
-        return search_result
-    return FixSearch(replace(fix, how=f"{fix.how}; {search_result.note}"), seconds)
+    if result.fix is None:
+        return result
+    return replace(result, fix=replace(result.fix, how=f"{result.fix.how}; {result.note}"))
 
 
 def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> None:
@@ -122,7 +144,7 @@ def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> Non
             continue
         try:
             remaining = verifier.residual(candidate)
-        except OutOfTime:
+        except SearchStopped:
             choice.offer_unmeasured(fix)
             raise
         if choice.offer_verified(fix, remaining):
@@ -167,6 +189,6 @@ class _Choice:
             return self.best
         try:
             residual = verifier.residual(self.closest.pattern).text
-        except OutOfTime:
+        except SearchStopped:
             residual = NOT_MEASURED
         return replace(self.closest, residual=residual)

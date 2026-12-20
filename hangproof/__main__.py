@@ -227,7 +227,7 @@ def _run_check(args: argparse.Namespace) -> int:
     pattern = _pattern_from_stdin() if args.pattern == "-" else _pattern_from_argv(args.pattern)
     _validate(pattern, args.mode, args.budget)
     result = api.check(pattern, args.flags, args.mode, prove=not args.no_prove,
-                       fix=not args.no_fix, budget_s=args.budget)
+                       fix=not args.no_fix, budget_s=args.budget, pasted=True)
     return _emit_result(result, args.json)
 
 

@@ -9,10 +9,10 @@ import re
 import time
 import unittest
 
-from hangproof.model import Pump
-from hangproof.prove import (OVERSHOOT_FACTOR, ChildMatcher, Run, choose_proof_run,
-                             describe_growth, exponential_ratio, polynomial_degree, prove,
-                             pump_counts)
+from hangproof.model import FINITE, Pump
+from hangproof.prove import (FIXED_INPUT, OVERSHOOT_FACTOR, ChildMatcher, Run, _bisect,
+                             choose_proof_run, describe_growth, exponential_ratio,
+                             polynomial_degree, prove, pump_counts)
 
 # 2**47 backtracking steps: hours of work for re, so it can only end by a kill.
 RUNAWAY_PATTERN = r"^(a+)+$"
@@ -100,6 +100,12 @@ class ChildMatcherTest(unittest.TestCase):
             runs = child.run(RUNAWAY_PATTERN, 0, "fullmatch", ["a", RUNAWAY_TEXT, "aa"], 0.3,
                              stop_at_timeout=True)
         self.assertEqual([run.timed_out for run in runs], [False, True])
+
+    def test_each_call_reports_its_cpu_time_too(self):
+        with ChildMatcher() as child:
+            run = child.time("a+", 0, "search", "a" * 1000, 5.0)
+        self.assertIsNotNone(run.cpu_seconds)
+        self.assertEqual(run.cost, run.cpu_seconds)
 
     def test_rejects_an_unknown_method(self):
         with ChildMatcher() as child, self.assertRaises(ValueError):
@@ -226,6 +232,49 @@ class ProveTest(unittest.TestCase):
     def test_invalid_pattern_raises_re_error(self):
         with self.assertRaises(re.error):
             prove("(", 0, "search", exponential(), budget_s=0.1)
+
+
+class FixedInputTest(unittest.TestCase):
+    """A finite pump: one fixed attack, whose cost the pattern's size sets."""
+
+    def test_a_fixed_attack_is_timed_not_grown(self):
+        # Russ Cox's (a?){25}a{25}: the attack is "a" * 26 + "!", and no
+        # longer input makes it worse; killed at 0.3 s, it passes 0.05 s.
+        attack = Pump(FINITE, None, "a" * 26, "", "!", "test")
+        proof = prove(r"(a?){25}a{25}", 0, "fullmatch", attack, budget_s=0.05, per_try_timeout_s=0.3)
+        self.assertTrue(proof.proven)
+        self.assertEqual(len(proof.curve), 1)
+        self.assertEqual(proof.curve[0][0], 27)
+        self.assertTrue(proof.growth.startswith(FIXED_INPUT), proof.growth)
+
+    def test_a_fast_fixed_attack_proves_nothing(self):
+        proof = prove(r"a+", 0, "match", Pump(FINITE, None, "aaa", "", "", "test"), budget_s=0.05)
+        self.assertFalse(proof.proven)
+        self.assertEqual(len(proof.curve), 1)
+        self.assertFalse(proof.stopped)
+
+
+class BisectTest(unittest.TestCase):
+    """Where the bisection lands, on hand-made times (budget 0.1 s, so the
+    proof should take between 0.1 s and 0.4 s)."""
+
+    def test_it_climbs_from_below_to_the_first_landing(self):
+        def time_at(n, timeout_s):
+            return Run(n, n, 0.001 * 2 ** (n - 8))   # n=12: 0.016, 14: 0.064, 15: 0.128
+
+        runs = [Run(8, 8, 0.001), Run(16, 16, 10.0, killed=True)]
+        self.assertEqual([run.n for run in _bisect(time_at, runs, 0.1, 10.0)], [12, 14, 15])
+
+    def test_it_steps_down_from_a_run_far_over(self):
+        def time_at(n, timeout_s):
+            return Run(n, n, 0.002 * 4 ** (n - 8))   # n=12: 0.512, 10: 0.032, 11: 0.128
+
+        runs = [Run(8, 8, 0.002), Run(16, 16, 10.0, killed=True)]
+        self.assertEqual([run.n for run in _bisect(time_at, runs, 0.1, 10.0)], [12, 10, 11])
+
+    def test_it_stops_when_the_deadline_has_passed(self):
+        runs = [Run(8, 8, 0.001), Run(16, 16, 10.0, killed=True)]
+        self.assertEqual(_bisect(lambda n, timeout_s: None, runs, 0.1, 10.0), [])
 
 
 class ChooseProofRunTest(unittest.TestCase):

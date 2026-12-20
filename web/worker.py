@@ -25,7 +25,8 @@ def main() -> None:
     # The page asks twice: first without the fix search, so the measured hang
     # shows in seconds, then with it.
     result = check(request["pattern"], flags=request.get("flags", 0), mode=request["mode"],
-                   budget_s=request["budget_s"], fix=request.get("fix", True))
+                   budget_s=request["budget_s"], fix=request.get("fix", True),
+                   pasted=True)  # a visitor pastes text, so check the regex it probably wraps too
     sys.stdout.write(json.dumps(asdict(result), default=_plain))
 
 

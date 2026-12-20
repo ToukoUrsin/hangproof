@@ -5,9 +5,9 @@ checked against CPython's re itself.
 
 Tests that time re are written to hold on a slow or busy machine: they compare
 two input sizes (never an absolute time, except as a generous upper bound),
-grow the input until the smaller run takes ~25 ms so timer noise is small,
-take the fastest of three runs (a busy machine only ever adds time), and ask
-for a growth ratio well clear of linear.
+grow the input until the smaller run takes ~50 ms so that timer noise and
+linear start-up costs are small, take the fastest of three runs (a busy
+machine only ever adds time), and ask for a growth ratio well clear of linear.
 """
 import _sre
 import math
@@ -19,15 +19,19 @@ import time
 import unittest
 from re import _casefix
 
-from hangproof.ambiguity import BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, analyse
+from hangproof.ambiguity import (BUDGET_EXCEEDED, TIME_SAFETY_NET, Analysis, _PumpFinder,
+                                  analyse)
 from hangproof.attacks import AttackBuilder
 from hangproof.budget import Budget
+from hangproof.graphs import components
+from hangproof.model import FINITE
 from hangproof.nfa import REPEAT_EXPANSION_LIMIT, START, TOP_SCOPE, build
+from hangproof.notes import Notes
 from hangproof.prove import ChildMatcher
-from hangproof.syntax import InvalidPattern, case_variants, parse, render
+from hangproof.syntax import InvalidPattern, _compiled, case_variants, parse, render
 from hangproof.views import View
 
-GROWTH_TARGET_S = 0.025       # the smaller input must take this long before sizes are compared
+GROWTH_TARGET_S = 0.05        # the smaller input must take this long before sizes are compared
 MAX_ATTACK_CHARS = 400_000    # an attack still fast at this length does not hang
 SLOWEST_EXPECTED_S = 3.0      # upper bound for work that takes milliseconds on a normal machine
 ATTACK_TIMEOUT_S = 10.0       # a run of re on an attack string is killed after this long
@@ -624,8 +628,9 @@ class DeterminismTest(EngineCase):
         self.assertFalse(result.safe)
 
 
-class JudgeRoundOneTest(EngineCase):
-    """Inputs a judge fed the engine, each named after what it got wrong."""
+class AttackShapeAndWorkLimitTest(EngineCase):
+    """Attack strings that must carry what the assertions need, and large or
+    nested patterns that must be answered within the work limit."""
 
     # setuptools/wheel filename regex, CVE-2022-40898:
     # https://github.com/pypa/wheel/blob/c716c87ffa528ac9a31de3ed3217058848dc2cd2/src/wheel/wheelfile.py#L30
@@ -729,14 +734,98 @@ class InternalsTest(EngineCase):
         nfa = build(parse(r"\b"), search=True, budget=Budget(10**6, 10.0))
         budget = Budget(10**6, 10.0)
         view = View(nfa, TOP_SCOPE, set(), nfa.final, budget)
-        attacks = AttackBuilder(nfa, "search", budget, view, [])
+        attacks = AttackBuilder(nfa, "search", budget, view, Notes())
         self.assertEqual(attacks._look_back("a!"), attacks._look_back("!"))
         self.assertNotEqual(attacks._look_back("!a"), attacks._look_back("!"))
 
+    def attack_builder(self, pattern, mode="match"):
+        budget = Budget(10**6, 10.0)
+        nfa = build(parse(pattern), search=mode == "search", budget=budget)
+        view = View(nfa, TOP_SCOPE, set(), nfa.final, budget)
+        return AttackBuilder(nfa, mode, budget, view, Notes()), view
 
-class FuzzFoundTest(EngineCase):
-    """False "safe" verdicts the differential fuzzer (bench/fuzz.py) found,
-    each named after the rule that was wrong."""
+    def test_range_ends_and_their_neighbours_are_sampled(self):
+        points = parse("[k-m]").root.charset.sample_points()
+        self.assertTrue({ord(c) for c in "jkmn"} <= points)
+
+    def test_a_single_character_is_compiled_as_a_literal(self):
+        # the matcher compiles a lone character as a literal, not as a class
+        self.assertEqual(_compiled(parse("x").root.charset).pattern, "x")
+
+    def test_a_conditional_is_written_back_with_and_without_its_no_branch(self):
+        self.assertEqual(render(parse(r"(a)?(?(1)b|c)").root), r"(a)?(?(1)b|c)")
+        self.assertEqual(render(parse(r"(a)?(?(1)b)").root), r"(a)?(?(1)b)")
+
+    def test_an_unprintable_character_is_written_as_its_escape(self):
+        self.assertEqual(render(parse("\x00").root), r"\x00")
+
+    def test_runs_that_all_die_leave_no_position_alive_but_do_not_succeed(self):
+        attacks, view = self.attack_builder("ab")
+        self.assertEqual(attacks._run(view, {START}, "xx", 0, 2, True), set())
+
+    def test_an_atomic_group_ends_only_where_it_cannot_go_on(self):
+        # (?>a+) on "aa!": counted as holding on, the group can end only once,
+        # before "!", not also after the first "a"
+        attacks, view = self.attack_builder("(?>a+)")
+        self.assertEqual(attacks._work(view, START, "", "aa!", commit=True).succeeded, 1)
+
+    def test_the_plain_ending_is_the_most_foreign_character(self):
+        attacks, _ = self.attack_builder("ab")
+        self.assertEqual(attacks._plain_ending(), "!")
+
+    def test_lookaheads_within_a_scope_skip_those_inside_lookbehinds(self):
+        nfa = self.automaton(r"(?=x)(?>a(?=b))(?<=(?=c)c)")
+
+        def texts(scope):
+            return sorted(nfa.scopes[s].text for s in nfa.lookaheads_within(scope))
+
+        atomic = next(s for s, scope in enumerate(nfa.scopes) if scope.kind == "atomic")
+        inner = next(s for s, scope in enumerate(nfa.scopes) if scope.text == "(?=b)")
+        self.assertEqual(texts(TOP_SCOPE), ["(?=b)", "(?=x)"])
+        self.assertEqual(texts(atomic), ["(?=b)"])
+        self.assertEqual(texts(inner), [])
+
+
+class GraphsTest(unittest.TestCase):
+    """graphs.components on small graphs, nested cycles included."""
+
+    def components_of(self, graph):
+        found = components(list(graph), lambda node: graph[node], Budget(10**6, 10.0))
+        return [sorted(component) for component in found]
+
+    def test_a_cycle_back_to_the_first_node_is_one_component(self):
+        self.assertEqual(self.components_of({1: [2], 2: [1]}), [[1, 2]])
+
+    def test_nested_cycles_and_a_tail_are_found_sinks_first(self):
+        graph = {1: [2], 2: [3, 1], 3: [4], 4: [3, 5], 5: []}
+        self.assertEqual(self.components_of(graph), [[5], [3, 4], [1, 2]])
+
+    def test_a_cycle_inside_a_cycle_is_one_component(self):
+        graph = {1: [2], 2: [3], 3: [2, 1], 4: [1]}
+        self.assertEqual(self.components_of(graph), [[1, 2, 3], [4]])
+
+
+class WorkUnitsTest(unittest.TestCase):
+    """The work units three tiny analyses spend, pinned: what each step
+    charges is what makes the verdict the same on every machine, so a change
+    in it must be deliberate (and the limit recalibrated)."""
+
+    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 934,
+                (r"(?=b+\W)", "search"): 1084}
+
+    def test_tiny_analyses_spend_exactly_the_pinned_work(self):
+        for (pattern, mode), expected in self.EXPECTED.items():
+            with self.subTest(pattern=pattern, mode=mode):
+                budget = Budget(10**9, 60.0)
+                automaton = build(parse(pattern), mode == "search", budget)
+                _PumpFinder(automaton, mode, budget).run()
+                self.assertEqual(budget.used, expected)
+
+
+class BranchPriorityAndReachTest(EngineCase):
+    """Rules about which alternatives and loops can hide a pump: branch
+    order, unreachable loops, atomic groups and lookaheads that read a run.
+    Each case was first found by the differential fuzzer (bench/fuzz.py)."""
 
     def test_an_alternative_that_matches_the_readable_letter_does_not_hide_the_pump(self):
         # [ab] matches "a" at once, but "c" * n makes [a-c]*?b retry at every start
@@ -774,8 +863,9 @@ class FuzzFoundTest(EngineCase):
         self.assertAttackGrows(r"(?<![ab])[ab]*(?>\s{2,})\B|(?<=a)", 0, "search", result.pumps[0])
 
 
-class JudgeRoundTwoTest(EngineCase):
-    """Second round of judge inputs, each named after what it got wrong."""
+class CaseFoldingConditionalAndBudgetTest(EngineCase):
+    """sre's own case folding, pumps through conditionals, and analyses that
+    must end with their pumps rather than out of budget."""
 
     def test_dotted_capital_i_folds_to_i_as_in_sre(self):
         # str.lower() makes U+0130 two characters; sre lowers it to "i"
@@ -822,7 +912,7 @@ class JudgeRoundTwoTest(EngineCase):
         self.assertTrue(any("analysed as unbounded" in note for note in result.notes))
 
     def test_many_overlapping_alternatives_are_exponential_within_the_work_limit(self):
-        result = self.assertExponential("(a|aa|aaa|aaaa|aaaaa|aaaaaa|aaaaaaa|aaaaaaaa|aaaaaaaaa|aaaaaaaaaa|aaaaaaaaaaa|aaaaaaaaaaaa|aaaaaaaaaaaaa|aaaaaaaaaaaaaa|aaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)+$")
+        result = self.assertExponential("(" + "|".join("a" * i for i in range(1, 60)) + ")+$")
         self.assertNotIn(BUDGET_EXCEEDED, result.unsupported)
 
     def test_forty_unanchored_stars_end_at_once_and_are_safe(self):
@@ -833,8 +923,9 @@ class JudgeRoundTwoTest(EngineCase):
         self.assertTrue(any("no pump was found" in note for note in result.notes))
 
 
-class FuzzRoundTwoTest(EngineCase):
-    """Second differential fuzz (bench/fuzz.py), each named after its rule."""
+class LookaheadAndCycleChoiceTest(EngineCase):
+    """Lookaheads decided only by text that exists, and the choice between
+    several cycles of one component (cases from bench/fuzz.py)."""
 
     def test_a_lookahead_loop_rereads_the_run_at_every_start(self):
         result = self.assertPolynomial(r"(?=b+\W)", 2)
@@ -859,6 +950,62 @@ class FuzzRoundTwoTest(EngineCase):
         pattern = r"a(?>a(?=a[a-c]+b))+"
         result = self.assertPolynomial(pattern, 2, mode="match")
         self.assertAttackGrows(pattern, 0, "match", result.pumps[0])
+
+
+class FiniteBlowupTest(EngineCase):
+    """Patterns with no pump whose own size gives one input too many parses
+    (Russ Cox's a?^n a^n): reported as FINITE with a fixed attack, never safe."""
+
+    def assertFinite(self, pattern, mode="fullmatch"):
+        result = analyse(pattern, 0, mode)
+        self.assertTrue(result.pumps, f"{pattern!r} called safe; notes: {result.notes}")
+        pump = result.pumps[0]
+        self.assertEqual((pump.kind, pump.pump), (FINITE, ""))
+        self.assertLessEqual(len(pump.attack(0)), 201)
+        return pump
+
+    def test_optional_then_required_letters_blow_up_with_the_pattern(self):
+        for n in (20, 25):
+            with self.subTest(n=n):
+                self.assertFinite("a?" * n + "a" * n)
+
+    def test_the_fixed_attack_makes_the_match_fail(self):
+        pattern = "a?" * 20 + "a" * 20
+        self.assertAttackFails(pattern, self.assertFinite(pattern), mode="fullmatch", repeats=0)
+
+    def test_the_blowup_is_found_under_search_too(self):
+        self.assertFalse(analyse("a?" * 25 + "a" * 25).safe)
+
+    def test_written_out_duplicate_alternatives_blow_up(self):
+        self.assertFinite("(?:a|a)" * 24)
+
+    def test_nested_bounded_repeats_blow_up(self):
+        self.assertFinite("(a{1,10}){1,10}")
+
+    def test_a_bounded_repeat_past_the_unroll_limit_is_a_loop(self):
+        self.assertExponential("(a|a){20}", mode="fullmatch")
+
+    def test_few_parses_stay_safe(self):
+        self.assertSafe("(?:a|a)" * 8, mode="fullmatch")
+
+
+class NestingTest(EngineCase):
+    """Patterns nested deeper than the analysis takes are unsupported, at once."""
+
+    def test_three_hundred_nested_groups_are_unsupported_not_a_crash(self):
+        start = time.perf_counter()
+        result = analyse("(" * 300 + "a" + ")" * 300 + "*b")
+        self.assertLess(time.perf_counter() - start, SLOWEST_EXPECTED_S)
+        self.assertTrue(any("nested" in item and "deep" in item for item in result.unsupported),
+                        result.unsupported)
+
+    def test_a_thousand_nested_groups_are_refused_or_unsupported(self):
+        # CPython's own parser may already refuse this depth
+        try:
+            result = analyse("(" * 1000 + "a" + ")" * 1000 + "*b")
+        except InvalidPattern:
+            return
+        self.assertFalse(result.safe)
 
 
 class BenchRegressionTest(EngineCase):

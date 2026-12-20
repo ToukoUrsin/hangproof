@@ -210,7 +210,7 @@ tests/       unittest suite (one command, above)
 data/        regexes.json (development set) and heldout.json, every row with its source URL
 bench/       run.sh, bench.py, scan_known.py, patch_vs_fix.py, fuzz.py, mutation.py, METHOD.md and their JSON results
 web/         the live demo (standard library http.server, one process group per check) and its page
-docs/        the demo outputs shown above and the submission text
+docs/        DESIGN.md (the rules every output follows), WALKTHROUGH.md, the demo outputs shown above, the submission text
 ```
 
 Made by Touko Ursin.

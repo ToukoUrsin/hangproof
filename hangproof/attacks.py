@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 from . import syntax
 from .budget import Budget
-from .model import POLYNOMIAL, Pump
+from .model import FINITE, POLYNOMIAL, Pump
 from .nfa import ATOMIC, NFA, START, TOP_SCOPE
 from .notes import Notes
 from .paths import Paths
@@ -43,6 +43,11 @@ MAX_PREFIX_STATES = 20_000 # (position, last characters) pairs a prefix search m
 # (16 copies), so that a counting pattern like (.*a){6} cannot be satisfied
 # by the pumps themselves at the count checked but not at the count used.
 FAILURE_CHECK_PUMPS = 40
+# A pattern with no pump can still have very many parses for one input whose
+# length its own size sets (a?a?...a?aa...a): this many runs of the automaton
+# on an input of at most MAX_FINITE_LENGTH characters make it a finding.
+FINITE_RUNS = 2 ** 22
+MAX_FINITE_LENGTH = 200
 GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
 SUPERLINEAR = 1.5          # log2 of the growth when n doubles: 1 is linear, 2 quadratic
 
@@ -70,6 +75,7 @@ class Work(NamedTuple):
     total: int
     succeeded: int
     reached: bool    # some run stood on the pump's position after the prefix
+    read: int        # characters of the subject counted (fewer when stopped early)
 
 
 class Growth(NamedTuple):
@@ -144,13 +150,13 @@ class AttackBuilder:
                 pump = Pump(kind, claimed, attack.prefix, spelling, attack.suffix, where)
                 return Confirmed(pump, True, position)
             if unconfirmed is None:
-                unconfirmed = Pump(kind, claimed, prefix, spelling, self.killers[0], where)
+                unconfirmed = Pump(kind, claimed, prefix, spelling, self._plain_ending(), where)
         if unconfirmed is not None:
             return Confirmed(unconfirmed, False, position)
         if not reached:
             self.notes.add(f"kept the pump {self.spell(word)!r} at {where} as a static finding: "
                            f"no attack string reached it, so its growth could not be measured")
-            pump = Pump(kind, degree, prefix, self.spell(word), self.killers[0], where)
+            pump = Pump(kind, degree, prefix, self.spell(word), self._plain_ending(), where)
             return Confirmed(pump, False, position)
         self.notes.add(f"dropped the pump {self.spell(word)!r} at {where}: with assertions "
                        f"evaluated, the work grows only linearly however it is spelled")
@@ -339,6 +345,40 @@ class AttackBuilder:
         yield from (ending for ending in self._endings(view, alive, body).strings
                     if len(ending) > 1)
 
+    def _plain_ending(self) -> str:
+        """The ending used when none was found that makes the match fail: the
+        most foreign character the automaton tells apart (punctuation first)."""
+        return self.killers[0]
+
+    def finite_blowup(self, view: View) -> Confirmed | None:
+        r"""An input of fixed length on which the matcher has very many parses
+        to try, for a pattern with no pump. In a?a?...a?aa...a (n of each,
+        Russ Cox's example) the a's split between the optional and the
+        required ones in ~2^n ways, and a failing match tries them all. The
+        input grows with the pattern, not with the attacker, so the finding
+        is its own kind, FINITE, with a fixed attack: prefix + suffix and an
+        empty pump. Uniform strings are tried, one per class of characters
+        the automaton tells apart; the shortest that passes FINITE_RUNS runs
+        is kept."""
+        length = min(MAX_FINITE_LENGTH, len(self.automaton.positions) + 1)
+        best = None
+        for ch in self.readable:
+            # runs that reach a position where the match may end stop there:
+            # ((?:a|b)* x 40 matches at once, however many parses it has)
+            work = self._work(view, START, "", ch * length, stop_at=FINITE_RUNS, live_only=True)
+            if work.total >= FINITE_RUNS and (best is None or work.read < len(best)):
+                best = ch * work.read
+        if best is None:
+            return None
+        where = "the pattern itself: no loop, but its parses multiply with its size"
+        self.notes.add(f"{len(best)} characters already give the matcher over {FINITE_RUNS:,} "
+                       f"ways to try: the work grows with the pattern, not with the input")
+        attack = self._failing_attack(view, START, best, "")
+        if attack is not None:
+            pump = Pump(FINITE, None, attack.prefix, "", attack.suffix, where)
+            return Confirmed(pump, True, START)
+        return Confirmed(Pump(FINITE, None, best, "", self._plain_ending(), where), False, START)
+
     def slow_attack(self, view: View, position: int, pump: Pump) -> Pump:
         """The unconfirmed pump with the ending most likely to keep the matcher
         busy (see _likeliest_slow_attack); worked out only for a pump that is
@@ -472,11 +512,16 @@ class AttackBuilder:
         return Growth(ratio, large.reached)
 
     def _work(self, view: View, position: int, prefix: str, subject: str,
-              commit: bool = False) -> Work:
+              commit: bool = False, stop_at: int | None = None,
+              live_only: bool = False) -> Work:
         """Runs of the automaton on subject summed over every index, how many
         of them succeed (with assertions evaluated), and whether a run stood
         on position once the prefix was read. With commit, a run inside an
-        atomic group leaves it only where it cannot go on inside."""
+        atomic group leaves it only where it cannot go on inside. With
+        stop_at, counting stops once the total reaches it: Work.total is then
+        the run count up to the shortest prefix of subject that reaches it.
+        With live_only, a run that reaches a position where the match may end
+        stops there, as the matcher does."""
         counts, start = self._runs_from(view, position, prefix)
         total = succeeded = 0
         reached = False
@@ -486,7 +531,7 @@ class AttackBuilder:
             bit = self.automaton.bit(subject[index])
             following = {}
             for x, runs in counts.items():
-                edges = view.edges[x]
+                edges = view.moves.get(x, ()) if live_only else view.edges[x]
                 if commit and view.group[x] is not None:
                     edges = view.committed_edges(x, subject, index)
                 for edge in edges:
@@ -496,12 +541,14 @@ class AttackBuilder:
                             following[edge.target] = following.get(edge.target, 0) + runs * parses
             counts = following
             total += sum(counts.values())
+            if stop_at is not None and total >= stop_at:
+                return Work(total, succeeded, reached, index + 1)
             reached = reached or (index >= len(prefix) and position in counts)
             if anywhere or index + 1 == len(subject):
                 succeeded += sum(runs for x, runs in counts.items() if x in view.accepting
                                  and self.automaton.parses(view.accepting[x], subject, index + 1)
                                  and not (commit and view.holds_on(x, subject, index + 1)))
-        return Work(total, succeeded, reached)
+        return Work(total, succeeded, reached, len(subject))
 
     def _run(self, view: View, states: set[int], subject: str, start: int, stop: int,
              anywhere: bool, last_start: int | None = None) -> set[int] | None:

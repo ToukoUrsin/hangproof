@@ -21,9 +21,9 @@ from unittest import mock
 from hangproof import api, report, syntax
 from hangproof import prove as proving
 from hangproof.ambiguity import Analysis
-from hangproof.fix import FixSearch
+from hangproof.fix import TIME_LIMIT, FixSearch
 from hangproof.__main__ import CLOUDFLARE_2019, DEMOS, main, python_version_problem
-from hangproof.model import Fix, FixStep, Proof, Pump, Result, Verdict
+from hangproof.model import FINITE, Fix, FixStep, Proof, Pump, Result, Verdict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCAN_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "scan"
@@ -42,11 +42,12 @@ def stub_pipeline(stack: ExitStack, pumps=(), proofs=(), fix=None, unsupported=(
                   fix_stopped_after=None) -> dict:
     """Replace every analysis stage; returns the mocks by stage name."""
     found = Analysis(tuple(pumps), tuple(unsupported), ())
+    stopped_by = TIME_LIMIT if fix_stopped_after is not None else None
+    search = FixSearch(fix, stopped_after=fix_stopped_after, stopped_by=stopped_by)
     mocks = {
         "analyse": mock.patch("hangproof.ambiguity.analyse", return_value=found),
         "prove": mock.patch("hangproof.prove.prove", side_effect=list(proofs)),
-        "search": mock.patch("hangproof.fix.search",
-                             return_value=FixSearch(fix, stopped_after=fix_stopped_after)),
+        "search": mock.patch("hangproof.fix.search", return_value=search),
     }
     return {name: stack.enter_context(patcher) for name, patcher in mocks.items()}
 
@@ -145,7 +146,8 @@ class CheckPipelineTest(unittest.TestCase):
         with ExitStack() as stack:
             stub_pipeline(stack, pumps=[EXPONENTIAL], fix_stopped_after=30.0)
             result = api.check("x", prove=False)
-        stopped = "fix search stopped after 30 s: rewrites not yet checked were not tried"
+        stopped = FixSearch(None, stopped_after=30.0, stopped_by=TIME_LIMIT).note
+        self.assertTrue(stopped.startswith("fix search stopped after 30 s"))
         self.assertIn(stopped, result.notes)
         self.assertIn("note     " + stopped, report.render_text(result, width=100))
 
@@ -247,14 +249,45 @@ class SourceNotationTest(unittest.TestCase):
     def notes_for(self, pattern: str) -> tuple[str, ...]:
         with ExitStack() as stack:
             stub_pipeline(stack)
-            result = api.check(pattern)
+            result = api.check(pattern, pasted=True)
         self.assertEqual(result.pattern, pattern)
         return result.notes
+
+    def check_where_only(self, hanging: str, pattern: str, **options) -> Result:
+        """api.check with an analysis that finds a pump in exactly one pattern."""
+        def analyse(text, flags, mode):
+            return Analysis((EXPONENTIAL,) if text == hanging else (), (), ())
+        with ExitStack() as stack:
+            stub_pipeline(stack)["analyse"].side_effect = analyse
+            return api.check(pattern, prove=False, fix=False, **options)
 
     def test_a_javascript_literal_with_anchors(self):
         self.assertEqual(self.notes_for("/^(a+)+$/"), (
             "this looks like a JavaScript regex literal; did you mean ^(a+)+$ ? "
-            "(check it with: python3 -m hangproof check '^(a+)+$')",))
+            "(check it with: python3 -m hangproof check '^(a+)+$'); that pattern was "
+            "checked too and is no worse (safe)",))
+
+    def test_the_worse_of_the_pasted_text_and_the_meant_regex_is_reported(self):
+        result = self.check_where_only("^(a+)+$", "/^(a+)+$/i", pasted=True)
+        self.assertIs(result.verdict, Verdict.CAN_HANG)
+        self.assertEqual((result.pattern, result.flags), ("^(a+)+$", re.IGNORECASE))
+        self.assertIn("this report is for ^(a+)+$, which is worse than the text as given "
+                      "(safe)", result.notes[0])
+
+    def test_the_text_as_given_wins_when_it_is_the_worse(self):
+        result = self.check_where_only("/^(a+)+$/", "/^(a+)+$/", pasted=True)
+        self.assertEqual((result.verdict, result.pattern), (Verdict.CAN_HANG, "/^(a+)+$/"))
+        self.assertIn("that pattern was checked too and is no worse (safe)", result.notes[0])
+
+    def test_code_and_scans_are_never_second_guessed(self):
+        # A literal in source is exactly what runs: only pasted input gets a hint.
+        result = self.check_where_only("^(a+)+$", "/^(a+)+$/")
+        self.assertIs(result.verdict, Verdict.SAFE)
+        self.assertFalse(any("looks like" in note for note in result.notes))
+        with ExitStack() as stack:
+            stub_pipeline(stack)
+            worst = api.check_worst("/^(a+)+$/", 0, api.MODES, prove=False, fix=False)
+        self.assertFalse(any("looks like" in note for note in worst.notes))
 
     def test_a_javascript_literal_with_flags_keeps_the_flags_python_has(self):
         note = self.notes_for("/(\\w+\\s?)*/gi")[0]
@@ -367,6 +400,19 @@ class TextReportTest(unittest.TestCase):
         self.assertIn("limits   not analysed: conditional\n",
                       report.render_text(unsupported, width=100))
 
+    def test_a_finite_blow_up_shows_its_one_fixed_attack(self):
+        blow_up = Pump(FINITE, None, "aaaaaaaaaaaa", "", "aaaaaaaaaaaa!", "(a?){12}a{12}")
+        proof = Proof("re.fullmatch", ((25, 1.31),), True, "one fixed input")
+        result = Result("(a?){12}a{12}", 0, "fullmatch", Verdict.HANGS_PROVEN, (blow_up,), proof)
+        text = report.render_text(result, width=100)
+        self.assertEqual(text.splitlines()[0],
+                         "HANGS: re.fullmatch took 1.31 s on this 25-character input (finite "
+                         "blow-up: the work grows with the pattern, not the input)")
+        self.assertEqual(report.attack_code(result),
+                         "re.fullmatch(P, 'aaaaaaaaaaaaaaaaaaaaaaaa!')")
+        self.assertNotIn("* n", text)
+        self.assertIn("       25      1.31 s  <- hang", text)
+
     def test_the_proven_headline_quotes_the_measurement(self):
         first = report.render_text(a_result(Verdict.HANGS_PROVEN, proof=PROVEN)).splitlines()[0]
         self.assertEqual(
@@ -452,7 +498,9 @@ class TextReportTest(unittest.TestCase):
         self.assertNotIn("fix      ", text)
         self.assertNotIn("P = r'^a+$'", text)
         self.assertNotIn("residual", text)
-        self.assertFalse(report.result_to_json(a_result(fix=collapse))["fix"]["verified"])
+        document = report.result_to_json(a_result(fix=collapse))
+        self.assertIsNone(document["fix"])
+        self.assertFalse(document["candidate"]["verified"])
 
     def test_a_rewrite_compared_on_no_strings_is_rejected_too(self):
         untested = Fix("^a+$", "collapsed a+a -> a+", 0.0002, 0, 0)
@@ -466,7 +514,7 @@ class TextReportTest(unittest.TestCase):
         self.assertIn("rejected candidate rewrite, NOT verified: checked on 1,240 strings "
                       "(below the 2,000 minimum)", text)
         self.assertNotIn("no test strings", text)
-        document = report.result_to_json(a_result(fix=thin))["fix"]
+        document = report.result_to_json(a_result(fix=thin))["candidate"]
         self.assertEqual((document["agreed"], document["verified"]), (1240, False))
         self.assertEqual(document["shortfall"],
                          "checked on 1,240 strings (below the 2,000 minimum)")
@@ -581,7 +629,7 @@ class ColourTest(unittest.TestCase):
 
 class JsonReportTest(unittest.TestCase):
     KEYS = {"schema", "pattern", "flags", "flag_names", "mode", "verdict", "pumps", "attack",
-            "proof", "fix", "unsupported", "notes"}
+            "proof", "fix", "candidate", "unsupported", "notes"}
 
     def test_keys_are_stable_for_every_verdict(self):
         for verdict in Verdict:
@@ -597,6 +645,7 @@ class JsonReportTest(unittest.TestCase):
         self.assertEqual(document["flag_names"], ["IGNORECASE"])
         self.assertEqual(document["proof"]["curve"], [[21, 0.01], [31, 1.5]])
         self.assertTrue(document["fix"]["verified"])
+        self.assertIsNone(document["candidate"])
         self.assertEqual(document["fix"]["residual"], "safe")
         self.assertIsNone(document["fix"]["counterexample"])
         self.assertEqual(document["pumps"][0]["pump"], "aa")
@@ -708,6 +757,9 @@ class CommandLineVerdictTest(CommandLineTestCase):
 
     def test_a_pasted_javascript_literal_gets_a_hint_in_the_report(self):
         completed = run_cli("check", "/^(a+)+$/", "--no-prove", "--no-fix")
+        # The meant regex can hang, so the exit code says so, not the slashes' SAFE.
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("CAN HANG"))
         self.assertIn("note     this looks like a JavaScript regex literal; did you mean ^(a+)+$ ?",
                       completed.stdout.decode())
 
@@ -739,7 +791,7 @@ class CommandLineVerdictTest(CommandLineTestCase):
     def test_scan_json_lists_sites_and_skips(self):
         completed = run_cli("scan", str(SCAN_FIXTURES), "--json")
         document = json.loads(completed.stdout)
-        self.assertEqual(document["schema"], 1)
+        self.assertEqual(document["schema"], report.JSON_SCHEMA_VERSION)
         self.assertIn("calls.py", {site["file"] for site in document["sites"]})
         self.assertIn("binary.py", {item["file"] for item in document["skipped"]})
 
