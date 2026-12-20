@@ -74,6 +74,9 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "maxsize=0 turns the cache off: the same table is rebuilt on every call, only slower",
 }
 CHECKPOINT_EVERY = 10
+# Set in every test run of a copy, whose sources ast.unparse has rewritten:
+# a test of the original source text (the EQUIVALENT table's) skips there.
+MUTATION_COPY_ENV = "HANGPROOF_MUTATION_COPY"
 # Rounds of the loaded baseline that may each leave out the tests that failed in it.
 UNSTABLE_ROUNDS = 3
 
@@ -264,7 +267,8 @@ def run_tests(workspace: Path, test_ids: list[str], limit_s: float, fail_fast: b
     the original and is written in the same second, so a cached .pyc of the
     original would look valid and the mutant would never run.
     """
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0"}
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONHASHSEED": "0",
+           MUTATION_COPY_ENV: "1"}
     start = time.perf_counter()
     # A session of its own, so that a timeout kills the matcher processes the
     # tests started, not only the test runner.

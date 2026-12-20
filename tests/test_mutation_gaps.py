@@ -5,12 +5,14 @@ it names the line and the change. They are the edges a reader would check by
 hand (a boundary value, an error path), written down once.
 """
 import math
+import os
 import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from re import _constants as C
 
+from bench.mutation import MUTATION_COPY_ENV
 from hangproof import api, prove, report
 from hangproof.ambiguity import analyse
 from hangproof.budget import Budget
@@ -18,7 +20,7 @@ from hangproof.fix import NOT_MEASURED, _Choice, suggest
 from hangproof.fix.rules import alternation_rewrite, combined_rewrite, possessive_rewrite
 from hangproof.fix.verify import Residual, Verifier
 from hangproof.fix.writer import write_node, write_pattern
-from hangproof.model import EXPONENTIAL, Fix, FixStep, Proof, Pump
+from hangproof.model import EXPONENTIAL, POLYNOMIAL, Fix, FixStep, Proof, Pump, Result, Verdict
 from hangproof.prove import ChildMatcher, MatchRun
 from hangproof.scan import scan
 from hangproof.sweep import (EXPONENTIAL_CHARS, MAX_CHARS, Attack, _extended, _pump_of,
@@ -217,6 +219,15 @@ class ScanSkipTest(unittest.TestCase):
 
 
 
+class MostDangerousModeTest(unittest.TestCase):
+    # api._danger: "steepest.kind == EXPONENTIAL" negated.
+    def test_an_exponential_finding_outranks_a_polynomial_one_of_the_same_verdict(self):
+        def result(kind, degree):
+            return Result("p", 0, "search", Verdict.CAN_HANG,
+                          pumps=(Pump(kind, degree, "", "a", "!", "test"),))
+        self.assertGreater(api._danger(result(EXPONENTIAL, None)), api._danger(result(POLYNOMIAL, 5)))
+
+
 class SweepReadingTest(unittest.TestCase):
     """How the measured sweep reads one attack's screening (sweep._Screened)."""
 
@@ -247,6 +258,8 @@ class SweepReadingTest(unittest.TestCase):
         self.assertEqual(_pump_of(screened).kind, EXPONENTIAL)
 
 
+@unittest.skipIf(os.environ.get(MUTATION_COPY_ENV), "the table names lines as written; "
+                 "a mutation run's copy holds them rewritten by ast.unparse")
 class EquivalentMutantTableTest(unittest.TestCase):
     """bench/mutation.py's EQUIVALENT table excuses survivors from the score;
     an entry that matches no real mutant has gone stale with its line."""
