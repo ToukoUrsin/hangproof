@@ -221,6 +221,26 @@ class PublicNumbersTest(unittest.TestCase):
         self.assertIsNone(re.search(r"patches? (that |which )?(can )?(itself |themselves )?still", self.method))
 
 
+class HeldOutNotInCodeTest(unittest.TestCase):
+    """No held-out regex or id appears in the tool's source or in its tests. This is the part of
+    "nothing was tuned on the held-out set" that the repository itself can prove."""
+
+    MIN_REGEX_CHARS = 12   # shorter regexes (e.g. \s*[;,]\s*) also occur for unrelated reasons
+
+    def test_no_held_out_regex_or_id_in_hangproof_or_tests(self):
+        if not HELDOUT_PATH.exists():
+            self.skipTest("data/heldout.json not present")
+        root = DATA.parent
+        sources = {path: path.read_text(encoding="utf-8", errors="replace")
+                   for folder in ("hangproof", "tests") for path in (root / folder).rglob("*.py")
+                   if path.name != "test_data.py"}
+        for row in load(HELDOUT_PATH):
+            needles = [row["id"]] + ([row["regex"]] if len(row["regex"]) >= self.MIN_REGEX_CHARS else [])
+            for needle in needles:
+                with self.subTest(id=row["id"], needle=needle[:40]):
+                    self.assertFalse([str(p) for p, text in sources.items() if needle in text])
+
+
 class DisjointSetsTest(unittest.TestCase):
     """Nothing in the held-out set may also be in the development set: not a regex, not an id,
     not an advisory (two regexes fixed by one advisory would leak the fix pattern)."""

@@ -7,7 +7,7 @@ import json
 import re
 import unittest
 
-from bench import datasets, measure, redact, stats
+from bench import datasets, measure, readme_numbers, redact, spot_check, stats
 from bench.baselines import recheck_tool, safe_regex
 from bench.verdict import ABSTAIN, CLEAR, FLAGGED
 
@@ -210,6 +210,49 @@ class RedactTest(unittest.TestCase):
         tool = public["datasets"]["dev"]["tools"]["x"]
         self.assertEqual(tool["clear_but_measured_hang"], ["v"])
         self.assertEqual(tool["clear_but_measured_hang_withheld"], 1)
+
+
+class ReadmeNumbersTest(unittest.TestCase):
+    def test_every_readme_number_matches_the_committed_results(self):
+        readme = readme_numbers.README.read_text(encoding="utf-8")
+        self.assertEqual(readme_numbers.check_readme(readme), [])
+
+    def test_a_stale_number_is_caught(self):
+        readme = readme_numbers.README.read_text(encoding="utf-8")
+        facts = readme_numbers.readme_facts()
+        fragment = readme_numbers.README_FRAGMENTS[0].format(**facts)
+        stale = readme.replace(fragment, fragment.replace(str(facts["dev_proven_hangproof"]), "999"))
+        self.assertIn(fragment, readme_numbers.check_readme(stale))
+
+
+class SpotCheckTest(unittest.TestCase):
+    """The stdlib-only reproduction: which rows it touches and how it reads a difference."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = spot_check.stored_rows()
+
+    def test_only_published_vulnerable_rows_are_ever_rerun(self):
+        self.assertTrue(self.rows)
+        self.assertEqual({row["label"] for row in self.rows}, {"vulnerable"})
+
+    def test_the_sample_is_seeded_and_held_out_rows_are_added_on_request(self):
+        first = spot_check.select(self.rows, 20, 7, with_heldout=False)
+        self.assertEqual([r["id"] for r in first],
+                         [r["id"] for r in spot_check.select(self.rows, 20, 7, with_heldout=False)])
+        self.assertEqual({r["dataset"] for r in first}, {"dev"})
+        with_heldout = spot_check.select(self.rows, 20, 7, with_heldout=True)
+        self.assertEqual(len(with_heldout) - 20, sum(r["dataset"] == "heldout" for r in self.rows))
+
+    def result(self, static_match, proof_match, borderline):
+        return {"static_match": static_match, "proof_match": proof_match, "borderline": borderline}
+
+    def test_a_proof_flip_on_a_borderline_row_is_noise_and_nothing_else_is(self):
+        results = [self.result(True, False, True), self.result(True, False, False),
+                   self.result(False, True, True), self.result(True, True, False)]
+        totals = spot_check.summary(results)
+        self.assertEqual(totals["mismatches_within_noise"], 1)
+        self.assertEqual(totals["real_mismatches"], 2)
 
 
 class HeldOutFlagsTest(unittest.TestCase):

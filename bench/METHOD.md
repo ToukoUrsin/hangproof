@@ -17,6 +17,17 @@ hangproof itself is imported from the checkout and needs nothing installed. The 
 alone takes about 19 minutes on 4 vCPU (most of it timing attacks in child processes). Useful options:
 --datasets dev (leave the held-out set alone while developing), --only ID ..., --workers N.
 
+Without pip or npm, a smaller check reproduces hangproof's own per-row results:
+
+    python3 -m bench.spot_check              # 20 random development advisory rows, seeded
+    python3 -m bench.spot_check --heldout    # plus all 40 held-out advisory rows
+
+It re-runs hangproof (static verdict and verdict with proof) on the sampled published-vulnerable
+rows and compares both with the rows in bench/numbers.json. A proof that flips on a row whose
+attack was timed near the 1 s line at the cap is reported as run-to-run noise; any other
+difference is reported as real. On the 2026-12-20 numbers, the default sample took 35 s on a
+4-core Intel Mac (CPython 3.12.8) and matched on 20 of 20 rows.
+
 The citations are checked by a second command, which fetches every source page and needs network:
 
     python3 -m bench.verify_sources     # writes bench/sources_check.json
@@ -63,9 +74,9 @@ projects. 413 compile in CPython's re; the 10 that do not use JavaScript-only sy
 the same on CPython 3.11, 3.12 and 3.13. Call modes: 314 search, 104 match, 5 fullmatch.
 
 **data/heldout.json, the held-out set.** Written by a different builder from 2024-2026 advisories
-and other projects, labelled from the sources before any tool ran on it, and committed before the
-bench ever ran. Nothing is tuned on it: it is run once, on the frozen tool, by the final
-bench/run.sh. Its schema is lighter (no call mode; flags only in prose in each note), so
+and other projects, labelled from the sources before any tool ran on it. It was committed at
+05:46 UTC on 19 December 2026 (commit e3905fd), before hangproof's engine was first committed at
+06:52 UTC (e1baeb0). Its schema is lighter (no call mode; flags only in prose in each note), so
 bench/datasets.py maps it explicitly: flags from a table of the spellings the notes use, call mode
 "search" for every row (the worst case of the three calls), and rows whose note describes a bytes
 pattern are run as str patterns and listed under flags_not_expressed in numbers.json.
@@ -78,9 +89,13 @@ to a skeleton without the seams of adjacent string pieces: quotes, +, whitespace
 \t \n \r escapes, trailing comments, diff markers). Committed check (2026-12-19T09:06:05Z): of
 80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
 
-The held-out set has been run on two versions of hangproof, both on 19 December 2026. In the
-08:37 UTC run, hangproof's static recall was 0.850 against recheck's 0.825; in the 11:46 UTC
-run, 0.925 against 0.825. No change to hangproof was made from held-out rows.
+The held-out set has been scored on three versions of hangproof: static recall 0.850, then
+0.900, then 0.925, against recheck's 0.825 each time. Only the first, 0.850 (run finished 08:37
+UTC on 19 December), is a clean held-out score. Each later version was built by a team that had
+seen the earlier aggregate held-out results, so those scores are not independent of the set; read
+them as development numbers. What the repository can prove is narrower: no held-out regex (of
+12 characters or more) and no held-out id appears anywhere in hangproof's source or its tests
+(tests/test_data.py, HeldOutNotInCodeTest). bench/numbers.json holds the latest run.
 
 ## Two kinds of truth
 
