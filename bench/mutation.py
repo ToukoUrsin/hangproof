@@ -50,7 +50,16 @@ MUTATION_SEED = 20261219
 # unmutated suite's time (with a floor for a slow start), and counts as killed.
 TIME_LIMIT_FACTOR = 3.0
 TIME_LIMIT_FLOOR_S = 30.0
+
+# Surviving mutants that no input can tell apart from the original, each with
+# the argument. Keyed by (file, the original line as written, the change), so
+# an entry follows its line when code above it moves, and lapses when the
+# line itself changes.
+EQUIVALENT: dict[tuple[str, str, str], str] = {
+}
 CHECKPOINT_EVERY = 10
+# Rounds of the loaded baseline that may each leave out the tests that failed in it.
+UNSTABLE_ROUNDS = 3
 
 _FLIPPED = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt,
             ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn, ast.NotIn: ast.In,
@@ -314,6 +323,9 @@ class Baseline:
 
     failing: tuple[str, ...]
     seconds: float
+    # Tests that pass alone but failed while every copy ran at once: left out,
+    # so that load cannot kill mutants, and listed.
+    unstable: tuple[str, ...] = ()
 
 
 def run(mutants: list[Mutant], workers: int, test_ids: list[str],
@@ -330,7 +342,8 @@ def run(mutants: list[Mutant], workers: int, test_ids: list[str],
         for number in range(workers):
             free.put(_copy_checkout(ROOT, Path(scratch) / f"copy{number}"))
         baseline = _baseline(free, workers, test_ids)
-        test_ids = [test for test in test_ids if not test.startswith(baseline.failing)]
+        test_ids = [test for test in test_ids
+                    if not test.startswith(baseline.failing + baseline.unstable)]
         limit_s = max(TIME_LIMIT_FACTOR * baseline.seconds, TIME_LIMIT_FLOOR_S)
         outcomes: list[Outcome | None] = [None] * len(mutants)
         finished = threading.Lock()
@@ -360,44 +373,56 @@ def _baseline(free: queue.Queue, workers: int, test_ids: list[str]) -> Baseline:
 
     A test that fails on the unmutated code would "kill" every mutant, so it
     is left out and listed. A test that passes alone but fails under the load
-    of all copies at once would kill mutants by noise, so then no mutant is
-    run at all.
+    of all copies at once would kill mutants by noise: it is left out and
+    listed too, up to UNSTABLE_ROUNDS rounds; if the loaded run still fails
+    after that, or times out, no mutant is run at all.
     """
     copies = [free.get() for _ in range(workers)]
     alone = run_tests(copies[0], test_ids, 10 * TIME_LIMIT_FLOOR_S, fail_fast=False)
     failing = alone.failures if alone.status != "survived" else ()
-    passing = [test for test in test_ids if not test.startswith(failing)]
-    with ThreadPoolExecutor(workers) as pool:
-        loaded = list(pool.map(lambda copy: run_tests(copy, passing, 10 * TIME_LIMIT_FLOOR_S), copies))
-    for copy in copies:
-        free.put(copy)
-    flaky = [outcome for outcome in loaded if outcome.status != "survived"]
-    if flaky:
-        what = ", ".join(flaky[0].failures) or f"no answer within {flaky[0].seconds:g} s"
-        raise SystemExit(f"the unmutated fast suite fails under load ({what}); "
-                         "mutants would be killed by noise, so none were run")
-    return Baseline(failing, max(outcome.seconds for outcome in loaded))
+    unstable: tuple[str, ...] = ()
+    for _ in range(UNSTABLE_ROUNDS):
+        passing = [test for test in test_ids if not test.startswith(failing + unstable)]
+        with ThreadPoolExecutor(workers) as pool:
+            loaded = list(pool.map(lambda copy: run_tests(copy, passing, 10 * TIME_LIMIT_FLOOR_S),
+                                   copies))
+        newly = tuple(dict.fromkeys(failure for outcome in loaded if outcome.status == "killed"
+                                    for failure in outcome.failures))
+        if all(outcome.status == "survived" for outcome in loaded):
+            for copy in copies:
+                free.put(copy)
+            return Baseline(failing, max(outcome.seconds for outcome in loaded), unstable)
+        if not newly:
+            break
+        unstable += newly
+    raise SystemExit(f"the unmutated fast suite still fails under load after leaving out "
+                     f"{len(unstable)} unstable tests; mutants would be killed by noise, so none were run")
 
 
 def summarise(mutants: list[Mutant], outcomes: list[Outcome | None], sites: Counter, test_ids: list[str],
               baseline: Baseline, arguments: dict, seconds: float) -> dict:
     rows = [(mutant, outcome) for mutant, outcome in zip(mutants, outcomes) if outcome is not None]
-    used = [test for test in test_ids if not test.startswith(baseline.failing)]
+    used = [test for test in test_ids if not test.startswith(baseline.failing + baseline.unstable)]
     return {
         "command": "python3 -m bench.mutation " + " ".join(f"--{k} {v}" for k, v in arguments.items()),
         "python": platform.python_version(),
         "seconds": round(seconds, 1),
         "complete": len(rows) == len(mutants),
         "tests": {"tier": "python3 -m unittest tests.quick", "left_out_as_slow": len(SLOW),
-                  "failing_unmutated": list(baseline.failing), "count": len(used),
+                  "failing_unmutated": list(baseline.failing),
+                  "unstable_under_load": list(baseline.unstable), "count": len(used),
                   "unmutated_seconds": round(baseline.seconds, 1)},
         "possible_mutants": sum(sites.values()),
         **_tally(outcome for _, outcome in rows),
+        **_score_without_equivalent(rows),
         "by_module": {path: {"possible": sites[path], **_tally(o for m, o in rows if m.path == path)}
                       for path in sorted(sites)},
         "by_operator": {op: _tally(o for m, o in rows if m.operator == op)
                         for op in sorted({m.operator for m in mutants})},
-        "survivors": [_survivor(mutant) for mutant, outcome in rows if outcome.status == "survived"],
+        "survivors": [_survivor(mutant) for mutant, outcome in rows
+                      if outcome.status == "survived" and _equivalence(mutant) is None],
+        "equivalent": [{**_survivor(mutant), "why": _equivalence(mutant)} for mutant, outcome in rows
+                       if outcome.status == "survived" and _equivalence(mutant) is not None],
         "killed_by": [{"where": f"{m.path}:{m.line}", "change": m.change, "test": o.failures[0]}
                       for m, o in rows if o.status == "killed"],
     }
@@ -412,9 +437,28 @@ def _tally(outcomes) -> dict:
 
 
 def _survivor(mutant: Mutant) -> dict:
-    line = (ROOT / mutant.path).read_text(encoding="utf-8").splitlines()[mutant.line - 1]
     return {"where": f"{mutant.path}:{mutant.line}", "operator": mutant.operator,
-            "change": mutant.change, "code": line.strip()}
+            "change": mutant.change, "code": _code_line(mutant)}
+
+
+def _code_line(mutant: Mutant) -> str:
+    return (ROOT / mutant.path).read_text(encoding="utf-8").splitlines()[mutant.line - 1].strip()
+
+
+def _equivalence(mutant: Mutant) -> str | None:
+    """Why a mutant changes nothing any input could observe, if EQUIVALENT says so."""
+    return EQUIVALENT.get((mutant.path, _code_line(mutant), mutant.change))
+
+
+def _score_without_equivalent(rows) -> dict:
+    """The score over the mutants that can be told apart from the original at all:
+    a survivor listed in EQUIVALENT is not a bug the tests missed."""
+    equivalent = sum(1 for mutant, outcome in rows
+                     if outcome.status == "survived" and _equivalence(mutant) is not None)
+    killed = sum(1 for _, outcome in rows if outcome.status in ("killed", "timeout"))
+    distinguishable = len(rows) - equivalent
+    return {"equivalent_survivors": equivalent,
+            "score_without_equivalent": round(killed / distinguishable, 3) if distinguishable else None}
 
 
 def main(argv=None) -> int:
