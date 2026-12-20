@@ -357,8 +357,19 @@ function readingRow(why, reading, k) {
   return row;
 }
 
+// The CLI's JSON names the witness fields loop_spans and readings of
+// {char_index, pattern_span, restarts}; the demo server sends the model's own
+// names (loops, readings of {spans, restarts}). Both become the second form here.
+function normalisedWhy(why) {
+  if (!why) return null;
+  const readings = why.readings.map(reading => Array.isArray(reading)
+    ? { spans: reading.map(step => step.pattern_span), restarts: reading.map(step => step.restarts) }
+    : reading);
+  return { ...why, loops: why.loop_spans || why.loops || [], readings };
+}
+
 function renderWhy(r) {
-  const why = (r.pumps || [])[0] && r.pumps[0].why;
+  const why = normalisedWhy((r.pumps || [])[0] && r.pumps[0].why);
   $("whyBlock").hidden = !why;
   if (!why) return;
   $("whyText").textContent = why.text;
