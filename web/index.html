@@ -345,6 +345,7 @@ async function runCheck(event) {
   if (event) event.preventDefault();
   const pattern = $("pattern").value;
   if (pattern === "") {
+    $("result").hidden = true;
     $("error").className = "error";
     $("error").textContent = "Type a regular expression first. (The empty pattern is valid and safe: it matches every string at once.)";
     $("error").hidden = false;
@@ -355,7 +356,7 @@ async function runCheck(event) {
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
   $("result").classList.add("stale");
-  $("error").textContent = "Measuring: hangproof grows the input until re takes over 1 s. This can take up to half a minute.";
+  $("error").textContent = "Measuring " + (pattern.length > 60 ? pattern.slice(0, 57) + "..." : pattern) + ": hangproof grows the input until re takes over 1 s. The result below is the previous pattern's until this one is done.";
   $("error").className = "cached";
   $("error").hidden = false;
   try {
