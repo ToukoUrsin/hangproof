@@ -12,8 +12,9 @@ hangproof does not control:
   pair of letters and of a word with its separator such as "a ", after a few
   heads and before a few killers, about 20,000 characters each, plus a few
   plain runs of 100,000) are timed in a separate interpreter that is killed
-  when a run overruns. A run of 1 s or more, confirmed twice by bench.measure in a
-  fresh interpreter, is a FALSE SAFE. Short of that, if the slowest attack
+  when a run overruns. A run of 1 s of CPU or more, confirmed in a fresh
+  interpreter (the faster of two runs), is a FALSE SAFE. Every time here is
+  CPU time, as in the verdicts it checks. Short of that, if the slowest attack
   takes three times as long at 20,000 characters as at 10,000, the pattern
   is SUPERLINEAR: SAFE promises linear time, and that growth is quadratic.
   These attacks hit the static SAFE (prove=False); each one they break is
@@ -65,7 +66,7 @@ from hangproof.fix import DEFAULT_ATTACK_CHARS
 from hangproof.generate import StringGenerator, parse_tree
 from hangproof.model import Result, Verdict
 
-from bench.measure import HANG_SECONDS, time_call
+from bench.measure import HANG_SECONDS
 
 MODES = ("search", "match", "fullmatch")
 LETTERS = "abc"
@@ -327,20 +328,20 @@ for line in sys.stdin:
         text = head + unit * count + tail
         for method in methods:
             found = error = None
-            start = time.perf_counter()
+            start = time.process_time()
             try:
                 found = method(text)
             except Exception as raised:
                 error = type(raised).__name__
-            seconds = time.perf_counter() - start
+            seconds = time.process_time() - start
             print(json.dumps([seconds, found.regs if found else None, error]), flush=True)
 """
 
 
 @dataclass(frozen=True)
 class Run:
-    """One re call made in the child: its time, and Match.regs (None: no
-    match), or the name of the exception re raised."""
+    """One re call made in the child: its CPU time there, and Match.regs
+    (None: no match), or the name of the exception re raised."""
 
     seconds: float
     regs: tuple | None
@@ -470,14 +471,46 @@ def _copy_lines(stream, lines: queue.Queue) -> None:
 
 
 def confirmed_seconds(pattern: str, flags: int, mode: str, text: str) -> float:
-    """The faster of two runs in fresh interpreters (bench.measure, the bench's
-    own timer), so one slow tick of a busy machine is not a hang. As in
-    bench.measure.grow, a killed run needs no repeat: it ran for twice the
-    hang line of wall time."""
-    first = time_call(pattern, flags, mode, text, kill_seconds=CONFIRM_KILL_S)
-    if first.seconds < HANG_SECONDS or first.killed:
-        return first.seconds
-    return min(first.seconds, time_call(pattern, flags, mode, text, kill_seconds=CONFIRM_KILL_S).seconds)
+    """The faster of two runs in fresh interpreters, in CPU seconds. A run
+    stopped by its CPU limit needs no repeat: it spent twice the hang line."""
+    first = cpu_seconds(pattern, flags, mode, text)
+    if first < HANG_SECONDS or first >= CONFIRM_KILL_S:
+        return first
+    return min(first, cpu_seconds(pattern, flags, mode, text))
+
+
+# The CPU time of one re call in a fresh interpreter (-I: the standard
+# library's re and nothing else), stopped by SIGPROF at a CPU limit. CPU time,
+# like the verdicts it checks: on a busy machine wall time also counts the
+# programs it shares the CPU with, and would make a 0.6 s match look like a hang.
+_CPU_TIMER = """\
+import json, re, signal, sys, time
+pattern, flags, mode, text, limit = json.load(sys.stdin)
+call = getattr(re.compile(pattern, flags), mode)
+signal.setitimer(signal.ITIMER_PROF, limit)
+start = time.process_time()
+call(text)
+print(time.process_time() - start)
+"""
+# A wall-clock backstop for a child that gets almost no CPU at all.
+CPU_TIMER_WALL_FACTOR = 10
+
+
+def cpu_seconds(pattern: str, flags: int, mode: str, text: str) -> float:
+    """CPU seconds of re.<mode>(pattern, text): CONFIRM_KILL_S when the CPU
+    limit stopped it, 0.0 when only the wall backstop did (nothing measured)."""
+    payload = json.dumps([pattern, flags, mode, text, CONFIRM_KILL_S])
+    try:
+        done = subprocess.run([sys.executable, "-I", "-c", _CPU_TIMER], input=payload,
+                              capture_output=True, text=True,
+                              timeout=CPU_TIMER_WALL_FACTOR * CONFIRM_KILL_S)
+    except subprocess.TimeoutExpired:
+        return 0.0
+    if done.returncode == -signal.SIGPROF:
+        return CONFIRM_KILL_S
+    if done.returncode != 0:
+        return 0.0   # re itself raised (see _CHILD_SOURCE): no time to vouch for
+    return float(done.stdout)
 
 
 # --- promise 1: every verdict ----------------------------------------------
@@ -648,8 +681,7 @@ def superlinear_growth(pattern: str, flags: int, mode: str, shape, runs: int = 2
 def _best_of(runs: int, pattern: str, flags: int, mode: str, text: str) -> float:
     """At a few hundredths of a second one busy tick is a large share of a
     run, so a growth ratio is taken from the fastest of several runs."""
-    return min(time_call(pattern, flags, mode, text, kill_seconds=CONFIRM_KILL_S).seconds
-               for _ in range(runs))
+    return min(cpu_seconds(pattern, flags, mode, text) for _ in range(runs))
 
 
 def _spell(shape) -> str:
