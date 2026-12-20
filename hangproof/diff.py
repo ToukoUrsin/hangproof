@@ -17,6 +17,10 @@ from dataclasses import dataclass
 
 from .model import Result, Verdict
 from .report import is_partial
+from .scan import UNTRACED_USES
+
+# How the scan names a use it could not trace (another module, a call it could not follow).
+UNTRACED_USE = UNTRACED_USES[0][0]
 
 # A string literal's start: an optional prefix, then the quotes it opens with.
 _LITERAL_START = re.compile(r"(?P<prefix>[rRuU]?)(?P<quote>'''|\"\"\"|'|\")")
@@ -30,7 +34,7 @@ class SiteOutcome:
     line: int
     verdict: Verdict
     rewritten: bool
-    reason: str = ""
+    reason: str = ""          # why not rewritten; for a rewritten site, an optional note
 
 
 def rewrite_literal(literal: str, value: str) -> str | None:
@@ -86,11 +90,19 @@ def plan(root: str, checked, base: str = os.curdir) -> tuple[str, list[SiteOutco
                 sources[path] = _Source.read(path)
             reason = _place_edit(sources[path], site, result.fix.pattern,
                                  edits.setdefault(path, {}))
-        outcomes.append(SiteOutcome(site.file, site.line, result.verdict, reason is None,
-                                    reason or ""))
+        rewritten = reason is None
+        note = _rewritten_note(site) if rewritten else reason
+        outcomes.append(SiteOutcome(site.file, site.line, result.verdict, rewritten, note))
     diff = "".join(_file_diff(sources[path], spans, base)
                    for path, spans in edits.items() if spans)
     return diff, outcomes
+
+
+def _rewritten_note(site) -> str:
+    """What a rewritten site's account adds: why uses the scan could not see are safe too."""
+    if any(use == UNTRACED_USE for use, _ in site.uses):
+        return "verified for every call shape, so untraced uses are safe"
+    return ""
 
 
 def _why_not_rewritten(site, result: Result) -> str | None:

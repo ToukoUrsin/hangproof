@@ -172,7 +172,8 @@ def result_to_json(result: Result) -> dict:
                  {pattern, how, attack_seconds_after, agreed, disagreed, verified (true),
                   counterexample (null), residual ("safe", a growth, or ""),
                   verified_for (call shapes the rewrite was checked in),
-                  steps [{rule, before, after, reason, exact}], shortfall (null)}
+                  steps [{rule, before, after, reason, exact}], shortfall (null),
+                  evidence (str: what vouches for it, as the fixer words it)}
     candidate    null | a rewrite that failed verification, same keys as fix with
                  verified false and counterexample or shortfall saying why; never apply it
     unsupported  [str], constructs that stopped the analysis
@@ -339,8 +340,7 @@ def _fix_rows(fix: Fix, width: int) -> list[str]:
     """A verified rewrite: ready to paste as P, with its evidence."""
     rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.steps, width)
     after = format_duration(fix.attack_seconds_after)
-    rows.append(f"evidence: the attack now runs in {after}; same result as the original "
-                f"on all {fix.agreed + fix.disagreed:,} test strings")
+    rows.append(f"evidence: the attack now runs in {after}; {evidence_text(fix)}")
     rows += _drop_in_rows(fix)
     if fix.residual:
         rows.append("residual worst case: " + _residual_text(fix.residual))
@@ -400,15 +400,18 @@ def _rejected_rows(fix: Fix, width: int) -> list[str]:
     return [verdict, candidate] + _step_rows(fix.steps, width)
 
 
-def _step_name(step: FixStep) -> str:
-    # A step no rule proves keeps meaning only as far as the test strings
-    # reached; the reader must not take it for one of the proven rewrites.
-    return step.rule if step.exact else f"{step.rule} (tested, not proven)"
+def evidence_text(fix: Fix) -> str:
+    """What vouches for the rewrite, in the fixer's own words (Fix.evidence), so
+    the CLI, the JSON and the page say the same; counted here only for a Fix
+    made without them."""
+    if fix.evidence:
+        return fix.evidence
+    return f"same result as the original on all {fix.agreed + fix.disagreed:,} test strings"
 
 
 def _step_rows(steps: tuple[FixStep, ...], width: int) -> list[str]:
     """The rewrite as a numbered list: one change a line, each cut to the terminal width."""
-    rows = [_fit(f"{number}. {_step_name(step)}: {step.before} -> {step.after}", width)
+    rows = [_fit(f"{number}. {step.rule}: {step.before} -> {step.after}", width)
             for number, step in enumerate(steps[:MAX_FIX_STEPS], start=1)]
     if len(steps) > MAX_FIX_STEPS:
         rows.append(f"... {len(steps) - MAX_FIX_STEPS} more steps (--json has every step)")
@@ -537,6 +540,7 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
             "attack_seconds_after": fix.attack_seconds_after,
             "agreed": fix.agreed, "disagreed": fix.disagreed, "verified": fix.verified,
             "counterexample": fix.counterexample, "residual": fix.residual,
+            "evidence": evidence_text(fix),
             "verified_for": list(fix.verified_for),
             "steps": [{"rule": step.rule, "before": step.before, "after": step.after,
                        "reason": step.reason, "exact": step.exact} for step in fix.steps],

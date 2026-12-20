@@ -284,7 +284,10 @@ def _print_diff(root: str, base: str, checked, skipped) -> None:
         print(f"the diff's paths are relative to {base}: apply it with "
               f"patch -p1 -d {quoted}, or with git apply run from {quoted}", file=sys.stderr)
     for outcome in outcomes:
-        action = "rewritten" if outcome.rewritten else f"not rewritten: {outcome.reason}"
+        if outcome.rewritten:
+            action = f"rewritten ({outcome.reason})" if outcome.reason else "rewritten"
+        else:
+            action = f"not rewritten: {outcome.reason}"
         print(f"{outcome.file}:{outcome.line}  {outcome.verdict.value}  {action}",
               file=sys.stderr)
     for item in skipped:

@@ -401,7 +401,9 @@ function render(r, cachedNote) {
   const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0 && !fix.shortfall;
   $("fixpill").hidden = !verified;
   const fullFix = verified && fix.residual === "safe";
-  const byTestingOnly = verified && (fix.steps || []).some(step => step.exact === false);
+  // The fixer words its evidence once (Fix.evidence), so the page shows exactly what the CLI and JSON say.
+  const evidence = !fix ? "" : fix.evidence || "same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings";
+  const byTestingOnly = verified && evidence.startsWith("tested");
   $("fixpill").className = "pill " + (fullFix ? "safe" : "other");
   $("fixpill").textContent = !fullFix ? "Fix: defuses this attack" : byTestingOnly ? "Fix: tested, no hang left" : "Fix: verified, no hang left";
   $("payoffBlock").hidden = !(proven && verified);
@@ -431,7 +433,7 @@ function render(r, cachedNote) {
     const residual = fix.residual === "safe"
       ? " A fresh analysis of the fix finds no catastrophic backtracking left."
       : fix.residual ? " Still left in the fix: " + fix.residual.replace(/[.\s]+$/, "") + "." : "";
-    const shapeWords = {search: "re.search", match: "re.match", fullmatch: "re.fullmatch", finditer: "finditer/findall/sub/split", search_from: "a search from a later pos"};
+    const shapeWords = {search: "re.search", match: "re.match", fullmatch: "re.fullmatch", finditer: "finditer/findall/sub/split", search_from: "a search from a later pos", match_from: "a match from a later pos", fullmatch_from: "a fullmatch from a later pos"};
     const checked = fix.verified_for || [];
     const missing = Object.keys(shapeWords).filter(s => !checked.includes(s));
     const dropIn = checked.length
@@ -439,8 +441,7 @@ function render(r, cachedNote) {
         (missing.length ? " Not a drop-in for: " + missing.map(s => shapeWords[s]).join(", ") + "." : "")
       : "";
     $("fixline").textContent = verified
-      ? "It gives the same result as the original (match, span and groups) on all " + fix.agreed.toLocaleString() + " generated test strings." +
-        ((fix.steps || []).some(step => step.exact === false) ? " (tested on " + fix.agreed.toLocaleString() + " strings, not proven by a rule)" : "") + residual + dropIn
+      ? "Evidence: " + evidence + "." + residual + dropIn
       : partial
         ? "It gives the same results as the original and defuses the attack above, but it " + stillHangs + ", so it is not a fix." + residual
       : fix.shortfall && !fix.disagreed

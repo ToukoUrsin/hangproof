@@ -675,12 +675,17 @@ class TextReportTest(unittest.TestCase):
         self.assertEqual(steps[0], {"rule": "possessive", "before": r"\s*", "after": r"\s*+",
                                     "reason": "nothing after it overlaps", "exact": True})
 
-    def test_a_step_only_the_tests_vouch_for_is_marked(self):
+    def test_the_fixers_own_evidence_line_is_printed_and_sent_unchanged(self):
+        # The CLI, the JSON and the page all show Fix.evidence as the fixer words it.
         atomic = FixStep("atomic group", "(a+)+", "(?>a+)+", "tested, not proven", exact=False)
-        rewrite = Fix("(?>a+)+", "(how)", 0.0001, 900, 0, steps=(atomic,))
-        self.assertIn("1. atomic group (tested, not proven): (a+)+ -> (?>a+)+",
-                      report.render_text(a_result(fix=rewrite), width=100))
-        self.assertFalse(report.result_to_json(a_result(fix=rewrite))["fix"]["steps"][0]["exact"])
+        evidence = "tested on 6,000 strings, not proven by a rule"
+        rewrite = Fix("(?>a+)+", "(how)", 0.0001, 6000, 0, steps=(atomic,), evidence=evidence)
+        text = report.render_text(a_result(fix=rewrite), width=100)
+        self.assertIn("1. atomic group: (a+)+ -> (?>a+)+", text)
+        self.assertIn("evidence: the attack now runs in 0.10 ms; " + evidence, text)
+        document = report.result_to_json(a_result(fix=rewrite))["fix"]
+        self.assertEqual(document["evidence"], evidence)
+        self.assertFalse(document["steps"][0]["exact"])
 
     def test_fix_steps_are_cut_to_the_terminal_width(self):
         long_step = FixStep("possessive", "a" * 80, "y")

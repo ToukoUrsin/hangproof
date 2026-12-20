@@ -196,6 +196,38 @@ class DiffCommandTest(unittest.TestCase):
 
 
 
+
+class UntracedUsesTest(unittest.TestCase):
+    """A public compiled pattern may be called anyhow from other modules."""
+
+    EVERY_SHAPE = ("search", "match", "fullmatch", "finditer", "search_from", "match_from",
+                   "fullmatch_from")
+
+    def plan_for_library(self, verified_for):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "lib.py").write_text("import re\nX = re.compile(r'^(a+)+$')\n")
+            Path(root, "app.py").write_text("from lib import X\n\n\ndef f(s):\n"
+                                           "    return X.match(s)\n")
+            site = next(site for site in scan(root).sites if site.file == "lib.py")
+            result = Result(site.pattern, 0, "match", Verdict.HANGS_PROVEN,
+                            fix=Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0,
+                                    verified_for=verified_for))
+            return site, diff.plan(root, [(site, result)])
+
+    def test_a_fix_verified_for_every_call_shape_is_applied_and_says_why_that_is_safe(self):
+        site, (patch, outcomes) = self.plan_for_library(self.EVERY_SHAPE)
+        self.assertIn(("an untraced use", "match_from"), site.uses)
+        self.assertIn("+X = re.compile(r'^(?>a+)+$')", patch)
+        self.assertTrue(outcomes[0].rewritten)
+        self.assertEqual(outcomes[0].reason,
+                         "verified for every call shape, so untraced uses are safe")
+
+    def test_a_fix_missing_one_call_shape_leaves_an_untraced_site_alone(self):
+        _, (patch, outcomes) = self.plan_for_library(self.EVERY_SHAPE[:-1])
+        self.assertEqual(patch, "")
+        self.assertEqual(outcomes[0].reason, "fix not checked for an untraced use")
+
+
 class ConfigobjDemoTest(unittest.TestCase):
     """The README's scan --diff example keeps only the hunk for the advisory's regex."""
 
