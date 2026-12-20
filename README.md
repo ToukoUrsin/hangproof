@@ -4,11 +4,50 @@
 
 Live demo: **https://hk-codeolympics-com-winte.fly.dev** · Discipline: **Precision** · Python 3.11+, standard library only, zero dependencies
 
-At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a minor change to the rules for XSS detection. One regular expression in it exhausted every CPU core that handles HTTP traffic on Cloudflare's network, worldwide, and the service went down for 27 minutes ([post-mortem](https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/)). Three years earlier a post with roughly 20,000 consecutive whitespace characters on one comment line took Stack Overflow down for 34 minutes the same way ([post-mortem](https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016)).
+Unlike the tools it is benchmarked against below, it proves each hang by timing CPython's own `re` on the attack it built, follows CPython's semantics where they differ from JavaScript's ([the Python-only study](bench/METHOD.md)), and checks every rewrite it suggests before showing it.
 
 ```
 git clone https://github.com/ToukoUrsin/hangproof && cd hangproof
-python3 -m hangproof demo cloudflare
+python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
+```
+
+Real output (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
+
+```
+HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
+pattern  P = r'^(\w+\s?)*$'
+attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
+where    (\w+\s?)*
+curve        chars        time
+               ...  (15 shorter inputs not shown)
+                18        9 ms
+                19       18 ms
+                20       36 ms
+                21       72 ms
+                22      143 ms
+                23      288 ms
+                24      578 ms
+                25      1.16 s  <- hang
+growth   x2.0 per +1 chars
+fix      P = r'^(?>(\w+\s?))*$'
+         1. atomic group (tested, not proven): (\w+\s?)* -> (?>(\w+\s?))*
+         evidence: the attack now runs in < 0.01 ms; same result as the original on all 8,000 test strings
+         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split, a search from a later pos
+         residual worst case: safe
+```
+
+- **It proves what it claims.** On 191 regexes from published ReDoS advisories it proved a hang with a measured run on 184 (recheck's attacks, replayed in Python, on 170), and all 268 times it printed HANGS in the bench, an independent re-measurement confirmed the hang.
+- **It finds them in real code.** On 31 old PyPI releases that shipped a published ReDoS regex, `scan` found the advisory regex at its exact file and line in 24 and proved all 24 hangs.
+- **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 11 of those advisories, and none of the 11 changed a single result on strings it had never seen.
+
+Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.fly.dev**
+
+## The outages that motivate it
+
+At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a minor change to the rules for XSS detection. One regular expression in it exhausted every CPU core that handles HTTP traffic on Cloudflare's network, worldwide, and the service went down for 27 minutes ([post-mortem](https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/)). Three years earlier a post with roughly 20,000 consecutive whitespace characters on one comment line took Stack Overflow down for 34 minutes the same way ([post-mortem](https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016)).
+
+```
+python3 -m hangproof demo cloudflare      # also: demo stackoverflow
 ```
 
 Real output, also in [docs/demo-cloudflare.txt](docs/demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.51 s in this run; the exact time depends on the machine), the time grows as about n⁴, and the fix is checked before it is shown:
@@ -41,34 +80,6 @@ fix      P = r'''(?<!["'\]\}\\\d`\-\+])(?:"|'|\]|\}|\\|\d|(?:nan|infinity|true|f
          not a drop-in for: a search from a later pos
          residual worst case: static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars): defuses this attack, still not linear
 ```
-
-Your own pattern (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
-
-```
-$ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
-HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential)
-pattern  P = r'^(\w+\s?)*$'
-attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
-where    (\w+\s?)*
-curve        chars        time
-               ...  (15 shorter inputs not shown)
-                18        9 ms
-                19       18 ms
-                20       36 ms
-                21       72 ms
-                22      143 ms
-                23      288 ms
-                24      578 ms
-                25      1.16 s  <- hang
-growth   x2.0 per +1 chars
-fix      P = r'^(?>(\w+\s?))*$'
-         1. atomic group (tested, not proven): (\w+\s?)* -> (?>(\w+\s?))*
-         evidence: the attack now runs in < 0.01 ms; same result as the original on all 8,000 test strings
-         drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split, a search from a later pos
-         residual worst case: safe
-```
-
-Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.fly.dev**
 
 ## What it does
 
@@ -136,7 +147,7 @@ Every item below is a test you can find by its name. Every `re` call on an attac
 
 ## What it does not handle
 
-- **Backreferences and conditionals** (`\1`, `(?(1)a|b)`) are reported as unsupported, and a pattern containing them is never called safe; pumps elsewhere in the pattern are still found.
+- **Backreferences and conditionals** (`\1`, `(?(1)a|b)`) are not analysed, so a pattern containing them is never called safe. A hang elsewhere in the pattern is still found and reported as usual (HANGS, exit 1, when a measured run proves it), with the construct listed as not analysed; otherwise the verdict is "not fully analysed" (exit 3).
 - **Lookarounds whose body contains an atomic group, a backreference or a very large repeat** are assumed to pass; the output says so in a note.
 - **Large bounded repeats** (e.g. `{1,1000}`) are analysed as unbounded, with a note; the measured proof still runs the real pattern.
 - **The static degree is an upper bound.** The proof measures the real growth; some pumps are reported as "unconfirmed" when no attack makes the whole match fail, and they are never used to call a pattern safe.
