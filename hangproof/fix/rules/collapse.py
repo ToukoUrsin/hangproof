@@ -51,8 +51,61 @@ class _Collapser:
                     rebuilt[-1] = self._merge(rebuilt[-1], node)
                 else:
                     rebuilt.append(node)
-        return self._split_optionals_between_runs(self._fold_optionals_between_stars(rebuilt, flags),
-                                                  flags)
+        folded = self._fold_optionals_between_stars(rebuilt, flags)
+        return self._split_optionals_between_runs(self._skip_optional_tails(folded, flags), flags)
+
+    def _skip_optional_tails(self, items: list, flags: int) -> list:
+        r"""X{a,} (M? X{b,})? R -> X{a,} (M X{b,})? R for one character class
+        X, b >= 1, M never empty and unable to start with an X, and R never
+        empty, its first characters known and none of them an X. The group
+        may hold a capture. (^[0-9]+(.?[0-9]+)?$ is the classic case.)
+
+        Exact. M can only match where the run of X ends. The first repeat
+        is tried from the run's end down; at the run's end the group's M is
+        tried first, the same attempt in both forms, and then the group is
+        skipped and R tried there, again the same. Every other attempt of
+        the original puts R inside the run, where its first character is an
+        X, so it fails without matching anything; the rewrite makes the
+        same attempts at the run's end and skips the doomed ones, so the
+        first match, its span and the group are the same.
+        """
+        result = list(items)
+        for index in range(len(result) - 2):
+            first, optional, after = result[index:index + 3]
+            tail = self._optional_tail(first, optional, flags)
+            if tail is None or not self._cannot_start_in(result[index + 2:], first, flags):
+                continue
+            result[index + 1] = tail
+            self._record("optional tail", [optional], [tail],
+                         "without its optional part the group could only end inside the run")
+        return result
+
+    def _optional_tail(self, first, optional, flags: int):
+        """(M X{b,})? for an optional (M? X{b,})? after the run first, else None."""
+        if first[0] is not C.MAX_REPEAT or first[1][1] != C.MAXREPEAT:
+            return None
+        run = first[1][2]
+        if not is_single_character(run) or optional[0] is not C.MAX_REPEAT:
+            return None
+        if optional[1][:2] != (0, 1):
+            return None
+        body = optional[1][2]
+        group = body[0] if len(body) == 1 and body[0][0] is C.SUBPATTERN else None
+        if group is not None and (group[1][1] or group[1][2]):
+            return None
+        inner = group[1][3] if group else body
+        if len(inner) != 2 or not self._splits(first, inner[0], inner[1], flags):
+            return None
+        rebuilt = [*inner[0][1][2], inner[1]]
+        if group is not None:
+            rebuilt = [(C.SUBPATTERN, (group[1][0], 0, 0, rebuilt))]
+        return (C.MAX_REPEAT, (0, 1, rebuilt))
+
+    def _cannot_start_in(self, rest: list, first, flags: int) -> bool:
+        """rest is never empty, and none of the characters it can start with is first's."""
+        first_chars, nullable = self._sets.sequence(rest, flags)
+        return (first_chars is not None and not nullable
+                and not first_chars & self._sets.chars(*first[1][2][0], flags))
 
     def _split_optionals_between_runs(self, items: list, flags: int) -> list:
         r"""X{a,} (M)? X{b,} -> (?:X{a,} M X{b,}|X{a+b,}) for one character
@@ -146,7 +199,7 @@ class _Collapser:
             # sequence its items can stand on their own, where they may
             # merge with their neighbours, e.g. .*(?:.*=) -> .*.*= -> .*=.
             return av[3]
-        unnested = self._unnest((op, av))
+        unnested = self._optional_run(self._unnest((op, av)))
         one_round = self._one_round(unnested, flags)
         return one_round if one_round is not None else self._hoist(unnested, flags)
 
@@ -279,6 +332,23 @@ class _Collapser:
         self._record("nested repeat", [node], [collapsed],
                      "a run of one class is the same text however it is cut into rounds")
         return collapsed
+
+    def _optional_run(self, node):
+        """(?:X+)? -> X*, for one character class X.
+
+        Exact: both try X's counts from the longest down to one and then
+        none, the same attempts in the same order, and neither holds a group.
+        """
+        op, av = node
+        if op is not C.MAX_REPEAT or av[:2] != (0, 1) or len(av[2]) != 1:
+            return node
+        (inner,) = av[2]
+        if not (inner[0] is C.MAX_REPEAT and inner[1][:2] == (1, C.MAXREPEAT)
+                and is_single_character(inner[1][2])):
+            return node
+        star = (C.MAX_REPEAT, (0, C.MAXREPEAT, inner[1][2]))
+        self._record("optional run", [node], [star], "both try every count, longest first")
+        return star
 
     def _one_round(self, node, flags: int) -> list | None:
         r"""(C{a,} X)+ -> C{a,} X, and the same for (X C{a,})+ and (C{a,})+

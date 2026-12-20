@@ -307,6 +307,13 @@ class OptionalBetweenRunsTest(unittest.TestCase):
         self.assertEqual(rewritten(collapse_rewrite, r"\d*\.?\d+"), r"\d*\.\d+|\d+")
         self.assertEqual(rewritten(collapse_rewrite, r"\d+\.?\d+r"), r"(?:\d+\.\d+|\d{2,})r")
 
+    def test_an_optional_tail_after_a_run_keeps_only_its_way_with_the_separator(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"^[0-9]+(\.?[0-9]+)?$"), r"^[0-9]+(\.[0-9]+)?$")
+        self.assertIsNone(rewritten(collapse_rewrite, r"1+(\.?1+)?1"), "what follows starts in the run")
+
+    def test_an_optional_run_is_a_star(self):
+        self.assertEqual(rewritten(collapse_rewrite, r"(?:1+)?x"), r"1*x")
+
     def test_groups_or_an_optional_that_can_start_in_the_run_are_left(self):
         self.assertIsNone(rewritten(collapse_rewrite, r"(\d*)(\.?)(\d+)"))
         self.assertIsNone(rewritten(collapse_rewrite, r"\d*[.1]?\d+"))
