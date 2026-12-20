@@ -113,8 +113,8 @@ class _Tally:
         self.differing: list[tuple[str, MatchRun, MatchRun]] = []
 
     def add(self, text: str, old: MatchRun, new: MatchRun, same_groups: bool) -> None:
-        if old.timed_out:
-            return   # the original is too slow on this text for us to know its answer
+        if not old.answered or new.error:
+            return   # the original's answer is unknown (too slow, or re raised), or the new one is
         visible = (_visible(old, same_groups, self.shape), _visible(new, same_groups, self.shape))
         if not new.timed_out and visible[0] == visible[1]:
             self.agreed += 1
@@ -246,7 +246,7 @@ class Verifier:
             for text, old, new in zip(chunk, old_runs, new_runs):
                 tally.add(text, old, new, same_groups)
             tally.total += len(chunk)
-            tally.unanswered += sum(run.timed_out for run in old_runs)
+            tally.unanswered += sum(not run.answered for run in old_runs)
             if tally.differing:
                 break
         return tally
@@ -333,7 +333,7 @@ class Verifier:
         best = math.inf
         for _ in range(ATTACK_REPEATS):
             run = self._run(candidate, [attack], ATTACK_TIMEOUT_S)[0]
-            if run.crashed:
+            if run.crashed or run.error:
                 return math.inf   # no time was measured, so it cannot vouch for speed
             # CPU time, so that a busy machine does not turn a fast rewrite slow.
             best = min(best, run.cost)
@@ -352,7 +352,7 @@ class Verifier:
         """
         missing = sorted((text for text in texts if (shape, text) not in self._old_runs), key=len)
         if shape != self._mode:
-            hopeless = [text for text in missing if self._old_runs[self._mode, text].timed_out]
+            hopeless = [text for text in missing if not self._old_runs[self._mode, text].answered]
             self._old_runs.update(((shape, text), _UNANSWERED) for text in hopeless)
             missing = [text for text in missing if (shape, text) not in self._old_runs]
         runs: list[MatchRun] = []

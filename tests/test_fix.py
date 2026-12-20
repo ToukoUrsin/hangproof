@@ -619,6 +619,27 @@ class _DyingChild(_ScriptedChild):
         return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline)
 
 
+class _RaisingChild(_ScriptedChild):
+    """A child on which re raises for every test string of the original."""
+
+    def run(self, pattern, flags, method, texts, timeout_s, stop_at_timeout=False, deadline=None):
+        if texts == [self._attack]:
+            return [MatchRun(0.002, None)]
+        if pattern == r"^a+$":
+            return [MatchRun(0.0, None, error="re raised SystemError: test") for _ in texts]
+        return super().run(pattern, flags, method, texts, timeout_s, stop_at_timeout, deadline)
+
+
+class ReRaisedTest(unittest.TestCase):
+    def test_strings_on_which_re_raises_are_undecided(self):
+        child = _RaisingChild("a" * 49 + "!", [])
+        verifier = Verifier(r"^a+$", 0, "fullmatch", (pump("", "a", "!"),), 50, 0, 50, child)
+        fix = verifier.check(r"^a++$", ())
+        self.assertFalse(fix.verified)
+        self.assertEqual((fix.agreed, fix.disagreed), (0, 0))
+        self.assertIn("gave no answer", fix.shortfall)
+
+
 class DeadChildTest(unittest.TestCase):
     def test_an_attack_whose_process_died_is_not_taken_as_fast(self):
         child = _DyingChild("a" * 49 + "!", [])

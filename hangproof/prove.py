@@ -71,10 +71,13 @@ for line in sys.stdin:
     regex = compiled[pattern, flags]
     for text in texts:
         start, cpu_start = time.perf_counter(), time.process_time()
-        result = answer(regex, method, text)
+        try:
+            result, error = answer(regex, method, text), None
+        except Exception as exc:  # re itself can fail on a valid pattern (a CPython bug)
+            result, error = None, f"re raised {type(exc).__name__}: {exc}"
         seconds = time.perf_counter() - start
         cpu = time.process_time() - cpu_start
-        print(json.dumps([seconds, cpu, result]), flush=True)
+        print(json.dumps([seconds, cpu, result, error]), flush=True)
 """
 
 
@@ -93,6 +96,14 @@ class MatchRun:
     # CPU time of the call in the child: unlike seconds (wall time) it does
     # not grow when other programs share the machine.
     cpu_seconds: float | None = None
+    # re itself raised instead of answering (CPython 3.12.3 raises SystemError
+    # on some valid patterns): no answer, and its time measures nothing.
+    error: str | None = None
+
+    @property
+    def answered(self) -> bool:
+        """Whether the call gave an answer: it finished, in time, without an error."""
+        return not (self.timed_out or self.crashed or self.error)
 
     @property
     def cost(self) -> float:
@@ -227,8 +238,8 @@ def _copy_lines(stream, answers: queue.Queue) -> None:
 
 
 def _parse_answer(line: bytes) -> MatchRun:
-    seconds, cpu_seconds, answer = json.loads(line)
-    return MatchRun(seconds, _frozen(answer), cpu_seconds=cpu_seconds)
+    seconds, cpu_seconds, answer, error = json.loads(line)
+    return MatchRun(seconds, _frozen(answer), cpu_seconds=cpu_seconds, error=error)
 
 
 def _frozen(value):
@@ -270,8 +281,8 @@ def prove(pattern: str, flags: int, mode: str, pump: Pump, budget_s: float = 1.0
                 return None
             text = pump.attack(n)
             run = child.time(pattern, flags, mode, text, allowed)
-            if run.crashed:
-                return Run(n, len(text), 0.0, crashed=True)
+            if run.crashed or run.error:
+                return Run(n, len(text), 0.0, unmeasured=run.error or "the timing process died")
             if run.timed_out:
                 deadline.note_kill(allowed, timeout_s)
             return Run(n, len(text), run.seconds, run.timed_out)
@@ -325,7 +336,7 @@ def _prove_fixed(pattern: str, flags: int, mode: str, pump: Pump, budget_s: floa
             if allowed is None:
                 break
             run = child.time(pattern, flags, mode, text, allowed)
-            if run.crashed:
+            if run.crashed or run.error:
                 break
             if best is None or run.seconds < best.seconds:
                 best = run
@@ -348,7 +359,9 @@ class Run:
     chars: int
     seconds: float
     killed: bool = False
-    crashed: bool = False    # the child died: no time at all, not even a lower bound
+    # Why the run has no time at all, not even a lower bound (the child died,
+    # or re raised); None for a measured run.
+    unmeasured: str | None = None
 
 
 def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float) -> list[Run]:
@@ -359,7 +372,7 @@ def _grow(time_at, kind: str, largest_n: int, budget_s: float, timeout_s: float)
         if run is None:
             break
         runs.append(run)
-        if run.crashed or run.seconds > budget_s:
+        if run.unmeasured or run.seconds > budget_s:
             break   # past a crash (out of memory, say) a longer input will not fare better
     return runs
 
@@ -372,7 +385,7 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
     the proof anyway, so waiting for it would only cost time.
     """
     ceiling = OVERSHOOT_FACTOR * budget_s
-    if len(runs) < 2 or runs[-1].crashed or runs[-1].seconds <= budget_s:
+    if len(runs) < 2 or runs[-1].unmeasured or runs[-1].seconds <= budget_s:
         return []
     if not (runs[-1].killed or runs[-1].seconds > ceiling):
         return []
@@ -383,7 +396,7 @@ def _bisect(time_at, runs: list[Run], budget_s: float, timeout_s: float) -> list
         if run is None:
             break
         extra.append(run)
-        if run.crashed:
+        if run.unmeasured:
             break
         if run.seconds <= budget_s:
             low = run.n
@@ -411,15 +424,15 @@ def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
     """The curve up to the proof run (completed runs only, by length), then the proof."""
     chosen = choose_proof_run(runs, budget_s)
     limit = math.inf if chosen is None else chosen.n
-    measured = [run for run in runs if not (run.killed or run.crashed)]
+    measured = [run for run in runs if not (run.killed or run.unmeasured)]
     below = sorted((run for run in measured if run.n < limit), key=lambda run: run.n)
     curve = below + ([chosen] if chosen is not None else [])
     stopped_at = chosen.seconds if chosen is not None and chosen.killed else None
     growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in below],
                              len(pump.pump), stopped_at)
-    crashed = [run for run in runs if run.crashed]
-    if crashed:
-        growth += (f"; the timing process died on the {crashed[0].chars:,}-character input, "
+    unmeasured = [run for run in runs if run.unmeasured]
+    if unmeasured:
+        growth += (f"; on the {unmeasured[0].chars:,}-character input {unmeasured[0].unmeasured}, "
                    "so that run is not measured")
     return Proof(call=f"re.{mode}", curve=tuple((run.chars, run.seconds) for run in curve),
                  proven=chosen is not None, growth=growth, stopped=stopped_at is not None)

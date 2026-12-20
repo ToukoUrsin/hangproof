@@ -14,6 +14,21 @@ from hangproof.prove import (FIXED_INPUT, OVERSHOOT_FACTOR, ChildMatcher, Run, _
                              choose_proof_run, describe_growth, exponential_ratio,
                              polynomial_degree, prove, pump_counts)
 
+# CPython 3.12.3's re raises SystemError ("The span of capturing group is
+# wrong") on this valid pattern and string; found by the differential fuzzer.
+SYSTEM_ERROR_PATTERN = r"(?>(a{1,3}){2,}|\sa){1,3}+"
+SYSTEM_ERROR_TEXT = "aaaa\na\x0baba\n\u2160 a\x0bb\t\x0b\ra\u0663"
+
+
+def _re_raises(pattern, text):
+    """Whether the running Python's re raises (rather than answers) on re.match."""
+    try:
+        re.match(pattern, text)
+    except SystemError:
+        return True
+    return False
+
+
 # 2**47 backtracking steps: hours of work for re, so it can only end by a kill.
 RUNAWAY_PATTERN = r"^(a+)+$"
 RUNAWAY_TEXT = "a" * 48 + "!"
@@ -94,6 +109,15 @@ class ChildMatcherTest(unittest.TestCase):
         self.assertTrue(runs[0].crashed)
         self.assertTrue(runs[0].timed_out, "no answer")
         self.assertEqual(after.regs, ((0, 1),), "a fresh child serves the next call")
+
+    def test_an_error_raised_by_re_itself_is_an_answer_not_a_crash(self):
+        if not _re_raises(SYSTEM_ERROR_PATTERN, SYSTEM_ERROR_TEXT):
+            self.skipTest("this Python's re answers that call without raising")
+        with ChildMatcher() as child:
+            runs = child.run(SYSTEM_ERROR_PATTERN, 0, "match", [SYSTEM_ERROR_TEXT, "aa"], 5.0)
+        self.assertIn("re raised SystemError", runs[0].error)
+        self.assertFalse(runs[0].answered)
+        self.assertTrue(runs[1].answered, "the same child carries on")
 
     def test_stop_at_timeout_leaves_the_rest_unrun(self):
         with ChildMatcher() as child:
@@ -252,6 +276,16 @@ class FixedInputTest(unittest.TestCase):
         self.assertFalse(proof.proven)
         self.assertEqual(len(proof.curve), 1)
         self.assertFalse(proof.stopped)
+
+
+class UnmeasuredRunTest(unittest.TestCase):
+    def test_a_run_on_which_re_raises_proves_nothing(self):
+        if not _re_raises(SYSTEM_ERROR_PATTERN, SYSTEM_ERROR_TEXT):
+            self.skipTest("this Python's re answers that call without raising")
+        attack = Pump(FINITE, None, SYSTEM_ERROR_TEXT, "", "", "test")
+        proof = prove(SYSTEM_ERROR_PATTERN, 0, "match", attack, budget_s=0.05)
+        self.assertFalse(proof.proven)
+        self.assertIn("not measured", proof.growth)
 
 
 class BisectTest(unittest.TestCase):
