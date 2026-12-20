@@ -8,9 +8,12 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import fields
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
+from hangproof.api import check
+from hangproof.model import Result, Verdict
 from web import server
 
 
@@ -160,6 +163,37 @@ class DemoServerTest(unittest.TestCase):
             status, body = self.post({"pattern": "b"})
         self.assertEqual(status, 429)
         self.assertIn("minute", body["error"])
+
+
+
+class CachedExamplesTest(unittest.TestCase):
+    """web/examples.json caches engine results that the page shows before any check.
+
+    A stale cache once showed the Cloudflare example as FIX: VERIFIED after the
+    engine had learned that its best rewrite still hangs (a partial). These
+    tests fail when the cache no longer matches the current engine, so it is
+    regenerated (python3 -m web.make_examples) before it can ship.
+    """
+
+    def test_every_cached_result_has_the_current_result_shape(self):
+        current = {field.name for field in fields(Result)}
+        for example in server.EXAMPLES:
+            with self.subTest(example["label"]):
+                self.assertEqual(set(example["result"]), current)
+
+    def test_no_cached_verified_fix_still_hangs(self):
+        # What makes a rewrite a partial rather than a fix: the prover finds it hanging.
+        for example in server.EXAMPLES:
+            result, fix = example["result"], example["result"]["fix"]
+            verified = (fix is not None and fix["disagreed"] == 0 and fix["agreed"] > 0
+                        and not fix.get("shortfall"))
+            if not verified:
+                continue
+            with self.subTest(example["label"]):
+                rewrite = check(fix["pattern"], result["flags"], result["mode"], fix=False)
+                self.assertIsNot(rewrite.verdict, Verdict.HANGS_PROVEN,
+                                 "examples.json shows a verified fix that the current engine "
+                                 "proves hanging: run python3 -m web.make_examples")
 
 
 if __name__ == "__main__":
