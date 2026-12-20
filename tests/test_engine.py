@@ -1562,6 +1562,49 @@ class RoundSevenProbeTest(EngineCase):
         self.assertNotIn("found no growth", Sweep(0).note)
 
 
+class MutationGapTest(EngineCase):
+    """Fast tests for lines QA's mutation run reached with no quick test."""
+
+    def test_a_spanning_word_is_found_through_an_atomic_group_statically(self):
+        # fuzz case 1069: (?>bc) makes the runs move together, so the word
+        # spanning the separator is checked in the product, not run by run
+        pattern = r"(?<![a-c])(?:[a-c]+-)*[a-c]+:a?|(?>bc){0,2}(?<![a-c])(?:[ab]+,)+[ab]+-"
+        pump = self.assertPolynomial(pattern, 2).pumps[0]
+        self.assertIn(",", pump.pump)
+
+    def _finder_that_stops(self, first_found, stop_reason):
+        """A _PumpFinder.run that, the first time, finds first_found and stops
+        with stop_reason, and the second time (the coarse try) finds a pump."""
+        from hangproof.model import Pump
+        calls = []
+
+        def run(finder):
+            calls.append(finder)
+            if len(calls) == 1:
+                finder.pumps.extend(first_found)
+                raise ambiguity.BudgetExceeded(stop_reason)
+            finder.pumps.append(Pump("exponential", None, "", "a", "!", "coarse"))
+        return run
+
+    def test_the_coarse_try_is_only_for_a_work_stop_with_nothing_found(self):
+        from hangproof.model import Pump
+        exact = Pump("polynomial", 2, "", "a", "!", "exact")
+        for found, reason, expected in (([exact], "work", BUDGET_EXCEEDED),
+                                        ([], "time", TIME_SAFETY_NET)):
+            with self.subTest(reason=reason, found=bool(found)):
+                with mock.patch.object(_PumpFinder, "run", self._finder_that_stops(found, reason)):
+                    result = analyse(r"^(a+)+$")
+                self.assertNotIn(ambiguity.COARSE_NOTE, result.notes)
+                self.assertIn(expected, result.unsupported)
+                self.assertEqual([pump.where for pump in result.pumps], [p.where for p in found])
+
+    def test_a_pump_whose_work_does_not_grow_is_dropped_or_kept_without_error(self):
+        # (?=.b) blocks every attack, so the work at 32, 64 and 128 pumps is
+        # the same: the second look must not take the logarithm of zero
+        result = self.assertExponential(r"(?=.b)(a|a)+$", mode="fullmatch")
+        self.assertTrue(any("as a static finding" in note for note in result.notes))
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first
