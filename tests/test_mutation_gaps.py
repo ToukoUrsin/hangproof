@@ -8,7 +8,13 @@ import unittest
 from contextlib import ExitStack
 
 from hangproof import api, prove
-from hangproof.model import Proof
+from hangproof.budget import Budget
+from hangproof.fix import NOT_MEASURED, _Choice, suggest
+from hangproof.fix.rules import alternation_rewrite, combined_rewrite
+from hangproof.fix.verify import Residual
+from hangproof.fix.writer import write_pattern
+from hangproof.model import EXPONENTIAL, Fix, Proof, Pump
+from hangproof.sre_tree import parse_tree
 from hangproof.syntax import in_category
 from tests.test_cli import run_main, stub_pipeline
 
@@ -43,6 +49,60 @@ class AsciiDigitTest(unittest.TestCase):
                              ("\u0663", False)):
             with self.subTest(ch=ch):
                 self.assertEqual(in_category("digit", ch, ascii_only=True), expected)
+
+
+
+class BudgetPortionTest(unittest.TestCase):
+    # budget.Budget.portion: dropping "self.work_limit = saved".
+    def test_a_portion_limits_the_block_and_gives_the_rest_back_after_it(self):
+        budget = Budget(1_000, 60.0)
+        budget.spend(200)
+        with budget.portion(0.25):
+            self.assertEqual(budget.work_limit, 400)   # 200 used + a quarter of the 800 left
+        self.assertEqual(budget.work_limit, 1_000)
+
+
+class FixChoiceTest(unittest.TestCase):
+    """fix._Choice, the ranking of the rewrites a fix search has seen."""
+
+    def fix(self, pattern):
+        return Fix(pattern, "test", 0.0001, 3_000, 0)
+
+    # _Choice.offer_unmeasured: "if self.best is None" negated.
+    def test_a_measured_fix_is_not_replaced_by_one_the_deadline_left_unmeasured(self):
+        choice = _Choice()
+        choice.offer_verified(self.fix("measured"), Residual("safe", 0.0, 0))
+        choice.offer_unmeasured(self.fix("unmeasured"))
+        self.assertEqual(choice.best.pattern, "measured")
+
+    def test_an_unmeasured_fix_is_kept_when_there_is_nothing_better(self):
+        choice = _Choice()
+        choice.offer_unmeasured(self.fix("unmeasured"))
+        self.assertEqual((choice.best.pattern, choice.best.residual), ("unmeasured", NOT_MEASURED))
+
+    # _Choice.__init__: dropping "self.best_residual = None" (no quick test
+    # reached a verified fix end to end before this one).
+    def test_a_nested_repeat_gets_a_verified_exact_fix_end_to_end(self):
+        fix = suggest(r"(a+)+b", 0, "match", [Pump(EXPONENTIAL, None, "", "a", "!", "test")],
+                      samples=2_500)
+        self.assertTrue(fix is not None and fix.verified, fix)
+        self.assertEqual(fix.pattern, "(a+)b")   # the first rewrite whose residual is safe
+
+
+class RewriteRuleEdgeTest(unittest.TestCase):
+    # fix.rules.combined_rewrite: "len(applied) < 2" -> "<= 2".
+    def test_two_exact_rules_in_turn_make_a_combined_rewrite(self):
+        tree = parse_tree(r"(a+)+b", 0)
+        rewrite = combined_rewrite(tree, "match")
+        self.assertEqual(write_pattern(rewrite.items, tree), "(a++)b")
+        self.assertEqual([step.rule for step in rewrite.steps], ["nested repeat", "possessive"])
+
+    # fix.rules.alternation: "strings is None or len(strings) < 2 or not all(strings)",
+    # "or" -> "and". An empty alternative ends re's loop, which the rule's
+    # proof does not cover, so the alternation is left alone.
+    def test_an_alternation_with_an_empty_alternative_is_left_alone(self):
+        self.assertIsNotNone(alternation_rewrite(parse_tree(r"(?:a|aa)+b", 0)))
+        self.assertIsNone(alternation_rewrite(parse_tree(r"(?:a|aa|)+b", 0)))
 
 
 if __name__ == "__main__":
