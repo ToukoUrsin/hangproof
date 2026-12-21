@@ -127,3 +127,20 @@ def grow(pattern: str, flags: int, mode: str, attack: Attack, *,
             return Witness(len(text), round(confirmed, 4), True, False, tuple(curve))
     length, seconds = curve[-1] if curve else (0, 0.0)
     return Witness(length, seconds, False, False, tuple(curve))
+
+
+# A recorded witness (as bench/numbers.json stores it) can only flip between runs if it was timed
+# at the last size the cap allows (any earlier size that fell short is simply grown again) and
+# landed within a factor of two of the 1 s line: 1-2 s if it hung, 0.5-1 s if it did not.
+BORDERLINE_FACTOR = 2.0
+
+
+def is_borderline(witness: dict | None) -> bool:
+    if not witness or not witness.get("curve"):
+        return False
+    slowest = max(seconds for _, seconds in witness["curve"])
+    if witness["hangs"]:
+        at_last_size = witness["length"] > CAP_CHARS // 2
+        near_line = slowest < HANG_SECONDS * BORDERLINE_FACTOR
+        return at_last_size and not witness["killed"] and near_line
+    return slowest >= HANG_SECONDS / BORDERLINE_FACTOR

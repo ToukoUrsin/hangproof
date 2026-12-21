@@ -86,8 +86,11 @@ bench/verify_sources.py checks them in steps and counts each step on its own: ve
 unescaped (HTML entities and syntax-highlighting tags removed from advisory pages, or the regex
 written as a non-raw string literal with doubled backslashes), then joined (both sides reduced
 to a skeleton without the seams of adjacent string pieces: quotes, +, whitespace, r/b prefixes,
-\t \n \r escapes, trailing comments, diff markers). Committed check (2026-12-19T09:06:05Z): of
-80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
+\t \n \r escapes, trailing comments, diff markers).
+
+<!-- generated: sources (python3 -m bench.readme_numbers --write) -->
+Committed check (2026-12-19T09:06:05Z): of 80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
+<!-- end generated: sources -->
 
 The held-out set has been scored again each time the bench was re-run on a newer hangproof:
 static recall 0.850 in the first run, then 0.925, 0.900, 0.925 and, in the latest run, 0.950,
@@ -218,16 +221,19 @@ bench/numbers.json; nothing in it re-measures.
   (numbers.json counts them under measured_hang and redacted, and names none of them). That is
   why both truths are reported.
 
-- **Run-to-run noise in the headline counts.** A rerun by a judge got dev proven 183 against
-  our 184 for hangproof, 170 against 171 for recheck, recheck static recall 0.942 against 0.948,
-  and 267 against 268 confirmed HANGS claims. That is the size the timing noise predicts. An
-  outcome can only flip when an attack was timed at the last size the 100,000-character cap
-  allows and landed within a factor of two of the 1 s line: 1-2 s if it hung, 0.5-1 s if it
-  did not (an earlier size that falls short is simply grown again). In the committed run,
-  5 of hangproof's and 6 of recheck's attacks on the 191 published-vulnerable dev rows are
-  in that band, and 5 and 2 on the 40 held-out ones (python3 -m bench.readme_numbers
-  prints these counts). recheck's static verdict can also change when its 10 s timeout fires
-  under load. Differences of a row or two between runs are noise, not a change in the tool.
+<!-- generated: noise (python3 -m bench.readme_numbers --write) -->
+- **Run-to-run noise in the headline counts.** A judge's rerun of an earlier version differed
+  from our run by one row in each of four counts: hangproof's and recheck's proven hangs on
+  the development set, one recheck static verdict, and one confirmed HANGS claim. That is the
+  size the timing noise predicts. An outcome can only flip when an attack was timed at the
+  last size the 100,000-character cap allows and landed within a factor of two of the 1 s
+  line: 1-2 s if it hung, 0.5-1 s if it did not (an earlier size that falls short is simply
+  grown again). In the committed run, 5 of hangproof's and 5 of recheck's attacks on the
+  191 published-vulnerable development rows are in that band, and 5 and 2 on the 40
+  held-out ones (python3 -m bench.readme_numbers prints these counts). recheck's static
+  verdict can also change when its 10 s timeout fires under load. Differences of a row or
+  two between runs are noise, not a change in the tool.
+<!-- end generated: noise -->
 
 ## Where Python and JavaScript disagree (bench/python_only.py)
 
@@ -268,7 +274,23 @@ The file counts both directions: rows where hangproof is right and recheck wrong
 recheck is right and hangproof wrong. Safe-labelled rows never appear (see "Responsible
 disclosure").
 
-<!-- PYTHON_ONLY_TABLE: paste the output of python3 -m bench.python_only --table -->
+<!-- generated: python-only (python3 -m bench.readme_numbers --write) -->
+| construct | pattern | flags | call | hangs CPython | hangproof | recheck | regexploit |
+|---|---|---|---|---|---|---|---|
+| single-character alternatives | `^(\d\|\w)+$` | - | re.match | no | clear | flagged; attack no hang (0.0065 s at 100000 chars) | clear |
+| single-character alternatives | `^(?:a\|[a-c])+$` | - | re.match | no | clear | flagged; attack no hang (0.0007 s at 100000 chars) | clear |
+| single-character alternatives under IGNORECASE | `^(a\|A)+$` | i | re.match | no | clear | flagged; attack no hang (0.0071 s at 100000 chars) | clear |
+| scoped inline flag | `^(?i:a\|A)+$` | - | re.match | no | clear | abstain | clear |
+| case folding of the Kelvin sign | `^(?:\u212ab\|kb)+$` | i | re.match | yes | flagged; attack hangs (5.0 s at 67 chars) | clear | clear |
+| case folding of the long s | `^(?:\u017ft\|st)+$` | i | re.match | yes | flagged; attack hangs (5.0 s at 67 chars) | clear | clear |
+| case folding of the dotted capital I | `^(?:\u0130x\|ix)+$` | i | re.match | yes | flagged; attack hangs (5.0 s at 67 chars) | clear | clear |
+| possessive quantifier (Python 3.11+) | `^(a++)+$` | - | re.match | no | clear | abstain | abstain |
+| atomic group (Python 3.11+) | `^(?>a+)+$` | - | re.match | no | clear | abstain | abstain |
+| possessive quantifier under re.search | `\s++$` | - | re.search | yes | flagged; attack hangs (1.3127 s at 32769 chars) | abstain | abstain |
+| common prefix factored out of a branch | `^(a\|a)*$` | - | re.match | yes | flagged; attack hangs (5.0 s at 34 chars) | flagged; attack hangs (5.0 s at 33 chars) | clear |
+| the call: re.search | `\s+$` | - | re.search | yes | flagged; attack hangs (1.0564 s at 16385 chars) | flagged; attack hangs (1.0434 s at 16386 chars) | clear |
+| the call: re.match | `\s+$` | - | re.match | no | clear | clear | clear |
+<!-- end generated: python-only -->
 
 ## Responsible disclosure
 
@@ -323,34 +345,36 @@ per case or in total (see "Responsible disclosure"). The table lists all 17 case
 
 Committed run (bench/patch_vs_fix.json):
 
+<!-- generated: patch-study (python3 -m bench.readme_numbers --write) -->
 | | count |
 |---|---|
 | cases with a published regex patch | 17 |
 | published patch changes what is matched (match or span) on some test string | 14 (82%) |
-| hangproof fix found / verified by hangproof | 11 / 11 |
+| hangproof fix found / verified by hangproof | 12 / 7 |
 | hangproof verified fix that changes results on the bench's own strings | 0 |
 | hangproof fix (verified or not) that changes results on the bench's strings | 0 |
-| hangproof fix fast on the original's attack | 11 of 11 |
+| hangproof fix fast on the original's attack | 12 of 12 |
 
 | case | mode | attack chars | patch differs from original (strings), example: original → patch | hangproof's fix |
 |---|---|---|---|---|
-| configobj-cve-2023-26112 | match | 32770 | 203/2947, e.g. "(()": [0,3] → null | verified; differs 0/2947; 0.20 ms; residual: safe |
+| configobj-cve-2023-26112 | match | 32770 | 203/2947, e.g. "(()": [0,3] → null | verified; differs 0/2947; 0.33 ms; residual: safe |
 | nltk-cardinal-number-cve-2021-3842 | match | 16386 | 842/2418, e.g. "0\t0": [0,3] → null | none found |
 | nltk-comparative-keyword-cve-2021-3828 | search | 99999 | 20/2402, e.g. "(\n)": null → [0,3] | none found |
 | transformers-nougat-cve-2024-12720 | search | 27 | 1180/2868, e.g. "# .": null → [0,3] | verified; differs 0/2868; <0.01 ms; residual: safe |
-| pymdown-fig-num-cve-2025-68142 | match | 73 | 1493/2775, e.g. "1\f2": [0,3] → null | verified; differs 0/2775; 0.01 ms; residual: polynomial, degree 2 |
-| eth-account-type-regex-cve-2022-1930 | match | 91 | 0/2409 | verified; differs 0/2409; <0.01 ms; residual: safe |
-| markdown2-emacs-vars-cve-2021-26813 | search | 1541 | 124/2676, e.g. "-*--*--*-": [0,6] → [0,9] | verified; differs 0/2676; <0.01 ms; residual: polynomial, degree 2 |
-| mechanize-basic-auth-realm-cve-2021-32837 | search | 44 | 1511/2499, e.g. "\u000bm \trEALm=": null → [0,10] | none found |
+| pymdown-fig-num-cve-2025-68142 | match | 73 | 1493/2775, e.g. "1\f2": [0,3] → null | unverified; differs 0/2775; <0.01 ms; residual: polynomial, degree 2 |
+| eth-account-type-regex-cve-2022-1930 | match | 91 | 0/2865 | verified; differs 0/2865; 0.01 ms; residual: safe |
+| markdown2-emacs-vars-cve-2021-26813 | search | 1541 | 124/2676, e.g. "-*--*--*-": [0,6] → [0,9] | unverified; differs 0/2676; <0.01 ms; residual: polynomial, degree 2 |
+| mechanize-basic-auth-realm-cve-2021-32837 | search | 44 | 1711/2987, e.g. "\u000bm \trEALm=": null → [0,10] | unverified; differs 0/2987; 0.18 ms; residual: polynomial, degree 3 |
 | cleo-table-cell-tag-cve-2022-42966 | match | 95 | 893/2499, e.g. "<>\u0000</>": [0,6] → null | none found |
-| flask-restx-email-regex-cve-2021-32838 | match | 53 | 259/2872, e.g. "\t@Ω.": [0,4] → null | verified; differs 0/2872; <0.01 ms; residual: polynomial, degree 2 |
-| wheel-filename-regex-cve-2022-40898 | match | 194 | 693/2998, e.g. "--_ -K-0g-i.whl": [0,15] → null | verified; differs 0/2998; 0.10 ms; residual: polynomial, degree 2 |
+| flask-restx-email-regex-cve-2021-32838 | match | 53 | 241/2983, e.g. "!@!.": [0,4] → null | unverified; differs 0/2983; 0.01 ms; residual: polynomial, degree 2 |
+| wheel-filename-regex-cve-2022-40898 | match | 194 | 693/2998, e.g. "--_ -K-0g-i.whl": [0,15] → null | unverified; differs 0/2998; 0.10 ms; residual: polynomial, degree 2 |
 | mako-lexer-tag-start-cve-2022-40023 | match | 89 | 108/2468, e.g. "<%0_ ,　\n>": null → [0,9] | none found |
 | bleach-sanitize-css-gauntlet-cve-2020-6817 | match | 90 | 341/2673, e.g. "\"": [0,1] → null | verified; differs 0/2673; 0.01 ms; residual: exponential |
-| pygments-archetype-float-cve-2021-27291 | search | 25 | 0/2723 | verified; differs 0/2723; <0.01 ms; residual: polynomial, degree 2 |
-| wagtail-cve-2024-39317 | search | 16385 | 0/2420 | verified; differs 0/2420; 0.55 ms; residual: safe |
-| python-semver-last-number-cve-2026-140095 | search | 16385 | 2765/2950, e.g. "\u00000": [0,2] → [1,2] | verified; differs 0/2950; 0.37 ms; residual: safe |
+| pygments-archetype-float-cve-2021-27291 | search | 25 | 0/2743 | verified; differs 0/2743; <0.01 ms; residual: safe |
+| wagtail-cve-2024-39317 | search | 16385 | 0/2420 | verified; differs 0/2420; 0.53 ms; residual: safe |
+| python-semver-last-number-cve-2026-140095 | search | 16385 | 2702/2890, e.g. "\u00000": [0,2] → [1,2] | verified; differs 0/2890; 0.64 ms; residual: safe |
 | embedchain-json-url-cve-2024-23732 | match | 2058 | 1533/2491, e.g. "https://8/.json": null → [0,15] | none found |
+<!-- end generated: patch-study -->
 
 How to read it:
 - A patch that changes results is not necessarily wrong. Several patches change behaviour on
@@ -358,9 +382,10 @@ How to read it:
   embedchain's URL fix rewrites the host part, so it accepts some URLs the original rejected.
   The table shows what changed so a reviewer can decide. A user who upgrades gets the new
   behaviour along with the speed.
-- hangproof only offers a rewrite as a fix when it is equivalent on its own samples. An
-  unverified rewrite is shown as a candidate with its counterexample (none in this run: every
-  rewrite it offered was verified).
+- hangproof calls a rewrite verified only when it means the same on its own samples and no
+  longer hangs. The unverified rewrites in the table give the same results as the original on
+  the bench's strings but still hang (their residual), so hangproof shows them as partial
+  rewrites, never as fixes.
 - A residual of "polynomial, degree 2" means the rewrite defuses the measured attack but
   hangproof still finds a slower, quadratic one. That residual is reported, never hidden.
 - The study runs the tool as it is at the time of the run, so the committed file is regenerated
@@ -368,34 +393,34 @@ How to read it:
 
 ## Where hangproof fails
 
-These come from the committed bench/numbers.json (run finished 2026-12-19T11:46:06Z, both datasets).
+<!-- generated: where-fails (python3 -m bench.readme_numbers --write) -->
+These come from the committed bench/numbers.json (run finished 2026-12-21T05:43:49Z, both datasets).
 Each count can be rebuilt from that file: per tool, clear_but_measured_hang (plus its _withheld
-count); static_vs_measured.fp (flagged, but no tool's attack hung it); the abstentions in the
-per-regex rows; and hangproof_claims.unconfirmed_ids. Safe-labelled rows enter only as counts;
-their details are in the gitignored bench/_work/full.json.
+count); static_vs_measured (fp: flagged, but no tool's attack hung it); the abstentions; and
+hangproof_claims. Published-vulnerable regexes are named; safe-labelled rows enter only as counts,
+and their details are in the gitignored bench/_work/full.json.
 
 **Development set (413 regexes that compile):**
 
-- **Said clear, but another tool's attack hangs CPython: none.** All 6 published-vulnerable
-  regexes that hangproof calls clear also resist every tool's attack: color-string hsl, es5-ext,
-  mcp-sdk uri-template, terminal-kit, and the two Django CVE-2023-36053 validators. For these,
-  the advisory label (vulnerable) and the measured label (no hang) disagree.
-- **Flagged, but its own attack is too weak: none.** Wherever some tool's attack hung a regex,
-  hangproof's own attack hung it too.
-- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s (13).** One is
-  published as vulnerable: vue-cli-plugin-pwa's link-icon regex (CVE-2025-5897). The other
-  12 are labelled safe and, like every safe-labelled row, not named (see "Responsible
-  disclosure"). Most are quadratic or cubic shapes whose growth needs longer inputs; 3 are
-  exponential findings that no measurement confirmed. These stay CAN_HANG and never become
-  HANGS_PROVEN.
-- **Abstains (1).** One regex labelled safe, with a backreference: what the group matches
-  depends on the input, so the analysis cannot be sound. An abstention counts as a miss in
-  recall, never as safe.
-- **The analysis budget.** It counts units of work (states explored, characters simulated), not
-  seconds, so every call stops at the same point on any machine. A separate 10-second wall-clock
-  safety net remains; when it fires, the verdict says so ("analysis stopped by the time safety
-  net") instead of "analysis budget exceeded". No development regex hit either in this run.
-- **Its own proof claims.** 233 of 233 HANGS_PROVEN claims were confirmed by the bench.
+- **Said clear, but another tool's attack hangs CPython: 0.**
+- **Flagged, but its own attack is too weak: 0** (some tool's attack hung the regex, hangproof's own
+  did not).
+- **Flagged, and no tool's attack of at most 100,000 characters reaches 1 s: 14.** Published as
+  vulnerable: vue-cli-plugin-pwa-link-icon-cve-2025-5897. The other 13 are labelled safe and not
+  named. These stay CAN_HANG and never become HANGS_PROVEN.
+- **Published as vulnerable, called clear, and no tool's attack hangs: 6**
+  (color-string-hsl-cve-2021-29060, django-emailvalidator-domain-cve-2023-36053,
+  django-urlvalidator-many-labels-cve-2023-36053, es5-ext-function-to-string-tokens-cve-2024-27088,
+  mcp-sdk-uri-template-cve-2026-0621, terminal-kit-markup-width-cve-2021-4306). For these the
+  advisory label (vulnerable) and the measured label (no hang) disagree.
+- **Abstains: 1.** It is labelled safe and not named. An abstention (a backreference, or the
+  analysis budget) counts as a miss in recall, never as safe.
+- **Its own proof claims:** 233 of 233 HANGS_PROVEN claims confirmed by the bench.
+
+The analysis budget counts units of work (states explored, characters simulated), not seconds, so
+every call stops at the same point on any machine. A separate 10-second safety net, which counts CPU
+time, remains; when it fires, the verdict says so ("analysis stopped by the time safety net")
+instead of "analysis budget exceeded".
 
 **Held-out set (80 regexes, aggregate counts only):**
 
@@ -403,10 +428,11 @@ their details are in the gitignored bench/_work/full.json.
 |---|---|
 | said clear, but another tool's attack hangs | 0 |
 | flagged, but its own attack too weak | 1 |
-| flagged, no tool's attack hangs | 1 |
-| published vulnerable, called clear, no tool's attack hangs | 3 |
+| flagged, no tool's attack hangs | 2 |
+| published vulnerable, called clear, no tool's attack hangs | 2 |
 | abstained | 0 |
 | HANGS_PROVEN claims confirmed by the bench | 35 of 35 |
+<!-- end generated: where-fails -->
 
 The baselines fail in their own ways:
 
@@ -445,6 +471,7 @@ hang (1 s budget, as the CLI) and looks for a verified fix. In the patched relea
 whether any scan site still holds the advisory regex. Two releases are pinned by hand, with the
 reason in the case table: transformers 4.52.0 and wheel 0.38.0 already carry the change.
 
+<!-- generated: scan-known (python3 -m bench.readme_numbers --write) -->
 Committed run (bench/scan_known.json, CPython 3.12.3, proof budget 1 s):
 
 | | count |
@@ -455,8 +482,9 @@ Committed run (bench/scan_known.json, CPython 3.12.3, proof budget 1 s):
 | ...whose real call mode is among the modes the scan inferred | 24 |
 | ...flagged can-hang | 24 |
 | ...proven by a measured run of 1 s or more | 24 |
-| ...with a verified fix | 15 |
+| ...with a verified fix | 9 |
 | patched releases where the advisory regex is gone | 30 |
+<!-- end generated: scan-known -->
 
 The 7 misses are all regexes that no `re` call takes as a literal: lexer and tagger token tables
 (pygments, sqlparse, nltk's RegexpTagger and TweetTokenizer tuples), wrappers around `re`

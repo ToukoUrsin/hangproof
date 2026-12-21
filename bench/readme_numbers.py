@@ -18,7 +18,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from bench import measure, readme_demos
+from bench import measure, method_sections, readme_demos
 from bench.fragments import NOT_SO, missing, rewrite, table_after
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,28 +81,11 @@ def print_recall_differences(name: str, summary: dict) -> None:
               f"{d['resamples']} paired bootstrap resamples, seed {d['seed']})")
 
 
-# An attack can only flip between runs if it was timed at the last size the cap allows (any
-# earlier size that fell short is simply grown again) and landed within a factor of two of the
-# 1 s line: 1-2 s if it hung, 0.5-1 s if it did not.
-BORDERLINE_FACTOR = 2.0
-
-
-def is_borderline(witness: dict | None) -> bool:
-    if not witness or not witness.get("curve"):
-        return False
-    slowest = max(seconds for _, seconds in witness["curve"])
-    if witness["hangs"]:
-        at_last_size = witness["length"] > measure.CAP_CHARS // 2
-        near_line = slowest < measure.HANG_SECONDS * BORDERLINE_FACTOR
-        return at_last_size and not witness["killed"] and near_line
-    return slowest >= measure.HANG_SECONDS / BORDERLINE_FACTOR
-
-
 def print_borderline(name: str, results: list[dict]) -> None:
     """Published-vulnerable rows whose proven/not-proven outcome could flip on a rerun."""
     counts = Counter(tool for row in results
                      if row["dataset"] == name and row["label"] == "vulnerable" and row.get("tools")
-                     for tool, entry in row["tools"].items() if is_borderline(entry["witness"]))
+                     for tool, entry in row["tools"].items() if measure.is_borderline(entry["witness"]))
     print(f"{name}: borderline attacks on published-vulnerable rows (could flip proven on a rerun): "
           + ", ".join(f"{tool} {counts[tool]}" for tool in ("hangproof", "recheck", "regexploit")))
 
@@ -342,6 +325,8 @@ def readme_facts() -> dict:
                  patch_fix_verified=patch["hangproof_fix_verified"],
                  patch_verified_changed=changed,
                  patch_fix_verified_among_changed=among_changed,
+                 patch_without_regex=(patch["scan_known_cases"]
+                                      - patch["with_published_regex_patch"]),
                  patch_verified_changed_word="none" if changed == 0 else str(changed))
 
     sources = json.loads(SOURCES_CHECK.read_text(encoding="utf-8"))
@@ -432,6 +417,34 @@ def write_documents(documents: dict) -> tuple[dict, list[str]]:
     return written, left
 
 
+# bench/METHOD.md's numbered sentences outside its generated sections (method_sections.py).
+METHOD = method_sections.METHOD
+METHOD_FRAGMENTS = (
+    "committed run, {fixes_hanging} of the {fixes_total} published fixes and {projects_hanging} "
+    "of the {projects_total} project regexes that compile",
+    "in the latest run, {heldout_recall_hangproof},",
+    "against recheck's {heldout_recall_recheck} every time",
+    "The cases are the {scan_cases} real-release cases of bench/scan_known.json. {patch_cases} of "
+    "them have a fix commit",
+    "other {patch_without_regex}, the dataset records no replacement regex",
+    "The table lists all {patch_cases} cases.",
+    "For {scan_cases} advisory rows of the datasets whose package is on PyPI",
+    "The {scan_missed} misses are all regexes",
+)
+
+
+def check_method(method_text: str) -> list[str]:
+    """What METHOD.md gets wrong: stale generated sections and numbered sentences it lacks."""
+    return method_sections.stale_sections(method_text) + missing(METHOD_FRAGMENTS, readme_facts(),
+                                                                 method_text)
+
+
+def write_method(method_text: str) -> tuple[str, list[str]]:
+    method_text, lost = method_sections.write_sections(method_text)
+    method_text, unwritten = rewrite(METHOD_FRAGMENTS, readme_facts(), method_text)
+    return method_text, lost + unwritten
+
+
 # docs/SUBMISSION.md repeats the headline numbers and the README's test-suite size and time. The
 # numbers come from the results; the suite phrases are read from the README, which owns them.
 SUBMISSION_FRAGMENTS = (
@@ -474,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     names = " and ".join(str(path.relative_to(ROOT)) for path in documents)
     if args.write:
         written, unwritten = write_documents(documents)
+        written[METHOD], unwritten_method = write_method(METHOD.read_text(encoding="utf-8"))
+        unwritten += unwritten_method
         for path, text in written.items():
             path.write_text(text, encoding="utf-8")
         for text in unwritten:
@@ -481,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{names} rewritten from the results; {len(unwritten)} item(s) left for a person")
         return 1 if unwritten else 0
     if args.check:
-        stale = check_documents(documents)
+        stale = check_documents(documents) + check_method(METHOD.read_text(encoding="utf-8"))
         missing_in_submission = check_submission(documents, SUBMISSION.read_text(encoding="utf-8"))
         for text in stale:
             print(f"{names}: neither says: {text}" if len(documents) > 1 else f"{names} does not say: {text}")

@@ -27,7 +27,6 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from bench import datasets, measure, ours
-from bench.readme_numbers import is_borderline
 
 ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
@@ -67,7 +66,7 @@ def is_near_line(row: dict) -> bool:
     at_cap = claim["longest_input"] > measure.CAP_CHARS // 2
     proven_at_cap = claim["verdict"] == "hangs-proven" and at_cap
     return (proven_at_cap or claim["verdict"] == "can-hang"
-            or is_borderline(row["tools"]["hangproof"]["witness"]))
+            or measure.is_borderline(row["tools"]["hangproof"]["witness"]))
 
 
 def rerun(row: dict) -> dict:

@@ -25,9 +25,11 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from bench import bench as pipeline
-from bench.baselines import recheck_tool
 from bench.verdict import ABSTAIN, CLEAR, FLAGGED
+
+# The run itself (bench.bench, recheck) is imported inside run(): bench.bench needs the
+# baselines installed, and markdown_table must work from a clean checkout (readme_numbers uses it).
+TOOLS_SHOWN = ("hangproof", "regexploit", "recheck")
 
 ROOT = Path(__file__).resolve().parent.parent
 NUMBERS = ROOT / "bench" / "numbers.json"
@@ -148,8 +150,7 @@ def scored_case(case: Case, result: dict) -> dict:
     return {
         **asdict(case),
         "cpython_hangs": hangs,
-        "tools": {name: tool_view(result["tools"][name]) for name in pipeline.TOOLS
-                  if name != "safe-regex"},
+        "tools": {name: tool_view(result["tools"][name]) for name in TOOLS_SHOWN},
         "hangproof_right": right_about_python(result["tools"]["hangproof"], hangs),
         "recheck_right": right_about_python(result["tools"]["recheck"], hangs),
         "regexploit_right": right_about_python(result["tools"]["regexploit"], hangs),
@@ -235,6 +236,9 @@ def markdown_table(report: dict) -> str:
 
 
 def run() -> dict:
+    from bench import bench as pipeline
+    from bench.baselines import recheck_tool
+
     rows = [case_row(case) for case in CASES]
     recheck_raw = recheck_tool.run_batch(rows)
     results = {r["id"]: r for r in pipeline.run_all(rows, recheck_raw, workers=2)}

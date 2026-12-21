@@ -7,7 +7,7 @@ import json
 import re
 import unittest
 
-from bench import datasets, fragments, measure, readme_demos, readme_numbers, redact, spot_check, stats
+from bench import datasets, fragments, measure, method_sections, readme_demos, readme_numbers, redact, spot_check, stats
 from bench.baselines import recheck_tool, safe_regex
 from bench.verdict import ABSTAIN, CLEAR, FLAGGED
 
@@ -236,6 +236,19 @@ class ReadmeNumbersTest(unittest.TestCase):
         written, _ = readme_numbers.write_documents(stale)
         self.assertEqual(readme_numbers.check_documents(written),
                          readme_numbers.check_documents(self.documents))
+
+    def test_method_sections_and_numbers_match_the_committed_results(self):
+        method = readme_numbers.METHOD.read_text(encoding="utf-8")
+        self.assertEqual(readme_numbers.check_method(method), [])
+
+    def test_write_regenerates_a_stale_method_section(self):
+        method = readme_numbers.METHOD.read_text(encoding="utf-8")
+        scan = method_sections.scan_known()
+        stale = method.replace(scan, scan.replace("| advisory rows |", "| advisory rows | 999 |"), 1)
+        self.assertIn("bench/METHOD.md section scan-known", readme_numbers.check_method(stale))
+        written, left = readme_numbers.write_method(stale)
+        self.assertEqual(left, [])
+        self.assertEqual(readme_numbers.check_method(written), [])
 
     def test_a_number_counts_in_whichever_document_holds_its_sentence(self):
         readme = readme_numbers.README.read_text(encoding="utf-8")
