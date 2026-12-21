@@ -102,6 +102,7 @@ SLOW = frozenset((
     "test_fix.MachineIndependenceTest.test_the_work_limit_stops_at_the_same_point_each_time",  # 2.1 s
     "test_fix.StillHangingRewriteTest.test_a_guard_and_a_proven_atomic_group_end_the_hang_together",  # 12 s
     "test_fix.StillHangingRewriteTest.test_a_rewrite_that_still_hangs_is_only_a_labelled_partial",  # 31 s
+    "test_fix.StillHangingRewriteTest.test_a_fuzzed_rewrite_with_an_unanalysed_backreference_is_not_verified",  # 70 s
     "test_fix.SuggestTest.test_a_pattern_that_blows_up_on_its_own_test_strings_is_verified_on_cut_ones",  # 17 s
     "test_fix.SuggestTest.test_a_tested_not_proven_rewrite_needs_three_times_the_evidence",  # 6.1 s
     "test_fix.SuggestTest.test_an_html_comment_scan_is_exact_but_still_a_partial",  # 13 s

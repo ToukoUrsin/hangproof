@@ -19,10 +19,11 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
-from bench.fuzz import (Case, Matcher, attack_generically, compare, compiles, fix_findings,
-                        fresh_sample, generate_cases, has_unanalysed_construct, hash_seed_fingerprint,
-                        plain, static_findings, superlinear_growth)
+from bench.fuzz import (Case, Finding, Matcher, _rechecked_alone, attack_generically, compare, compiles,
+                        fix_findings, fresh_sample, generate_cases, has_unanalysed_construct,
+                        hash_seed_fingerprint, plain, static_findings, superlinear_growth)
 from hangproof.api import check
 from hangproof.fix import suggest
 from hangproof.model import Verdict
@@ -96,6 +97,37 @@ class OracleTest(unittest.TestCase):
             result = compare(original, rewrite, 0, "fullmatch", texts, matcher)
         self.assertGreater(result.disagreed, 0)
         self.assertEqual(result.counterexample, "abc")
+
+    def test_a_rewrite_killed_where_the_original_answered_waits_for_a_quiet_recheck(self):
+        # (?:a|a)*b gives no answer on a run of a's within COMPARE_KILL_S; a*b answers at once
+        with Matcher() as matcher:
+            result = compare("a*b", "(?:a|a)*b", 0, "match", ["ab", "a" * 40], matcher)
+        self.assertEqual((result.disagreed, result.unanswered), (0, ("a" * 40,)))
+
+    def test_a_rewrite_that_still_gives_no_answer_alone_disagrees(self):
+        finding = Finding("false_fix_disagrees", Case(0, "a*b", 0, "match"), "under load",
+                          recheck=("a*b", "(?:a|a)*b", ("a" * 40,)))
+        with mock.patch("bench.fuzz.RECHECK_KILL_S", 1.0):
+            kept = _rechecked_alone(finding)
+        self.assertIsNotNone(kept)
+        self.assertIn("rewrite no answer within 1 s, timed alone", kept.detail)
+        self.assertIsNone(kept.recheck)
+
+    def test_a_rewrite_as_slow_as_its_original_is_not_a_disagreement(self):
+        # the 74204ee fuzz run: both took about 3.2 s of CPU alone, yet under
+        # eight workers only the rewrite was killed at COMPARE_KILL_S
+        finding = Finding("false_fix_disagrees", Case(0, r"\s*$", 0, "search"), "under load",
+                          recheck=(r"\s*$", r"[ \t\n\r\f\v]*$", (" " * 6_000 + "x",)))
+        self.assertIsNone(_rechecked_alone(finding))
+
+    def test_a_rewrite_that_answers_alike_but_far_slower_disagrees(self):
+        # \s*x rescans the spaces from every start: quadratic, where x alone is linear
+        finding = Finding("false_fix_disagrees", Case(0, "x", 0, "search"), "under load",
+                          recheck=("x", r"\s*x", (" " * 8_000,)))
+        with mock.patch("bench.fuzz.COMPARE_KILL_S", 0.01):
+            kept = _rechecked_alone(finding)
+        self.assertIsNotNone(kept)
+        self.assertIn("same answer, but the rewrite takes", kept.detail)
 
     def test_validity_comes_from_re_compile_itself(self):
         self.assertTrue(compiles(Case(0, "(a)", 0, "search")))

@@ -112,6 +112,15 @@ READER_JOIN_S = 1.0
 
 FRESH_SAMPLE = 50_000
 COMPARE_KILL_S = 0.5
+# A rewrite killed at COMPARE_KILL_S where the original answered is timed
+# again alone, with the pool closed: under eight workers a rewrite as slow as
+# its original (both about 3.2 s of CPU) was killed while the original was not.
+RECHECK_KILL_S = 30.0
+# Alone, a rewrite that answers alike counts only if it is this much slower
+# and still past COMPARE_KILL_S.
+SLOWER_FACTOR = 2.0
+# Texts with no answer from the rewrite that are timed again, shortest first.
+MAX_RECHECKED_TEXTS = 3
 # Past this many killed comparisons the original is too slow to judge the
 # rewrite on; the strings compared so far are reported as such.
 MAX_UNDECIDED = 40
@@ -164,6 +173,9 @@ class Finding:
     # For a growth finding made while other workers loaded the machine: the
     # (pattern, shape, detail prefix) to time again alone before it counts.
     retime: tuple | None = None
+    # For a rewrite that gave no answer where the original did, under load:
+    # the (original, rewrite, texts) to run again alone before it counts.
+    recheck: tuple | None = None
 
 
 # --- the pattern generator --------------------------------------------------
@@ -775,27 +787,69 @@ class Comparison:
     undecided: int        # strings the original itself did not finish
     counterexample: str | None
     difference: str
+    # texts where only the rewrite gave no answer: not yet a disagreement,
+    # since the other workers' load can cause it (see RECHECK_KILL_S)
+    unanswered: tuple[str, ...] = ()
 
 
 def compare(original: str, rewrite: str, flags: int, mode: str, texts: list[str],
             matcher: Matcher) -> Comparison:
     """Run both patterns on every text; differ means a different match, span or
     group spans (spans only when the rewrite changed the number of groups, as
-    the fixer itself does), or no answer from the rewrite where the original gave one."""
-    same_groups = re.compile(original, flags).groups == re.compile(rewrite, flags).groups
+    the fixer itself does). No answer from the rewrite where the original gave
+    one is kept apart in unanswered, for _rechecked_alone to settle."""
+    same_groups = _same_groups(original, rewrite, flags)
     rows = matcher.run([(original, flags, mode), (rewrite, flags, mode)],
                        [plain(text) for text in texts], COMPARE_KILL_S, max_kills=MAX_UNDECIDED)
-    undecided, differing = 0, []
+    undecided, differing, unanswered = 0, [], []
     for text, (old, new) in zip(texts, rows):
         if old.killed:
             undecided += 1
-        elif new.killed or _visible(old, same_groups) != _visible(new, same_groups):
+        elif new.killed:
+            unanswered.append(text)
+        elif _visible(old, same_groups) != _visible(new, same_groups):
             differing.append((text, old, new))
+    unanswered = tuple(sorted(unanswered, key=len)[:MAX_RECHECKED_TEXTS])
     if not differing:
-        return Comparison(len(rows), 0, undecided, None, "")
+        return Comparison(len(rows), 0, undecided, None, "", unanswered)
     text, old, new = min(differing, key=lambda case: len(case[0]))
     difference = f"original {_describe(old)}, rewrite {_describe(new)}"
-    return Comparison(len(rows), len(differing), undecided, text, difference)
+    return Comparison(len(rows), len(differing), undecided, text, difference, unanswered)
+
+
+def _same_groups(original: str, rewrite: str, flags: int) -> bool:
+    return re.compile(original, flags).groups == re.compile(rewrite, flags).groups
+
+
+def _alone_difference(original: str, rewrite: str, flags: int, mode: str, text: str,
+                      matcher: Matcher) -> str | None:
+    """How the rewrite differs from the original on text with nothing else
+    running: no answer where the original answers, another answer, or at
+    least SLOWER_FACTOR times the CPU and past COMPARE_KILL_S (best of
+    QUIET_RUNS); None when it is as good."""
+    runs = []
+    for _ in range(QUIET_RUNS):
+        old, new = matcher.run([(original, flags, mode), (rewrite, flags, mode)], [plain(text)],
+                               RECHECK_KILL_S)[0]
+        if old.killed:
+            return None   # the original gives no answer either: undecided, as in compare
+        if new.killed:
+            return (f"original {_describe(old)} in {old.seconds:.2f} s, rewrite no answer "
+                    f"within {RECHECK_KILL_S:g} s, timed alone")
+        same_groups = _same_groups(original, rewrite, flags)
+        if _visible(old, same_groups) != _visible(new, same_groups):
+            return f"original {_describe(old)}, rewrite {_describe(new)}, timed alone"
+        runs.append((old.seconds, new.seconds))
+        if not _slower(*runs[-1]):
+            return None
+    old_s, new_s = min(old for old, _ in runs), min(new for _, new in runs)
+    if not _slower(old_s, new_s):
+        return None
+    return f"same answer, but the rewrite takes {new_s:.2f} s of CPU against {old_s:.2f} s, timed alone"
+
+
+def _slower(old_s: float, new_s: float) -> bool:
+    return new_s >= COMPARE_KILL_S and new_s > SLOWER_FACTOR * old_s
 
 
 def _visible(run: Run, with_groups: bool):
@@ -822,11 +876,17 @@ def fix_findings(case: Case, result: Result, sample_size: int, matcher: Matcher)
     comparison = compare(case.pattern, fix.pattern, case.flags, case.mode, texts, matcher)
     stats = {"rewrite": fix.pattern, "residual": fix.residual, "compared": comparison.compared,
              "undecided": comparison.undecided, "disagreed": comparison.disagreed}
+    stats["unanswered"] = len(comparison.unanswered)
     findings = []
     if comparison.disagreed:
         findings.append(Finding("false_fix_disagrees", case,
                                 f"rewrite {fix.pattern!r} on {comparison.counterexample!r}: "
                                 f"{comparison.difference}"))
+    elif comparison.unanswered:
+        findings.append(Finding("false_fix_disagrees", case,
+                                f"rewrite {fix.pattern!r} gave no answer within {COMPARE_KILL_S:g} s "
+                                f"where the original answered",
+                                recheck=(case.pattern, fix.pattern, comparison.unanswered)))
     slowest = _slowest_attack_on(fix.pattern, case, result.pumps[:MAX_FIX_PUMPS], matcher)
     stats["attack_seconds"] = round(slowest, 4)
     if slowest >= HANG_SECONDS:
@@ -1022,10 +1082,33 @@ def run(cases: list[Case], workers: int, sample_size: int, check_fixes: bool, ch
 def _confirm_growth_alone(report: dict) -> None:
     """Keep only the growth findings that hold when timed alone; a case left
     with no static miss also loses its default-check verdict."""
-    retimed = (_retimed_alone(finding) for finding in report["findings"])
-    report["findings"] = [finding for finding in retimed if finding is not None]
+    settled = (_settled_alone(finding) for finding in report["findings"])
+    report["findings"] = [finding for finding in settled if finding is not None]
     if not any(finding.kind.startswith("static_") for finding in report["findings"]):
         report.pop("verdict_after_sweep", None)
+
+
+def _settled_alone(finding: Finding) -> Finding | None:
+    """A finding made under load, timed again alone (see Finding.retime and
+    Finding.recheck); None when the load alone made it."""
+    if finding.recheck is not None:
+        return _rechecked_alone(finding)
+    return _retimed_alone(finding)
+
+
+def _rechecked_alone(finding: Finding) -> Finding | None:
+    """A rewrite's missing answers run again with the pool closed: a
+    disagreement only if, alone, it still gives none, gives another answer,
+    or is really slower than the original (see _alone_difference)."""
+    original, rewrite, texts = finding.recheck
+    with Matcher() as matcher:
+        for text in texts:
+            difference = _alone_difference(original, rewrite, finding.case.flags, finding.case.mode,
+                                           text, matcher)
+            if difference:
+                return dataclasses.replace(finding, detail=f"rewrite {rewrite!r} on {text!r}: {difference}",
+                                           recheck=None)
+    return None
 
 
 def _retimed_alone(finding: Finding) -> Finding | None:
@@ -1047,7 +1130,7 @@ def _retimed_alone(finding: Finding) -> Finding | None:
 def summarise(reports: list[dict], command: str, seconds: float, planned: int) -> dict:
     """Counts and counterexamples; a growth finding counts only once timed again alone."""
     every = [finding for report in reports for finding in report["findings"]]
-    findings = [finding for finding in every if finding.retime is None]
+    findings = [finding for finding in every if finding.retime is None and finding.recheck is None]
     by_kind = Counter(finding.kind for finding in findings)
     fixes = [report["fix"] for report in reports if report["fix"]]
     checked = [fix for fix in fixes if fix["verified"]]
