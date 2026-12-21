@@ -449,8 +449,8 @@ def write_method(method_text: str) -> tuple[str, list[str]]:
 # numbers come from the results; the suite phrases are read from the README, which owns them.
 SUBMISSION_FRAGMENTS = (
     "On {dev_vulnerable} regexes from published ReDoS advisories it proved {dev_proven_hangproof} "
-    "hangs with measured runs, and on {heldout_vulnerable} newer advisories set aside before "
-    "development began, {heldout_proven_hangproof} (re-scored as the tool changed; the first, "
+    "hangs with measured runs, and on {heldout_vulnerable} newer advisories committed before the "
+    "engine's first commit, {heldout_proven_hangproof} (re-scored as the tool changed; the first, "
     "clean score is in docs/RESULTS.md)",
     "(about {suite_tests} tests) takes {suite_time}",
     "runs about {quick_tests} of them in {quick_time}",
