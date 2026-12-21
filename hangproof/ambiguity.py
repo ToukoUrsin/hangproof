@@ -498,7 +498,12 @@ class _PumpFinder:
         pump = found.pump if found.fails else self.attacks.slow_attack(view, found.position,
                                                                        found.pump)
         why = explain(self.automaton, pump.kind, pump.degree, found.position, parts, pump.pump)
-        pump = replace(self._with_bound(positions, pump), why=why)
+        pump = self._with_bound(positions, pump)
+        if why is not None and pump.bound is not None:
+            # ^(a?){25}a{25}$: the run is shared out, but the loops stop at their counts
+            why = replace(why, text=f"{why.text}, but the loops repeat at most "
+                                    f"{pump.bound:,} times, so the work is fixed by the pattern")
+        pump = replace(pump, why=why)
         (self.pumps if found.fails else self.unconfirmed).append(pump)
 
     def _with_bound(self, positions: frozenset, pump: Pump) -> Pump:
@@ -790,4 +795,3 @@ class _PumpFinder:
         if view.scope == TOP_SCOPE:
             return where
         return f"{where} inside {self.automaton.scopes[view.scope].text}"
-

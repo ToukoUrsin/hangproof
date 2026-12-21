@@ -456,8 +456,10 @@ def _severity_text(result: Result) -> str:
 
 def _growth_kind(pump: Pump) -> str:
     if pump.bound is not None:
-        return (f"{_unbounded_growth_kind(pump)} up to {pump.bound:,} repeats, then fixed: "
-                f"a blow-up bounded by the repeat count")
+        # every loop it uses is a counted repeat: the blow-up is fixed in size
+        return (f"finite blow-up: its loops repeat at most {pump.bound:,} times, so the work "
+                f"grows with the pattern, not the input ({_unbounded_growth_kind(pump)} "
+                f"up to that)")
     return _unbounded_growth_kind(pump)
 
 

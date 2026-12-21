@@ -73,6 +73,8 @@ MIN_RUNS_PER_START = 2 ** 10
 SCAN_ATTACK_RUNS = 2 ** 26
 MAX_SCAN_ATTACK_LENGTH = 100_000
 MAX_PAIR_UNITS = 16        # two-character units tried for a per-character blow-up
+# How the note on a pump with no failing ending begins (api.py drops it from a proven hang).
+NO_FAILING_ENDING_NOTE = "no prefix and suffix make the match fail around"
 # Failing attacks compared by their run count before one is kept (see _failing_attack).
 MAX_FAILING_ATTACKS = 6
 GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
@@ -539,7 +541,7 @@ class AttackBuilder:
         """The unconfirmed pump with the ending most likely to keep the matcher
         busy (see _likeliest_slow_attack); worked out only for a pump that is
         reported, since it costs a run count per ending."""
-        self.notes.add(f"no prefix and suffix make the match fail around {pump.pump!r} * n in "
+        self.notes.add(f"{NO_FAILING_ENDING_NOTE} {pump.pump!r} * n in "
                        f"the model; the matcher may succeed before backtracking through "
                        f"every parse")
         attack = self._likeliest_slow_attack(view, position, pump.prefix, pump.pump)
@@ -743,4 +745,3 @@ class AttackBuilder:
             if last_start is not None and index >= last_start:
                 states.discard(self.automaton.search_scan)
         return states
-

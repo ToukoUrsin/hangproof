@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from . import ambiguity, fix, prove, sweep, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
 from .model import EXPONENTIAL, FINITE, MODES, Notation, Proof, Pump, Result, Verdict
+from .attacks import NO_FAILING_ENDING_NOTE
 from .notation import Hint, notation_hint
 
 # Bigger patterns make the pair and triple products of the NFA analysis
@@ -321,6 +322,10 @@ def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[P
         if found.note:
             notes.append(found.note)
     verdict = Verdict.HANGS_PROVEN if proof is not None and proof.proven else Verdict.CAN_HANG
+    if verdict is Verdict.HANGS_PROVEN:
+        # a measured hang shows the matcher did backtrack: a note that no
+        # failing ending was found in the model would only contradict it
+        notes = [note for note in notes if not note.startswith(NO_FAILING_ENDING_NOTE)]
     return replace(base, verdict=verdict, pumps=ranked, proof=proof, fix=suggestion,
                    notes=tuple(notes))
 

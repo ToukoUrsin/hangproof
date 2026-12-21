@@ -1518,7 +1518,7 @@ class BoundedRepeatLabelTest(EngineCase):
         pump = self.assertExponential(self.PATTERN).pumps[0]
         self.assertEqual(pump.bound, 16)
         result = check(self.PATTERN, 0, "search", prove=False, fix=False)
-        self.assertIn("up to 16 repeats", report.render_text(result).splitlines()[0])
+        self.assertIn("its loops repeat at most 16 times", report.render_text(result).splitlines()[0])
         self.assertEqual(report.result_to_json(result)["pumps"][0]["bound"], 16)
 
     def test_a_pump_in_an_unbounded_loop_has_no_bound(self):
@@ -1906,6 +1906,25 @@ class LookaheadAttackTest(unittest.TestCase):
         self.assertSevereEveryTime(r"(?=a{0,20}b)(a+)+$")
 
 
+class FinalPolishTest(EngineCase):
+    """A bounded blow-up is labelled finite, and a proven hang does not carry
+    a note that no failing ending exists."""
+
+    def test_counted_loops_make_a_finite_blow_up(self):
+        from hangproof import report
+        result = check(r"^(a?){25}a{25}$", 0, "match", prove=False, fix=False)
+        self.assertEqual(result.pumps[0].bound, 625)
+        first = report.render_text(result).splitlines()[0]
+        self.assertIn("finite blow-up: its loops repeat at most 625 times", first)
+        self.assertIn("the work is fixed by the pattern", result.pumps[0].why.text)
+
+    def test_a_proven_hang_has_no_note_that_nothing_makes_it_fail(self):
+        result = check(r"(a|ab|b)*$", 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN)
+        self.assertFalse(any(note.startswith("no prefix and suffix") for note in result.notes),
+                         result.notes)
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first
@@ -2025,4 +2044,3 @@ class KeywordListTest(EngineCase):
 
 if __name__ == "__main__":
     unittest.main()
-
