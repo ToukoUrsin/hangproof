@@ -41,7 +41,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000177,
+     "seconds": 0.000325,
      "killed": false,
      "fast": true
     }
@@ -73,11 +73,11 @@
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 100000,
+   "attack_chars": 99999,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
-    "strings": 2400,
-    "differ": 21,
+    "strings": 2402,
+    "differ": 20,
     "example": "(\n)",
     "original_gives": null,
     "other_gives": [
@@ -113,7 +113,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 3e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
@@ -206,7 +206,7 @@
     "verified": false,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -238,7 +238,7 @@
     "verified": false,
     "residual": "static: polynomial, degree 3; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 0.000182,
+     "seconds": 0.000179,
      "killed": false,
      "fast": true
     }
@@ -290,7 +290,7 @@
     "verified": false,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 1.3e-05,
+     "seconds": 1.4e-05,
      "killed": false,
      "fast": true
     }
@@ -322,7 +322,7 @@
     "verified": false,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 8.1e-05,
+     "seconds": 0.0001,
      "killed": false,
      "fast": true
     }
@@ -372,7 +372,7 @@
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: exponential; its attack measured 3.54 ms at 50,000 chars, too fast to fit a growth",
+    "residual": "static: exponential; measured growth ~n^0.8 (3.37 ms at 50,000 chars)",
     "on_attack": {
      "seconds": 1e-05,
      "killed": false,
@@ -400,7 +400,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 5e-06,
      "killed": false,
      "fast": true
     }
@@ -426,7 +426,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000596,
+     "seconds": 0.000531,
      "killed": false,
      "fast": true
     }
@@ -461,7 +461,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000688,
+     "seconds": 0.000638,
      "killed": false,
      "fast": true
     }

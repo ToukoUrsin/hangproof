@@ -1,27 +1,24 @@
 {
   "command": "python3 -m bench.mutation --mutants 300 --seed 20261219 --workers 8",
   "python": "3.12.3",
-  "seconds": 415.9,
+  "seconds": 1669.3,
   "complete": true,
   "tests": {
     "tier": "python3 -m unittest tests.quick",
     "left_out_as_slow": 126,
-    "failing_unmutated": [
-      "tests.test_bench.ReadmeNumbersTest.test_every_documented_number_matches_the_committed_results",
-      "tests.test_bench.ReadmeNumbersTest.test_write_restores_a_stale_number_and_a_stale_demo_block"
-    ],
+    "failing_unmutated": [],
     "unstable_under_load": [],
-    "count": 751,
-    "unmutated_seconds": 20.9
+    "count": 773,
+    "unmutated_seconds": 71.9
   },
-  "possible_mutants": 8565,
+  "possible_mutants": 8672,
   "mutants": 300,
-  "killed": 276,
-  "survived": 24,
-  "timeouts": 4,
-  "score": 0.92,
-  "equivalent_survivors": 10,
-  "score_without_equivalent": 0.952,
+  "killed": 253,
+  "survived": 47,
+  "timeouts": 3,
+  "score": 0.843,
+  "equivalent_survivors": 0,
+  "score_without_equivalent": 0.843,
   "by_module": {
     "hangproof/__main__.py": {
       "possible": 241,
@@ -40,73 +37,73 @@
       "score": 1.0
     },
     "hangproof/ambiguity.py": {
-      "possible": 552,
-      "mutants": 21,
-      "killed": 19,
-      "survived": 2,
-      "timeouts": 1,
-      "score": 0.905
+      "possible": 593,
+      "mutants": 23,
+      "killed": 22,
+      "survived": 1,
+      "timeouts": 0,
+      "score": 0.957
     },
     "hangproof/api.py": {
-      "possible": 269,
-      "mutants": 7,
-      "killed": 7,
-      "survived": 0,
+      "possible": 274,
+      "mutants": 5,
+      "killed": 4,
+      "survived": 1,
       "timeouts": 0,
-      "score": 1.0
+      "score": 0.8
     },
     "hangproof/attacks.py": {
-      "possible": 509,
-      "mutants": 15,
-      "killed": 14,
-      "survived": 1,
-      "timeouts": 1,
-      "score": 0.933
+      "possible": 510,
+      "mutants": 16,
+      "killed": 13,
+      "survived": 3,
+      "timeouts": 0,
+      "score": 0.812
     },
     "hangproof/budget.py": {
       "possible": 33,
-      "mutants": 0,
-      "killed": 0,
-      "survived": 0,
+      "mutants": 2,
+      "killed": 1,
+      "survived": 1,
       "timeouts": 0,
-      "score": null
+      "score": 0.5
     },
     "hangproof/diff.py": {
       "possible": 144,
-      "mutants": 9,
-      "killed": 9,
+      "mutants": 6,
+      "killed": 6,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
     "hangproof/firstchars.py": {
       "possible": 80,
+      "mutants": 4,
+      "killed": 3,
+      "survived": 1,
+      "timeouts": 0,
+      "score": 0.75
+    },
+    "hangproof/fix/__init__.py": {
+      "possible": 125,
+      "mutants": 3,
+      "killed": 0,
+      "survived": 3,
+      "timeouts": 0,
+      "score": 0.0
+    },
+    "hangproof/fix/rules/__init__.py": {
+      "possible": 23,
       "mutants": 1,
       "killed": 1,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
-    "hangproof/fix/__init__.py": {
-      "possible": 125,
-      "mutants": 4,
-      "killed": 4,
-      "survived": 0,
-      "timeouts": 0,
-      "score": 1.0
-    },
-    "hangproof/fix/rules/__init__.py": {
-      "possible": 23,
-      "mutants": 0,
-      "killed": 0,
-      "survived": 0,
-      "timeouts": 0,
-      "score": null
-    },
     "hangproof/fix/rules/alternation.py": {
       "possible": 234,
-      "mutants": 6,
-      "killed": 6,
+      "mutants": 3,
+      "killed": 3,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
@@ -121,11 +118,11 @@
     },
     "hangproof/fix/rules/collapse.py": {
       "possible": 916,
-      "mutants": 32,
+      "mutants": 34,
       "killed": 31,
-      "survived": 1,
-      "timeouts": 0,
-      "score": 0.969
+      "survived": 3,
+      "timeouts": 1,
+      "score": 0.912
     },
     "hangproof/fix/rules/delimiter.py": {
       "possible": 131,
@@ -137,35 +134,35 @@
     },
     "hangproof/fix/rules/possessive.py": {
       "possible": 288,
-      "mutants": 10,
+      "mutants": 8,
       "killed": 8,
-      "survived": 2,
+      "survived": 0,
       "timeouts": 0,
-      "score": 0.8
+      "score": 1.0
     },
     "hangproof/fix/rules/search_start.py": {
       "possible": 380,
       "mutants": 15,
-      "killed": 13,
-      "survived": 2,
+      "killed": 12,
+      "survived": 3,
       "timeouts": 0,
-      "score": 0.867
+      "score": 0.8
     },
     "hangproof/fix/tree.py": {
       "possible": 172,
-      "mutants": 3,
-      "killed": 3,
+      "mutants": 4,
+      "killed": 4,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
     "hangproof/fix/verify.py": {
       "possible": 365,
-      "mutants": 11,
-      "killed": 11,
-      "survived": 0,
-      "timeouts": 0,
-      "score": 1.0
+      "mutants": 10,
+      "killed": 5,
+      "survived": 5,
+      "timeouts": 1,
+      "score": 0.5
     },
     "hangproof/fix/writer.py": {
       "possible": 180,
@@ -177,72 +174,72 @@
     },
     "hangproof/generate.py": {
       "possible": 163,
-      "mutants": 5,
-      "killed": 5,
+      "mutants": 8,
+      "killed": 8,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
     "hangproof/graphs.py": {
       "possible": 66,
-      "mutants": 3,
-      "killed": 3,
-      "survived": 0,
-      "timeouts": 0,
-      "score": 1.0
-    },
-    "hangproof/model.py": {
-      "possible": 28,
-      "mutants": 0,
-      "killed": 0,
-      "survived": 0,
-      "timeouts": 0,
-      "score": null
-    },
-    "hangproof/nfa.py": {
-      "possible": 493,
-      "mutants": 20,
-      "killed": 17,
-      "survived": 3,
-      "timeouts": 0,
-      "score": 0.85
-    },
-    "hangproof/notation.py": {
-      "possible": 42,
       "mutants": 1,
       "killed": 1,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
+    "hangproof/model.py": {
+      "possible": 28,
+      "mutants": 1,
+      "killed": 1,
+      "survived": 0,
+      "timeouts": 0,
+      "score": 1.0
+    },
+    "hangproof/nfa.py": {
+      "possible": 493,
+      "mutants": 19,
+      "killed": 17,
+      "survived": 2,
+      "timeouts": 0,
+      "score": 0.895
+    },
+    "hangproof/notation.py": {
+      "possible": 42,
+      "mutants": 3,
+      "killed": 3,
+      "survived": 0,
+      "timeouts": 0,
+      "score": 1.0
+    },
     "hangproof/notes.py": {
       "possible": 4,
+      "mutants": 1,
+      "killed": 1,
+      "survived": 0,
+      "timeouts": 0,
+      "score": 1.0
+    },
+    "hangproof/paths.py": {
+      "possible": 60,
       "mutants": 0,
       "killed": 0,
       "survived": 0,
       "timeouts": 0,
       "score": null
     },
-    "hangproof/paths.py": {
-      "possible": 60,
-      "mutants": 4,
-      "killed": 4,
-      "survived": 0,
-      "timeouts": 0,
-      "score": 1.0
-    },
     "hangproof/prove.py": {
-      "possible": 456,
-      "mutants": 17,
+      "possible": 477,
+      "mutants": 20,
       "killed": 13,
-      "survived": 4,
+      "survived": 7,
       "timeouts": 1,
-      "score": 0.765
+      "score": 0.65
     },
     "hangproof/report.py": {
-      "possible": 364,
-      "mutants": 9,
-      "killed": 9,
+      "possible": 366,
+      "mutants": 8,
+      "killed": 8,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
@@ -250,267 +247,394 @@
     "hangproof/scan.py": {
       "possible": 457,
       "mutants": 15,
-      "killed": 15,
-      "survived": 0,
-      "timeouts": 1,
-      "score": 1.0
+      "killed": 11,
+      "survived": 4,
+      "timeouts": 0,
+      "score": 0.733
     },
     "hangproof/sre_shape.py": {
       "possible": 53,
-      "mutants": 2,
-      "killed": 2,
+      "mutants": 0,
+      "killed": 0,
+      "survived": 0,
+      "timeouts": 0,
+      "score": null
+    },
+    "hangproof/sre_tree.py": {
+      "possible": 136,
+      "mutants": 7,
+      "killed": 7,
       "survived": 0,
       "timeouts": 0,
       "score": 1.0
     },
-    "hangproof/sre_tree.py": {
-      "possible": 136,
-      "mutants": 2,
-      "killed": 0,
-      "survived": 2,
-      "timeouts": 0,
-      "score": 0.0
-    },
     "hangproof/sweep.py": {
-      "possible": 250,
-      "mutants": 10,
-      "killed": 8,
-      "survived": 2,
+      "possible": 287,
+      "mutants": 9,
+      "killed": 5,
+      "survived": 4,
       "timeouts": 0,
-      "score": 0.8
+      "score": 0.556
     },
     "hangproof/syntax.py": {
       "possible": 553,
-      "mutants": 27,
-      "killed": 26,
-      "survived": 1,
+      "mutants": 25,
+      "killed": 20,
+      "survived": 5,
       "timeouts": 0,
-      "score": 0.963
+      "score": 0.8
     },
     "hangproof/views.py": {
       "possible": 167,
       "mutants": 7,
-      "killed": 6,
-      "survived": 1,
+      "killed": 7,
+      "survived": 0,
       "timeouts": 0,
-      "score": 0.857
+      "score": 1.0
     },
     "hangproof/why.py": {
       "possible": 355,
-      "mutants": 18,
-      "killed": 15,
-      "survived": 3,
+      "mutants": 16,
+      "killed": 12,
+      "survived": 4,
       "timeouts": 0,
-      "score": 0.833
+      "score": 0.75
     }
   },
   "by_operator": {
     "boolean": {
       "mutants": 15,
-      "killed": 14,
-      "survived": 1,
+      "killed": 11,
+      "survived": 4,
       "timeouts": 0,
-      "score": 0.933
+      "score": 0.733
     },
     "comparison": {
-      "mutants": 47,
-      "killed": 42,
-      "survived": 5,
+      "mutants": 34,
+      "killed": 31,
+      "survived": 3,
       "timeouts": 0,
-      "score": 0.894
+      "score": 0.912
     },
     "constant": {
-      "mutants": 97,
-      "killed": 82,
-      "survived": 15,
+      "mutants": 84,
+      "killed": 59,
+      "survived": 25,
       "timeouts": 0,
-      "score": 0.845
+      "score": 0.702
     },
     "drop": {
-      "mutants": 73,
-      "killed": 71,
-      "survived": 2,
-      "timeouts": 4,
-      "score": 0.973
+      "mutants": 78,
+      "killed": 70,
+      "survived": 8,
+      "timeouts": 3,
+      "score": 0.897
     },
     "negate": {
-      "mutants": 37,
-      "killed": 37,
-      "survived": 0,
-      "timeouts": 0,
-      "score": 1.0
-    },
-    "return": {
-      "mutants": 31,
-      "killed": 30,
-      "survived": 1,
+      "mutants": 62,
+      "killed": 60,
+      "survived": 2,
       "timeouts": 0,
       "score": 0.968
+    },
+    "return": {
+      "mutants": 27,
+      "killed": 22,
+      "survived": 5,
+      "timeouts": 0,
+      "score": 0.815
     }
   },
   "survivors": [
     {
-      "where": "hangproof/ambiguity.py:366",
-      "operator": "drop",
-      "change": "drop: break",
-      "code": "break"
-    },
-    {
-      "where": "hangproof/ambiguity.py:383",
+      "where": "hangproof/ambiguity.py:230",
       "operator": "constant",
       "change": "1 -> 2",
-      "code": "tried += 1"
+      "code": "text = text.replace(f\"{SEARCH_SCAN} then \", f\"{SEARCH_SCAN}, then \", 1)"
     },
     {
-      "where": "hangproof/attacks.py:477",
+      "where": "hangproof/api.py:425",
       "operator": "comparison",
-      "change": "== -> !=",
-      "code": "fails = attack is not None and attack.prefix == sample"
+      "change": "<= -> <",
+      "code": "if remaining <= 0:"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:25",
-      "operator": "comparison",
-      "change": "!= -> ==",
-      "code": "if len(items) != 1:"
+      "where": "hangproof/attacks.py:56",
+      "operator": "constant",
+      "change": "48 -> 49",
+      "code": "MAX_ENDINGS = 48           # distinct states tried after the pumps"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:28",
+      "where": "hangproof/attacks.py:172",
+      "operator": "drop",
+      "change": "drop: reached = True",
+      "code": "reached = True   # analysed, and the scan stops before the pumps matter"
+    },
+    {
+      "where": "hangproof/attacks.py:515",
+      "operator": "drop",
+      "change": "drop: self.notes.add(f'no prefix and suffix make the match fail...",
+      "code": "self.notes.add(f\"no prefix and suffix make the match fail around {pump.pump!r} * n in \""
+    },
+    {
+      "where": "hangproof/budget.py:22",
+      "operator": "constant",
+      "change": "1024 -> 1025",
+      "code": "CLOCK_CHECK_EVERY = 1024   # units between two looks at the clock"
+    },
+    {
+      "where": "hangproof/firstchars.py:73",
       "operator": "boolean",
       "change": "and -> or",
-      "code": "return op is C.MAX_REPEAT and av[0] >= 1 and av[1] == C.MAXREPEAT and is_single_character(av[2])"
+      "code": "if op is C.AT and av is C.AT_END_STRING:"
     },
     {
-      "where": "hangproof/nfa.py:270",
+      "where": "hangproof/fix/__init__.py:44",
+      "operator": "constant",
+      "change": "150000 -> 150001",
+      "code": "FIX_WORK_LIMIT = 150_000"
+    },
+    {
+      "where": "hangproof/fix/__init__.py:120",
+      "operator": "negate",
+      "change": "condition isinstance(stop, OutOfWork) -> not (...)",
+      "code": "stopped_by = WORK_LIMIT if isinstance(stop, OutOfWork) else TIME_LIMIT"
+    },
+    {
+      "where": "hangproof/fix/__init__.py:121",
+      "operator": "comparison",
+      "change": "is -> is not",
+      "code": "work = 0 if verifier is None else verifier.work"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:227",
+      "operator": "constant",
+      "change": "3 -> 4",
+      "code": "if op is C.SUBPATTERN and av[:3] == (None, 0, 0):"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:231",
+      "operator": "constant",
+      "change": "3 -> 4",
+      "code": "return av[3]"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:355",
       "operator": "constant",
       "change": "1 -> 2",
-      "code": "copies = max(node.lo, 1) if node.hi is None else min(node.hi, REPEAT_EXPANSION_LIMIT)"
+      "code": "if is_open_single_repeat(inner) and outer_low <= 1:"
     },
     {
-      "where": "hangproof/nfa.py:351",
+      "where": "hangproof/fix/rules/search_start.py:144",
+      "operator": "constant",
+      "change": "1 -> 0",
+      "code": "parts.append(((op, av), 1, 1))"
+    },
+    {
+      "where": "hangproof/fix/rules/search_start.py:175",
       "operator": "constant",
       "change": "0 -> -1",
-      "code": "self.edge_count = 0"
+      "code": "return av[3][0]"
     },
     {
-      "where": "hangproof/nfa.py:535",
-      "operator": "comparison",
-      "change": "> -> >=",
-      "code": "if lo > self.required_limit or (node.hi or 0) > self.expansion_limit or too_large:"
+      "where": "hangproof/fix/rules/search_start.py:211",
+      "operator": "constant",
+      "change": "2 -> 1",
+      "code": "if op is C.SUBPATTERN and not av[1] and not av[2]:"
     },
     {
-      "where": "hangproof/prove.py:441",
+      "where": "hangproof/fix/verify.py:90",
+      "operator": "constant",
+      "change": "5 -> 4",
+      "code": "OWN_SAMPLES_SHARE = 5"
+    },
+    {
+      "where": "hangproof/fix/verify.py:342",
       "operator": "drop",
-      "change": "drop: break",
-      "code": "break"
+      "change": "drop: self._check_time()",
+      "code": "self._check_time()"
     },
     {
-      "where": "hangproof/prove.py:539",
-      "operator": "comparison",
-      "change": "< -> <=",
-      "code": "and run.n < chosen.n and run.seconds < FIT_FLOOR_S]"
-    },
-    {
-      "where": "hangproof/sweep.py:49",
+      "where": "hangproof/fix/verify.py:351",
       "operator": "constant",
-      "change": "2048 -> 2049",
-      "code": "EARLY_CHARS = 2_048"
+      "change": "2 -> 3",
+      "code": "if 2 * reached <= CAP_CHARS:"
     },
     {
-      "where": "hangproof/views.py:110",
-      "operator": "comparison",
-      "change": "is not -> is",
-      "code": "exits = group is not None and any(group not in self.nfa.scopes[s].path for s in seen)"
+      "where": "hangproof/fix/verify.py:479",
+      "operator": "drop",
+      "change": "drop: self.work += len(runs)",
+      "code": "self.work += len(runs)"
     },
     {
-      "where": "hangproof/why.py:32",
-      "operator": "constant",
-      "change": "20000 -> 20001",
-      "code": "MAX_READING_STEPS = 20_000   # states the search may visit for one explanation"
-    },
-    {
-      "where": "hangproof/why.py:218",
+      "where": "hangproof/fix/verify.py:555",
       "operator": "return",
-      "change": "return f'starts a new round of {_short(source)}' -> return None",
-      "code": "return f\"starts a new round of {_short(source)}\""
-    }
-  ],
-  "equivalent": [
-    {
-      "where": "hangproof/fix/rules/collapse.py:505",
-      "operator": "constant",
-      "change": "0 -> -1",
-      "code": "return self._sets.chars(*other, flags) <= self._sets.chars(*run[1][2][0], flags)",
-      "why": "run comes from _run_in, which requires is_single_character(av[2]): the body has one item, so [-1] is [0]"
+      "change": "return f'no answer within {SAMPLE_TIMEOUT_S:g} s of CPU time' -> return None",
+      "code": "return f\"no answer within {SAMPLE_TIMEOUT_S:g} s of CPU time\""
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:139",
+      "where": "hangproof/nfa.py:127",
       "operator": "constant",
       "change": "0 -> -1",
-      "code": "while len(body) == 1 and body[0][0] is C.SUBPATTERN and not body[0][1][1] and not body[0][1][2]:",
-      "why": "the condition starts with len(body) == 1 and stops there when it is false, so body[-1] is body[0] (the body[0][-1] variant is killed by test_the_rounds_of_a_body_in_a_capturing_group_are_guarded)"
+      "code": "flags: int = 0                   # its flags, inline ones included"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:146",
+      "where": "hangproof/nfa.py:611",
+      "operator": "boolean",
+      "change": "and -> or",
+      "code": "evaluable = self.exact and all(s.kind != ATOMIC for s in self.scopes[first_scope:])"
+    },
+    {
+      "where": "hangproof/prove.py:167",
+      "operator": "drop",
+      "change": "drop: self._answers: queue.Queue | None = None",
+      "code": "self._answers: queue.Queue | None = None"
+    },
+    {
+      "where": "hangproof/prove.py:347",
+      "operator": "boolean",
+      "change": "or -> and",
+      "code": "if left <= 0 or time.monotonic() >= self.wall_end:"
+    },
+    {
+      "where": "hangproof/prove.py:405",
+      "operator": "comparison",
+      "change": "<= -> <",
+      "code": "if left <= 0:"
+    },
+    {
+      "where": "hangproof/prove.py:544",
       "operator": "constant",
-      "change": "0 -> -1",
-      "code": "parts.append((av[2][0], av[0], av[1]))",
-      "why": "the line before checks is_single_character(av[2]), so av[2] has one item and av[2][-1] is av[2][0] (the av[-1] variant is killed by test_the_rounds_of_a_body_in_a_capturing_group_are_guarded)"
+      "change": "1 -> 2",
+      "code": "if high - low > 1]"
     },
     {
-      "where": "hangproof/prove.py:188",
+      "where": "hangproof/prove.py:579",
       "operator": "constant",
-      "change": "0 -> -1",
-      "code": "return self.run(pattern, flags, method, [text], timeout_s)[0]",
-      "why": "run() returns one MatchRun per text unless stop_at_timeout or a deadline cuts the list short; time() passes one text and neither, so the list has one item and [-1] is [0]"
+      "change": "2 -> 1",
+      "code": "fitted = strong if len({run.n for run in strong}) >= 2 else below"
     },
     {
-      "where": "hangproof/prove.py:360",
+      "where": "hangproof/prove.py:583",
+      "operator": "drop",
+      "change": "drop: fitted = sorted((run for run in measured if run.n <= limi...",
+      "code": "fitted = sorted((run for run in measured if run.n <= limit), key=lambda run: run.n)"
+    },
+    {
+      "where": "hangproof/prove.py:646",
       "operator": "constant",
-      "change": "0 -> -1",
-      "code": "run = child.run(pattern, flags, mode, [text], max(wall, 0.0), cpu_limit_s=cpu_limit_s)[0]",
-      "why": "one text and neither stop_at_timeout nor a deadline: run() returns exactly one MatchRun"
+      "change": "2 -> 3",
+      "code": "if len({chars for chars, _ in points}) < 2 and stopped_at is not None:"
     },
     {
-      "where": "hangproof/sre_tree.py:106",
+      "where": "hangproof/scan.py:224",
+      "operator": "return",
+      "change": "return f'cannot read: {error.strerror}' -> return None",
+      "code": "return f\"cannot read: {error.strerror}\""
+    },
+    {
+      "where": "hangproof/scan.py:280",
+      "operator": "drop",
+      "change": "drop: self.skipped.sort(key=lambda item: item.line)",
+      "code": "self.skipped.sort(key=lambda item: item.line)"
+    },
+    {
+      "where": "hangproof/scan.py:361",
       "operator": "constant",
-      "change": "0 -> -1",
-      "code": "return (op, kids[0])",
-      "why": "children() gives an atomic group exactly one child sequence, so kids has one item"
+      "change": "0 -> 1",
+      "code": "return 0, f\"flags are not a literal ({_shorten(ast.unparse(node))})\""
     },
     {
-      "where": "hangproof/sre_tree.py:128",
+      "where": "hangproof/scan.py:460",
+      "operator": "boolean",
+      "change": "and -> or",
+      "code": "return isinstance(caller, ast.Call) and caller.func is attribute"
+    },
+    {
+      "where": "hangproof/sweep.py:256",
+      "operator": "constant",
+      "change": "1 -> 0",
+      "code": "shorter, earlier = halves[-1]"
+    },
+    {
+      "where": "hangproof/sweep.py:391",
+      "operator": "constant",
+      "change": "2 -> 3",
+      "code": "if pump.kind != POLYNOMIAL or len({chars for chars, _ in points}) < 2:"
+    },
+    {
+      "where": "hangproof/sweep.py:391",
+      "operator": "constant",
+      "change": "2 -> 1",
+      "code": "if pump.kind != POLYNOMIAL or len({chars for chars, _ in points}) < 2:"
+    },
+    {
+      "where": "hangproof/sweep.py:393",
+      "operator": "constant",
+      "change": "1 -> 0",
+      "code": "degree = max(1, round(polynomial_degree(points[-FIT_POINTS:])))"
+    },
+    {
+      "where": "hangproof/syntax.py:84",
+      "operator": "return",
+      "change": "return ch in _ASCII_SPACE if ascii_only else ch.isspace() -> return None",
+      "code": "return ch in _ASCII_SPACE if ascii_only else ch.isspace()"
+    },
+    {
+      "where": "hangproof/syntax.py:149",
+      "operator": "constant",
+      "change": "1 -> 2",
+      "code": "if item[2] - item[1] <= _WALKED_RANGE:"
+    },
+    {
+      "where": "hangproof/syntax.py:167",
       "operator": "constant",
       "change": "4096 -> 4097",
-      "code": "@lru_cache(maxsize=4096)",
-      "why": "a cache one entry larger returns the same CharSets, only evicting later"
+      "code": "@lru_cache(maxsize=4096)"
     },
     {
-      "where": "hangproof/sweep.py:361",
+      "where": "hangproof/syntax.py:347",
       "operator": "constant",
-      "change": "1 -> 0",
-      "code": "degree = max(1, round(math.log2(steepest))) if steepest > 1 else 1",
-      "why": "the threshold moved to 0: for 0 < steepest <= 1, max(1, round(log2(steepest))) is 1, the else value (the max and else mutants with this change are killed by test_slow_growth_reads_as_degree_one)"
+      "change": "1 -> 2",
+      "code": "self.optional_depth -= 1"
     },
     {
-      "where": "hangproof/syntax.py:150",
-      "operator": "constant",
-      "change": "1 -> 0",
-      "code": "members.update(range(item[1], item[2] + 1))",
-      "why": "members is read only as members | ends, and ends already holds the range's upper end, so leaving it out of members changes no point (the item[1] -> item[0] mutant of this line raises a TypeError and is killed)"
+      "where": "hangproof/syntax.py:415",
+      "operator": "drop",
+      "change": "drop: texts.append(_char_text(arg))",
+      "code": "texts.append(_char_text(arg))"
     },
     {
-      "where": "hangproof/why.py:133",
+      "where": "hangproof/why.py:140",
+      "operator": "return",
+      "change": "return frozenset((x for x in range(len(nfa.positions)) if nfa.ed... -> return None",
+      "code": "return frozenset(x for x in range(len(nfa.positions))"
+    },
+    {
+      "where": "hangproof/why.py:172",
       "operator": "constant",
-      "change": "16 -> 17",
-      "code": "_FLAG_NAMES = ((\"IGNORECASE\", 2), (\"LOCALE\", 4), (\"MULTILINE\", 8), (\"DOTALL\", 16),",
-      "why": "bit 1 is re.TEMPLATE, under which CPython refuses every repeat, so no pattern with it has a pump to explain; no other flag of a str pattern (UNICODE 32, VERBOSE 64, DEBUG 128, ASCII 256) shares a bit with the new mask"
+      "change": "2 -> 1",
+      "code": "choices.sort(key=lambda step: (step[1] is not None, str(step[1] or \"\"), step[2], step[0]),"
+    },
+    {
+      "where": "hangproof/why.py:212",
+      "operator": "negate",
+      "change": "condition by_place and span is not None -> not (...)",
+      "code": "if by_place and span is not None:"
+    },
+    {
+      "where": "hangproof/why.py:250",
+      "operator": "return",
+      "change": "return f'{number}{suffix}' -> return None",
+      "code": "return f\"{number}{suffix}\""
     }
   ],
+  "equivalent": [],
   "killed_by": [
     {
       "where": "hangproof/__main__.py:39",
       "change": "0 -> -1",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pattern_starting_with_a_dash_goes_after_double_dash"
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
     },
     {
       "where": "hangproof/__main__.py:122",
@@ -558,203 +682,208 @@
       "test": "tests.test_sweep.AttackShapesTest.test_separators_the_pattern_does_not_tell_apart_count_once"
     },
     {
-      "where": "hangproof/ambiguity.py:115",
-      "change": "not self.unsupported -> self.unsupported",
-      "test": "tests.test_engine.AssertionTest.test_word_boundary_at_the_end_lets_search_succeed_at_once"
+      "where": "hangproof/ambiguity.py:133",
+      "change": "drop: budget = Budget(work_limit, time_cap_s)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/ambiguity.py:143",
-      "change": "drop: automaton = finder = None",
-      "test": "tests.test_engine.BoundedRepeatTest.test_nested_bounded_repeats_do_not_blow_up"
-    },
-    {
-      "where": "hangproof/ambiguity.py:180",
-      "change": "drop: notes.add(COARSE_NOTE)",
+      "where": "hangproof/ambiguity.py:172",
+      "change": "== -> !=",
       "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_a_finding_in_the_coarse_model_says_so"
     },
     {
+      "where": "hangproof/ambiguity.py:178",
+      "change": "condition not found -> not (...)",
+      "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_a_finding_in_the_coarse_model_says_so"
+    },
+    {
+      "where": "hangproof/ambiguity.py:217",
+      "change": "drop: explanation = f'{BUDGET_EXCEEDED}: the pattern is too lar...",
+      "test": "tests.test_engine.BudgetTest.test_zero_budget_is_never_called_safe"
+    },
+    {
       "where": "hangproof/ambiguity.py:229",
-      "change": "drop: text = text.replace(f'{SEARCH_SCAN} then ', f'{SEARCH_SCA...",
+      "change": "0 -> -1",
       "test": "tests.test_engine.PolynomialTest.test_trailing_whitespace_is_quadratic_under_search"
     },
     {
-      "where": "hangproof/ambiguity.py:270",
-      "change": "!= -> ==",
+      "where": "hangproof/ambiguity.py:302",
+      "change": "is not -> is",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
+    },
+    {
+      "where": "hangproof/ambiguity.py:319",
+      "change": "return graphs -> return None",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
+    },
+    {
+      "where": "hangproof/ambiguity.py:330",
+      "change": "condition view.scope == TOP_SCOPE -> not (...)",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/ambiguity.py:322",
-      "change": "condition scope == TOP_SCOPE -> not (...)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/ambiguity.py:343",
-      "change": "drop: scan = self.automaton.search_scan",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/ambiguity.py:359",
-      "change": "not queue -> queue",
-      "test": "tests.test_engine.AssertionTest.test_word_boundary_at_the_end_lets_search_succeed_at_once"
-    },
-    {
-      "where": "hangproof/ambiguity.py:381",
+      "where": "hangproof/ambiguity.py:399",
       "change": "== -> !=",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+      "test": "tests.test_engine.BuildingBlockTest.test_a_pump_behind_a_position_where_the_match_may_end_is_found"
+    },
+    {
+      "where": "hangproof/ambiguity.py:456",
+      "change": "drop: chain_parts: dict[int, list[frozenset]] = {}",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/ambiguity.py:465",
+      "change": "not self.attacks.reachable(view.scope, holding[chain[0], ... -> self.attacks.reachable(view.scope, holding[chain[0], chai...",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
     },
     {
       "where": "hangproof/ambiguity.py:473",
-      "change": "is not -> is",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
+      "change": "and -> or",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
     },
     {
-      "where": "hangproof/ambiguity.py:488",
+      "where": "hangproof/ambiguity.py:497",
       "change": "drop: positions = frozenset().union(*parts) if parts else froze...",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/ambiguity.py:491",
-      "change": "drop: why = explain(self.automaton, pump.kind, pump.degree, fou...",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/ambiguity.py:599",
-      "change": "!= -> ==",
-      "test": "tests.test_engine.MutationGapTest.test_a_spanning_word_is_found_through_an_atomic_group_statically"
-    },
-    {
-      "where": "hangproof/ambiguity.py:607",
-      "change": "not view.independent -> view.independent",
-      "test": "tests.test_engine.WorkUnitsTest.test_tiny_analyses_spend_exactly_the_pinned_work"
-    },
-    {
-      "where": "hangproof/ambiguity.py:637",
-      "change": "drop: from_p = view.reach({p}, word)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
-    },
-    {
-      "where": "hangproof/ambiguity.py:652",
-      "change": "drop: pairs = []",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
-    },
-    {
-      "where": "hangproof/ambiguity.py:687",
-      "change": "return {(start, loop_of[x]) for x in seen if x in loop_of and lo... -> return None",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
-    },
-    {
-      "where": "hangproof/ambiguity.py:750",
-      "change": "return self._scoped(view, text) -> return None",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/api.py:102",
-      "change": "condition compile_error is not None -> not (...)",
-      "test": "tests.test_cli.CheckPipelineTest.test_a_failed_proof_falls_back_to_the_next_pump"
-    },
-    {
-      "where": "hangproof/api.py:176",
-      "change": "return BOUNDED_AND_LINEAR -> return None",
-      "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_bounded_pumps_with_a_linear_proof_are_harmless"
-    },
-    {
-      "where": "hangproof/api.py:177",
-      "change": "condition _every_attack_matches(pattern, flags, mode, ranked) -> not (...)",
-      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
-    },
-    {
-      "where": "hangproof/api.py:220",
-      "change": "<= -> <",
-      "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_a_proof_that_stopped_at_half_the_cap_is_not_linear_to_it"
-    },
-    {
-      "where": "hangproof/api.py:356",
-      "change": "drop: raise ValueError(f'budget must be above 0 and at most {MA...",
-      "test": "tests.test_cli.CheckPipelineTest.test_bad_arguments_are_refused"
-    },
-    {
-      "where": "hangproof/api.py:400",
-      "change": "1 -> 0",
-      "test": "tests.test_cli.CheckPipelineTest.test_a_failed_proof_falls_back_to_the_next_pump"
-    },
-    {
-      "where": "hangproof/api.py:402",
-      "change": "return ((shown_pump, *others), shown_proof) -> return None",
-      "test": "tests.test_cli.CheckPipelineTest.test_a_failed_proof_falls_back_to_the_next_pump"
-    },
-    {
-      "where": "hangproof/attacks.py:144",
-      "change": "drop: bit = self.automaton.bit(ch)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/attacks.py:165",
-      "change": "drop: prefix = self._prefix(view.scope, position)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/attacks.py:176",
-      "change": "condition attack -> not (...)",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
-    },
-    {
-      "where": "hangproof/attacks.py:224",
-      "change": "or -> and",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
-    },
-    {
-      "where": "hangproof/attacks.py:370",
-      "change": "drop: runs, start = self._runs_from(view, position, prefix)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/attacks.py:377",
-      "change": "drop: yield ''",
-      "test": "tests.test_engine.AssertionTest.test_word_boundary_between_iterations_removes_the_ambiguity"
-    },
-    {
-      "where": "hangproof/attacks.py:429",
-      "change": "is not -> is",
-      "test": "tests.test_engine.FiniteBlowupTest.test_the_blowup_is_found_under_search_too"
-    },
-    {
-      "where": "hangproof/attacks.py:470",
-      "change": "drop: best = (unit, per_char)",
-      "test": "tests.test_engine.PerStartBlowupTest.test_nested_bounded_repeats_are_a_finite_finding_under_search"
-    },
-    {
-      "where": "hangproof/attacks.py:500",
+      "where": "hangproof/ambiguity.py:621",
       "change": "in -> not in",
       "test": "tests.test_engine.WorkUnitsTest.test_tiny_analyses_spend_exactly_the_pinned_work"
     },
     {
-      "where": "hangproof/attacks.py:530",
-      "change": "drop: explored = self._endings(view, alive, checked).strings if...",
+      "where": "hangproof/ambiguity.py:625",
+      "change": "drop: candidates.sort(key=lambda spelled: -self._assertion_mix(...",
+      "test": "tests.test_engine.DeterministicVerdictTest.test_the_analysis_finds_it_without_the_sweep"
+    },
+    {
+      "where": "hangproof/ambiguity.py:649",
+      "change": "drop: scan = p == self.automaton.search_scan",
       "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
     },
     {
-      "where": "hangproof/attacks.py:621",
-      "change": "drop: text = context + ending",
+      "where": "hangproof/ambiguity.py:671",
+      "change": "and -> or",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/ambiguity.py:671",
+      "change": "in -> not in",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/ambiguity.py:682",
+      "change": "drop: loop_of = {x: i for i, members in enumerate(loops) for x ...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
+    },
+    {
+      "where": "hangproof/ambiguity.py:719",
+      "change": "drop: start = loop_of[scan]",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
+    },
+    {
+      "where": "hangproof/ambiguity.py:741",
+      "change": "condition start is not None -> not (...)",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/ambiguity.py:749",
+      "change": "0 -> -1",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/api.py:202",
+      "change": "is -> is not",
+      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
+    },
+    {
+      "where": "hangproof/api.py:226",
+      "change": "drop: longer, later = max(proof.curve)",
+      "test": "tests.test_cli.CheckPipelineTest.test_all_proof_attempts_share_one_deadline"
+    },
+    {
+      "where": "hangproof/api.py:342",
+      "change": "condition len(modes) == 1 -> not (...)",
+      "test": "tests.test_cli.CheckWorstTest.test_the_most_dangerous_mode_wins_and_only_it_is_proved"
+    },
+    {
+      "where": "hangproof/api.py:361",
+      "change": "drop: swept = []",
+      "test": "tests.test_cli.CheckWorstTest.test_safe_in_every_mode_is_safe"
+    },
+    {
+      "where": "hangproof/attacks.py:126",
+      "change": "drop: self._ending_cache: dict[tuple, Explored] = {}",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/attacks.py:129",
+      "change": "drop: self.readable = sorted(self.killers, key=automaton.alphab...",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/attacks.py:686",
-      "change": "condition edge.mask & bit -> not (...)",
-      "test": "tests.test_engine.AssertionTest.test_dollar_attack_does_not_end_in_a_newline"
+      "where": "hangproof/attacks.py:145",
+      "change": "drop: signature = (tuple((bool(mask & bit) for mask in masks)),...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/attacks.py:176",
+      "change": "drop: growth = self._growth(view, position, attack.prefix if at...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/attacks.py:179",
+      "change": "condition kind == POLYNOMIAL -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/attacks.py:302",
+      "change": "condition queue -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/attacks.py:435",
+      "change": "drop: attack = self._failing_attack(view, START, best, '') or A...",
+      "test": "tests.test_engine.FiniteBlowupTest.test_nested_bounded_repeats_blow_up"
+    },
+    {
+      "where": "hangproof/attacks.py:509",
+      "change": "return units -> return None",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
+    },
+    {
+      "where": "hangproof/attacks.py:581",
+      "change": "condition frontier and len(found) < limit -> not (...)",
+      "test": "tests.test_engine.AssertionTest.test_word_boundary_at_the_end_lets_search_succeed_at_once"
+    },
+    {
+      "where": "hangproof/attacks.py:684",
+      "change": "condition commit and view.group[x] is not None -> not (...)",
+      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
+    },
+    {
+      "where": "hangproof/attacks.py:699",
+      "change": "1 -> 0",
+      "test": "tests.test_engine.InternalsTest.test_an_atomic_group_ends_only_where_it_cannot_go_on"
+    },
+    {
+      "where": "hangproof/attacks.py:716",
+      "change": "condition last_start is not None and index >= last_start -> not (...)",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
     },
     {
       "where": "hangproof/attacks.py:717",
-      "change": "return states -> return None",
-      "test": "tests.test_engine.FiniteBlowupTest.test_the_fixed_attack_makes_the_match_fail"
+      "change": "drop: states.discard(self.automaton.search_scan)",
+      "test": "tests.test_engine.SearchLeadTest.test_late_success_does_not_hide_the_quadratic_scan"
     },
     {
-      "where": "hangproof/diff.py:71",
-      "change": "0 -> 1",
-      "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_lists_what_it_skipped_on_stderr"
+      "where": "hangproof/budget.py:53",
+      "change": "drop: self._wall_deadline = time.monotonic() + WALL_BACKSTOP_FA...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
     },
     {
-      "where": "hangproof/diff.py:93",
-      "change": "drop: rewritten = reason is None",
+      "where": "hangproof/diff.py:82",
+      "change": "drop: sources: dict[str, _Source | str] = {}",
       "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
     },
     {
@@ -763,29 +892,14 @@
       "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_lists_what_it_skipped_on_stderr"
     },
     {
-      "where": "hangproof/diff.py:103",
-      "change": "condition any((use == UNTRACED_USE for use, _ in site.uses)) -> not (...)",
-      "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_prints_the_diff_and_one_account_line_per_site"
-    },
-    {
-      "where": "hangproof/diff.py:109",
-      "change": "is not -> is",
+      "where": "hangproof/diff.py:159",
+      "change": "is -> is not",
       "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
     },
     {
-      "where": "hangproof/diff.py:121",
-      "change": "drop: unchecked = [use for use, shape in site.uses if shape not...",
+      "where": "hangproof/diff.py:167",
+      "change": "is -> is not",
       "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
-    },
-    {
-      "where": "hangproof/diff.py:121",
-      "change": "not in -> in",
-      "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
-    },
-    {
-      "where": "hangproof/diff.py:145",
-      "change": "return f'cannot re-read the file as UTF-8 Python ({type(error)._... -> return None",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_a_file_that_is_not_utf8_is_refused_with_a_reason"
     },
     {
       "where": "hangproof/diff.py:177",
@@ -793,199 +907,209 @@
       "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
     },
     {
-      "where": "hangproof/firstchars.py:47",
-      "change": "is -> is not",
+      "where": "hangproof/diff.py:199",
+      "change": "return sum((token.type == tokenize.STRING for token in tokens)) ... -> return None",
+      "test": "tests.test_cli.InProcessCommandTest.test_scan_diff_of_several_folders_names_files_from_their_common_parent"
+    },
+    {
+      "where": "hangproof/firstchars.py:50",
+      "change": "not nullable -> nullable",
+      "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_can_end_with_what_follows_can_start_with_is_left_alone"
+    },
+    {
+      "where": "hangproof/firstchars.py:52",
+      "change": "return (frozenset(first), True) -> return None",
+      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_absorbs_the_give_back_allows_possessive"
+    },
+    {
+      "where": "hangproof/firstchars.py:63",
+      "change": "2 -> 3",
       "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
     },
     {
-      "where": "hangproof/fix/__init__.py:77",
-      "change": "5000 -> 4999",
-      "test": "tests.test_mutation_fixrules.SuggestDefaultsTest.test_suggest_passes_search_its_own_defaults"
+      "where": "hangproof/fix/rules/__init__.py:38",
+      "change": "return next((rewrite for rewrite in atomic_rewrites(tree) if all... -> return None",
+      "test": "tests.test_fix.ProvenAtomicInCombinedTest.test_the_combined_rewrite_ends_with_the_proven_atomic_groups"
     },
     {
-      "where": "hangproof/fix/__init__.py:109",
-      "change": "drop: tree = parse_tree(pattern, flags)",
-      "test": "tests.test_fix.SuggestTest.test_a_counterexample_names_the_group_spans"
-    },
-    {
-      "where": "hangproof/fix/__init__.py:129",
-      "change": "is -> is not",
-      "test": "tests.test_mutation_gaps.StoppedSearchTest.test_a_fix_found_before_the_limit_says_the_search_was_cut_short"
-    },
-    {
-      "where": "hangproof/fix/__init__.py:168",
-      "change": "drop: self.partial: Fix | None = None",
-      "test": "tests.test_fix.BestSoFarTest.test_a_residual_the_limit_cut_off_is_reported_not_measured"
-    },
-    {
-      "where": "hangproof/fix/rules/alternation.py:62",
-      "change": "return self._merged(av[1], flags) -> return None",
+      "where": "hangproof/fix/rules/alternation.py:198",
+      "change": "is not -> is",
       "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
     },
     {
-      "where": "hangproof/fix/rules/alternation.py:63",
-      "change": "return (op, av) -> return None",
+      "where": "hangproof/fix/rules/alternation.py:236",
+      "change": "3 -> 2",
       "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
     },
     {
-      "where": "hangproof/fix/rules/alternation.py:91",
-      "change": "drop: strings = self._fixed_strings(inner)",
+      "where": "hangproof/fix/rules/alternation.py:237",
+      "change": "return (_NO_GROUP, body) -> return None",
       "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
     },
     {
-      "where": "hangproof/fix/rules/alternation.py:109",
-      "change": "drop: rebuilt = kept[0] if len(kept) == 1 else [self._merged(ke...",
-      "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
+      "where": "hangproof/fix/rules/atomic.py:73",
+      "change": "return not is_single_character(body) and contains_op(body, REPEA... -> return None",
+      "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_ends_apart_from_what_follows_is_still_offered"
     },
     {
-      "where": "hangproof/fix/rules/alternation.py:235",
-      "change": "2 -> 1",
-      "test": "tests.test_mutation_fixrules.AlternationGroupFlagsTest.test_a_loop_body_in_a_group_that_removes_a_flag_is_left_alone"
-    },
-    {
-      "where": "hangproof/fix/rules/alternation.py:235",
-      "change": "0 -> 1",
-      "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
-    },
-    {
-      "where": "hangproof/fix/rules/atomic.py:50",
-      "change": "or -> and",
-      "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_can_end_with_what_follows_can_start_with_is_left_alone"
-    },
-    {
-      "where": "hangproof/fix/rules/atomic.py:57",
-      "change": "== -> !=",
+      "where": "hangproof/fix/rules/atomic.py:108",
+      "change": "1 -> 0",
       "test": "tests.test_fix.AtomicRewritesTest.test_a_run_beside_one_part_of_another_class_is_proven"
     },
     {
-      "where": "hangproof/fix/rules/atomic.py:108",
-      "change": "and -> or",
-      "test": "tests.test_fix.AtomicRewritesTest.test_a_repeat_inside_a_group_is_rewritten_in_place"
+      "where": "hangproof/fix/rules/atomic.py:116",
+      "change": "drop: part, run = items",
+      "test": "tests.test_fix.AtomicRewritesTest.test_a_run_beside_one_part_of_another_class_is_proven"
     },
     {
-      "where": "hangproof/fix/rules/atomic.py:108",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_fixrules.AtomicProvenShapeTest.test_a_group_that_adds_a_flag_is_not_looked_into"
-    },
-    {
-      "where": "hangproof/fix/rules/atomic.py:171",
-      "change": "return follow -> return None",
+      "where": "hangproof/fix/rules/atomic.py:150",
+      "change": "drop: flags = _flags_at(tree.items, location, tree.flags)",
       "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_can_end_with_what_follows_can_start_with_is_left_alone"
     },
     {
-      "where": "hangproof/fix/rules/atomic.py:175",
-      "change": "drop: body_first, _ = sets.sequence(av[2], flags)",
-      "test": "tests.test_mutation_fixrules.AtomicNestedLoopTest.test_an_inner_loop_is_followed_by_the_outer_loops_next_round"
+      "where": "hangproof/fix/rules/atomic.py:152",
+      "change": "drop: follow = _follow_at(sets, tree.items, location, tree.flag...",
+      "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_can_end_with_what_follows_can_start_with_is_left_alone"
     },
     {
-      "where": "hangproof/fix/rules/atomic.py:179",
-      "change": "2 -> 3",
+      "where": "hangproof/fix/rules/atomic.py:173",
+      "change": "condition op in REPEATS -> not (...)",
+      "test": "tests.test_fix.AtomicRewritesTest.test_a_repeat_inside_a_group_is_rewritten_in_place"
+    },
+    {
+      "where": "hangproof/fix/rules/atomic.py:173",
+      "change": "in -> not in",
       "test": "tests.test_fix.AtomicRewritesTest.test_a_repeat_inside_a_group_is_rewritten_in_place"
     },
     {
       "where": "hangproof/fix/rules/collapse.py:52",
-      "change": "== -> !=",
-      "test": "tests.test_fix.OneRoundTest.test_the_run_may_sit_in_a_group_of_its_own"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:52",
-      "change": "3 -> 4",
-      "test": "tests.test_fix.CollapseRewriteTest.test_class_at_both_ends_of_a_repeated_body_is_hoisted"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:81",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_fixrules.CollapseAbsorbTest.test_an_absorbed_run_after_other_nodes_replaces_its_neighbour"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:115",
-      "change": "or -> and",
-      "test": "tests.test_fix.CollapseRewriteTest.test_redundancy_is_collapsed"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:122",
-      "change": "2 -> 1",
-      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:182",
-      "change": "and -> or",
-      "test": "tests.test_fix.OptionalBetweenRunsTest.test_groups_or_an_optional_that_can_start_in_the_run_are_left"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:215",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:226",
-      "change": "drop: av = (None, alternatives)",
-      "test": "tests.test_fix.CollapseRewriteTest.test_redundancy_is_collapsed"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:293",
-      "change": "return later -> return None",
-      "test": "tests.test_fix.CollapseRewriteTest.test_shadowed_alternatives_are_dropped"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:322",
-      "change": "drop: low, high, body = av",
-      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:323",
-      "change": "condition len(body) < 3 or body[0] != body[-1] or (not is_open_star... -> not (...)",
-      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:323",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_fixrules.CollapseHoistTest.test_a_body_that_does_not_end_with_its_leading_star_is_not_hoisted"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:327",
-      "change": "condition middle_first is None or nullable or middle_first & star_c... -> not (...)",
-      "test": "tests.test_fix.CollapseRewriteTest.test_class_at_both_ends_of_a_repeated_body_is_hoisted"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:355",
-      "change": "condition is_open_single_repeat(inner) and outer_low <= 1 -> not (...)",
-      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:358",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.CollapseRewriteTest.test_each_change_is_a_structured_step"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:391",
       "change": "is -> is not",
-      "test": "tests.test_fix.OneClassLoopTest.test_a_loop_of_one_class_whose_one_character_is_a_round_is_a_star"
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:406",
-      "change": "2 -> 3",
-      "test": "tests.test_mutation_fixrules.CollapseOneClassLoopTest.test_a_body_with_a_group_that_removes_a_flag_is_left_alone"
+      "where": "hangproof/fix/rules/collapse.py:76",
+      "change": "1 -> 2",
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:408",
-      "change": "in -> not in",
+      "where": "hangproof/fix/rules/collapse.py:124",
+      "change": "condition group is not None and (group[1][1] or group[1][2]) -> not (...)",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_tail_after_a_run_keeps_only_its_way_with_the_separator"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:124",
+      "change": "1 -> 2",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_tail_after_a_run_keeps_only_its_way_with_the_separator"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:126",
+      "change": "drop: inner = group[1][3] if group else body",
+      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:130",
+      "change": "condition group is not None -> not (...)",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_tail_after_a_run_keeps_only_its_way_with_the_separator"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:131",
+      "change": "0 -> -1",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_tail_after_a_run_keeps_only_its_way_with_the_separator"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:162",
+      "change": "drop: (low, _, run), body = (first[1], optional[1][2])",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:163",
+      "change": "1 -> 2",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:167",
+      "change": "3 -> 4",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:174",
+      "change": "1 -> 0",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:174",
+      "change": "1 -> 0",
+      "test": "tests.test_fix.CollapseRewriteTest.test_class_at_both_ends_of_a_repeated_body_is_hoisted"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:179",
+      "change": "condition optional[0] is not C.MAX_REPEAT or optional[1][:2] != (0, 1) -> not (...)",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:179",
+      "change": "1 -> 0",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:179",
+      "change": "2 -> 1",
+      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_between_two_runs_of_one_class_splits_into_two_alternatives"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:206",
+      "change": "1 -> 2",
+      "test": "tests.test_mutation_gaps.RewriteRuleEdgeTest.test_an_optional_between_two_runs_is_folded_wherever_it_starts"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:210",
+      "change": "!= -> ==",
+      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:212",
+      "change": "0 -> 1",
+      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:212",
+      "change": "1 -> 0",
       "test": "tests.test_fix.CollapseRewriteTest.test_hoisting_needs_a_round_and_a_middle_that_cannot_start_in_the_run"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:430",
+      "where": "hangproof/fix/rules/collapse.py:215",
       "change": "1 -> 2",
-      "test": "tests.test_mutation_fixrules.CollapseOneClassLoopTest.test_a_repeat_that_can_run_once_matches_one_character_alone"
+      "test": "tests.test_fix.CollapseRewriteTest.test_optional_between_two_stars_of_one_class_is_folded"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:432",
-      "change": "condition op is C.SUBPATTERN -> not (...)",
-      "test": "tests.test_fix.CollapseRewriteTest.test_shadowed_alternatives_are_dropped"
+      "where": "hangproof/fix/rules/collapse.py:252",
+      "change": "return unique -> return None",
+      "test": "tests.test_fix.CollapseRewriteTest.test_a_dropped_duplicate_says_what_is_left"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:445",
-      "change": "0 -> -1",
-      "test": "tests.test_fix.OptionalBetweenRunsTest.test_an_optional_run_is_a_star"
+      "where": "hangproof/fix/rules/collapse.py:339",
+      "change": "> -> >=",
+      "test": "tests.test_fix.CollapseRewriteTest.test_a_dropped_duplicate_says_what_is_left"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:341",
+      "change": "or -> and",
+      "test": "tests.test_fix.CollapseRewriteTest.test_a_dropped_duplicate_says_what_is_left"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:358",
+      "change": "1 -> 2",
+      "test": "tests.test_fix.CollapseRewriteTest.test_each_change_is_a_structured_step"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:444",
+      "change": "drop: op, av = node",
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:448",
+      "change": "not (inner[0] is C.MAX_REPEAT and inner[1][:2] == (1, C.M... -> inner[0] is C.MAX_REPEAT and inner[1][:2] == (1, C.MAXREP...",
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_an_optional_run_inside_a_neighbouring_run_s_class_is_absorbed"
     },
     {
       "where": "hangproof/fix/rules/collapse.py:449",
@@ -994,117 +1118,92 @@
     },
     {
       "where": "hangproof/fix/rules/collapse.py:475",
-      "change": "!= -> ==",
-      "test": "tests.test_fix.OneRoundTest.test_a_backreference_to_a_group_outside_the_loop_does_not_stop_it"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:480",
-      "change": "0 -> 1",
-      "test": "tests.test_fix.OneRoundTest.test_a_loop_whose_one_round_ends_wherever_several_can_runs_once"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:483",
-      "change": "3 -> 4",
-      "test": "tests.test_fix.CollapseRewriteTest.test_rewrites_that_could_change_groups_are_not_made"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:501",
-      "change": "1 -> 2",
-      "test": "tests.test_fix.OneRoundTest.test_a_loop_whose_one_round_ends_wherever_several_can_runs_once"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:501",
-      "change": "1 -> 2",
-      "test": "tests.test_fix.CollapseRewriteTest.test_rewrites_that_could_change_groups_are_not_made"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:505",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.OneRoundTest.test_a_backreference_to_a_group_outside_the_loop_does_not_stop_it"
-    },
-    {
-      "where": "hangproof/fix/rules/collapse.py:513",
-      "change": "or -> and",
+      "change": "condition op is not C.MAX_REPEAT or av[1] != C.MAXREPEAT or av[0] > 1 -> not (...)",
       "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
+    },
+    {
+      "where": "hangproof/fix/rules/collapse.py:501",
+      "change": "1 -> 0",
+      "test": "tests.test_fix.CollapseRewriteTest.test_rewrites_that_could_change_groups_are_not_made"
     },
     {
       "where": "hangproof/fix/rules/collapse.py:516",
-      "change": "or -> and",
-      "test": "tests.test_mutation_fixrules.CollapseRepeatableGroupTest.test_a_group_with_more_than_one_run_is_not_unnested"
+      "change": "condition group is None or add_flags or del_flags or (len(body) != 1) -> not (...)",
+      "test": "tests.test_fix.CollapseRewriteTest.test_each_change_is_a_structured_step"
     },
     {
-      "where": "hangproof/fix/rules/collapse.py:539",
-      "change": "2 -> 3",
-      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
-    },
-    {
-      "where": "hangproof/fix/rules/delimiter.py:70",
-      "change": "return [(op, (group, 0, 0, self.sequence(body, flags, to_end)))] -> return None",
+      "where": "hangproof/fix/rules/delimiter.py:112",
+      "change": "1 -> 0",
       "test": "tests.test_fix.FirstDelimiterRewriteTest.test_lazy_scan_stops_at_the_first_delimiter"
     },
     {
-      "where": "hangproof/fix/rules/delimiter.py:82",
-      "change": "0 -> 1",
+      "where": "hangproof/fix/rules/delimiter.py:116",
+      "change": "condition op is C.NOT_LITERAL -> not (...)",
       "test": "tests.test_fix.FirstDelimiterRewriteTest.test_lazy_scan_stops_at_the_first_delimiter"
     },
     {
-      "where": "hangproof/fix/rules/delimiter.py:97",
-      "change": "drop: self.steps.append(FixStep('first delimiter', write_node(o...",
+      "where": "hangproof/fix/rules/delimiter.py:120",
+      "change": "1 -> 0",
       "test": "tests.test_fix.FirstDelimiterRewriteTest.test_lazy_scan_stops_at_the_first_delimiter"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:161",
-      "change": "2 -> 3",
-      "test": "tests.test_mutation_fixrules.PossessiveOneWayRegionTest.test_alternatives_that_can_match_at_one_place_are_not_one_way"
+      "where": "hangproof/fix/rules/possessive.py:61",
+      "change": "drop: rest = items[index + 1:]",
+      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_absorbs_the_give_back_allows_possessive"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:198",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_fixrules.PossessiveRunAlternativesTest.test_a_group_that_adds_a_flag_is_left_alone"
+      "where": "hangproof/fix/rules/possessive.py:135",
+      "change": "2 -> 1",
+      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_absorbs_the_give_back_allows_possessive"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:198",
+      "where": "hangproof/fix/rules/possessive.py:200",
       "change": "1 -> 2",
       "test": "tests.test_fix.ProvenAtomicInCombinedTest.test_the_combined_rewrite_ends_with_the_proven_atomic_groups"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:227",
-      "change": "2 -> 3",
+      "where": "hangproof/fix/rules/possessive.py:202",
+      "change": "return body -> return None",
+      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_absorbs_the_give_back_allows_possessive"
+    },
+    {
+      "where": "hangproof/fix/rules/possessive.py:212",
+      "change": "not self._sets.chars(*run[1][2][0], flags) & others -> self._sets.chars(*run[1][2][0], flags) & others",
       "test": "tests.test_fix.RunAlternativeTest.test_a_run_after_one_character_of_its_class_counts_too"
     },
     {
       "where": "hangproof/fix/rules/possessive.py:232",
-      "change": "== -> !=",
-      "test": "tests.test_fix.RunAlternativeTest.test_a_run_after_one_character_of_its_class_counts_too"
-    },
-    {
-      "where": "hangproof/fix/rules/possessive.py:233",
-      "change": "2 -> 3",
+      "change": "in -> not in",
       "test": "tests.test_fix.RunAlternativeTest.test_a_run_after_one_character_of_its_class_counts_too"
     },
     {
       "where": "hangproof/fix/rules/possessive.py:241",
-      "change": "is not -> is",
+      "change": "in -> not in",
       "test": "tests.test_fix.RunAlternativeTest.test_a_run_after_one_character_of_its_class_counts_too"
     },
     {
-      "where": "hangproof/fix/rules/possessive.py:243",
-      "change": "drop: body_first, _ = self._sets.sequence(body, flags)",
-      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_absorbs_the_give_back_allows_possessive"
+      "where": "hangproof/fix/rules/possessive.py:254",
+      "change": "return (op, self.sequence(av, flags, follow)) -> return None",
+      "test": "tests.test_mutation_gaps.RewriteThroughGroupsTest.test_possessive_reaches_inside_groups_and_atomic_groups"
     },
     {
       "where": "hangproof/fix/rules/search_start.py:56",
-      "change": "!= -> ==",
+      "change": "or -> and",
+      "test": "tests.test_fix.SearchStartRewriteTest.test_backreferences_rule_out_the_guard"
+    },
+    {
+      "where": "hangproof/fix/rules/search_start.py:77",
+      "change": "0 -> 1",
       "test": "tests.test_fix.ProvenAtomicInCombinedTest.test_the_combined_rewrite_ends_with_the_proven_atomic_groups"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:85",
-      "change": "0 -> 1",
-      "test": "tests.test_fix.SearchStartRewriteTest.test_a_group_around_the_one_character_before_a_run_counts_as_that_character"
+      "where": "hangproof/fix/rules/search_start.py:95",
+      "change": "and -> or",
+      "test": "tests.test_fix.SearchStartRewriteTest.test_a_run_that_starts_the_first_round_of_a_repeat_is_guarded_before_it"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:98",
-      "change": "1 -> 2",
+      "where": "hangproof/fix/rules/search_start.py:102",
+      "change": "drop: steps.append(FixStep('search start', before, write_node(*...",
       "test": "tests.test_fix.SearchStartRewriteTest.test_a_group_around_the_one_character_before_a_run_counts_as_that_character"
     },
     {
@@ -1113,18 +1212,23 @@
       "test": "tests.test_fix.ProvenAtomicInCombinedTest.test_the_combined_rewrite_ends_with_the_proven_atomic_groups"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:182",
+      "where": "hangproof/fix/rules/search_start.py:163",
+      "change": "condition [node] * count + tail not in spelled -> not (...)",
+      "test": "tests.test_fix.ProvenAtomicInCombinedTest.test_the_combined_rewrite_ends_with_the_proven_atomic_groups"
+    },
+    {
+      "where": "hangproof/fix/rules/search_start.py:174",
       "change": "2 -> 3",
-      "test": "tests.test_fix.SearchStartRewriteTest.test_an_optional_character_before_the_run_is_let_through"
+      "test": "tests.test_fix.SearchStartRewriteTest.test_a_group_around_the_one_character_before_a_run_counts_as_that_character"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:192",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_fixrules.SearchStartTest.test_a_bounded_repeat_that_runs_at_least_once_gets_a_guard"
+      "where": "hangproof/fix/rules/search_start.py:174",
+      "change": "3 -> 4",
+      "test": "tests.test_fix.SearchStartRewriteTest.test_a_group_around_the_one_character_before_a_run_counts_as_that_character"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:212",
-      "change": "return _leading_guard(av[3], flags, sets) -> return None",
+      "where": "hangproof/fix/rules/search_start.py:211",
+      "change": "not av[2] -> av[2]",
       "test": "tests.test_fix.SearchStartRewriteTest.test_a_run_that_starts_the_first_round_of_a_repeat_is_guarded_before_it"
     },
     {
@@ -1133,74 +1237,44 @@
       "test": "tests.test_fix.SearchStartRewriteTest.test_after_a_multiline_caret_the_guard_holds_the_caret_too"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:242",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.SearchStartRewriteTest.test_a_loop_is_guarded_after_each_short_whole_round"
-    },
-    {
-      "where": "hangproof/fix/rules/search_start.py:245",
-      "change": "1 -> 0",
+      "where": "hangproof/fix/rules/search_start.py:243",
+      "change": "not is_single_character(run_body) -> is_single_character(run_body)",
       "test": "tests.test_mutation_fixrules.SearchStartTest.test_a_run_with_only_optional_parts_after_it_is_guarded_by_a_lookbehind"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:246",
-      "change": "or -> and",
-      "test": "tests.test_fix.SearchStartRewriteTest.test_a_loop_is_guarded_after_each_short_whole_round"
+      "where": "hangproof/fix/rules/search_start.py:259",
+      "change": "is -> is not",
+      "test": "tests.test_fix.SearchStartRewriteTest.test_one_character_rounds_join_into_one_class"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:248",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_fixrules.SearchStartTest.test_a_run_with_only_optional_parts_after_it_is_guarded_by_a_lookbehind"
+      "where": "hangproof/fix/tree.py:81",
+      "change": "0 -> 1",
+      "test": "tests.test_fix.CollapseRewriteTest.test_rewrites_that_could_change_groups_are_not_made"
     },
     {
-      "where": "hangproof/fix/rules/search_start.py:253",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.SearchStartRewriteTest.test_a_run_that_starts_the_first_round_of_a_repeat_is_guarded_before_it"
+      "where": "hangproof/fix/tree.py:116",
+      "change": "0 -> 1",
+      "test": "tests.test_fix.CollapseRewriteTest.test_class_at_both_ends_of_a_repeated_body_is_hoisted"
     },
     {
-      "where": "hangproof/fix/tree.py:57",
-      "change": "drop: linear.extend(flatten_groups(av[3]))",
-      "test": "tests.test_fix.FirstDelimiterRewriteTest.test_lazy_scan_stops_at_the_first_delimiter"
-    },
-    {
-      "where": "hangproof/fix/tree.py:167",
-      "change": "2 -> 1",
-      "test": "tests.test_fix.AtomicRewritesTest.test_a_repeat_inside_a_group_is_rewritten_in_place"
-    },
-    {
-      "where": "hangproof/fix/tree.py:169",
-      "change": "1 -> 2",
-      "test": "tests.test_fix.AtomicRewritesTest.test_a_body_that_ends_apart_from_what_follows_is_still_offered"
-    },
-    {
-      "where": "hangproof/fix/verify.py:133",
+      "where": "hangproof/fix/tree.py:116",
       "change": "0 -> -1",
-      "test": "tests.test_mutation_fixrules.VerifierBookkeepingTest.test_a_tally_counts_each_text_the_original_did_not_answer"
+      "test": "tests.test_fix.CollapseRewriteTest.test_class_at_both_ends_of_a_repeated_body_is_hoisted"
     },
     {
-      "where": "hangproof/fix/verify.py:199",
-      "change": "drop: self.work = 0",
+      "where": "hangproof/fix/tree.py:124",
+      "change": "drop: low, high, body = av",
+      "test": "tests.test_fix.CollapseRewriteTest.test_collapse_reaches_into_both_branches_of_a_conditional"
+    },
+    {
+      "where": "hangproof/fix/verify.py:202",
+      "change": "drop: self._groups = re.compile(pattern, flags).groups",
       "test": "tests.test_fix.AgreementCountTest.test_agreed_counts_every_compared_string_once"
     },
     {
-      "where": "hangproof/fix/verify.py:218",
-      "change": "condition exact -> not (...)",
-      "test": "tests.test_fix.AgreementCountTest.test_agreed_counts_every_compared_string_once"
-    },
-    {
-      "where": "hangproof/fix/verify.py:239",
-      "change": "return replace(fix, how=how + _shapes_note(shapes), verified_for... -> return None",
-      "test": "tests.test_mutation_gaps.FixChoiceTest.test_a_nested_repeat_gets_a_verified_exact_fix_end_to_end"
-    },
-    {
-      "where": "hangproof/fix/verify.py:316",
-      "change": "return self._timed_residual(candidate, found, degree, slowest_pu... -> return None",
-      "test": "tests.test_fix.MeasuredGrowthTest.test_past_the_limit_two_shorter_lengths_are_used"
-    },
-    {
-      "where": "hangproof/fix/verify.py:360",
-      "change": "drop: run_batch = partial(self._run, candidate, cpu_limit_s=swe...",
-      "test": "tests.test_fix.SuggestTest.test_a_counterexample_names_the_group_spans"
+      "where": "hangproof/fix/verify.py:236",
+      "change": "drop: shapes = (self._mode,) + tuple((shape for shape in CALL_S...",
+      "test": "tests.test_fix.SuggestTest.test_a_multiline_guard_that_still_hangs_on_mixed_lines_is_a_partial"
     },
     {
       "where": "hangproof/fix/verify.py:420",
@@ -1208,319 +1282,294 @@
       "test": "tests.test_fix.AttackStringTest.test_a_finite_attack_is_fixed_whatever_the_length"
     },
     {
-      "where": "hangproof/fix/verify.py:422",
+      "where": "hangproof/fix/verify.py:556",
+      "change": "condition run.regs is None -> not (...)",
+      "test": "tests.test_fix.SuggestTest.test_a_counterexample_names_the_group_spans"
+    },
+    {
+      "where": "hangproof/fix/writer.py:27",
       "change": "1 -> 0",
-      "test": "tests.test_fix.AttackStringTest.test_a_growing_attack_has_at_least_one_pump"
+      "test": "tests.test_fix.FirstDelimiterRewriteTest.test_lazy_scan_stops_at_the_first_delimiter"
     },
     {
-      "where": "hangproof/fix/verify.py:460",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_fixrules.VerifierBookkeepingTest.test_a_tally_counts_each_text_the_original_did_not_answer"
-    },
-    {
-      "where": "hangproof/fix/verify.py:508",
-      "change": "return (\"finite (one fixed input, set by the pattern's size)\", 0) -> return None",
-      "test": "tests.test_mutation_gaps.FixHelpersTest.test_each_kind_of_pump_has_its_label_and_degree"
-    },
-    {
-      "where": "hangproof/fix/verify.py:537",
-      "change": "condition not missing -> not (...)",
-      "test": "tests.test_mutation_fixrules.ShapesNoteTest.test_a_rewrite_that_holds_for_every_call_says_nothing_more"
-    },
-    {
-      "where": "hangproof/fix/writer.py:49",
-      "change": "1 -> 0",
-      "test": "tests.test_fix.CollapseRewriteTest.test_redundancy_is_collapsed"
-    },
-    {
-      "where": "hangproof/fix/writer.py:69",
-      "change": "is -> is not",
+      "where": "hangproof/fix/writer.py:73",
+      "change": "condition op in REPEATS -> not (...)",
       "test": "tests.test_fix.AbsorbedRepeatTest.test_an_optional_run_inside_a_neighbouring_run_s_class_is_absorbed"
-    },
-    {
-      "where": "hangproof/fix/writer.py:79",
-      "change": "in -> not in",
-      "test": "tests.test_fix.AbsorbingFollowerTest.test_rest_that_needs_a_given_back_character_is_left_alone"
     },
     {
       "where": "hangproof/fix/writer.py:98",
-      "change": "is -> is not",
+      "change": "condition group is None -> not (...)",
       "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
     },
     {
-      "where": "hangproof/fix/writer.py:121",
-      "change": "is not -> is",
-      "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
+      "where": "hangproof/fix/writer.py:128",
+      "change": "condition (low, high) == (0, 1) -> not (...)",
+      "test": "tests.test_fix.AtomicRewritesTest.test_one_candidate_per_repeat_with_choices"
     },
     {
-      "where": "hangproof/fix/writer.py:146",
-      "change": "0 -> 1",
-      "test": "tests.test_fix.AbsorbedRepeatTest.test_an_optional_run_inside_a_neighbouring_run_s_class_is_absorbed"
+      "where": "hangproof/fix/writer.py:128",
+      "change": "== -> !=",
+      "test": "tests.test_fix.AtomicRewritesTest.test_one_candidate_per_repeat_with_choices"
+    },
+    {
+      "where": "hangproof/fix/writer.py:162",
+      "change": "<= -> <",
+      "test": "tests.test_fix.WritePatternTest.test_control_and_non_ascii_characters_are_escaped"
+    },
+    {
+      "where": "hangproof/generate.py:48",
+      "change": "drop: self._alphabet = sample_alphabet(tree)",
+      "test": "tests.test_fix.AgreementCountTest.test_agreed_counts_every_compared_string_once"
     },
     {
       "where": "hangproof/generate.py:92",
-      "change": "condition attempt % 2 == 0 -> not (...)",
+      "change": "== -> !=",
       "test": "tests.test_mutation_gaps.SampleTest.test_the_attack_is_sampled_at_zero_to_seven_pumps"
     },
     {
-      "where": "hangproof/generate.py:95",
-      "change": "drop: continue",
+      "where": "hangproof/generate.py:92",
+      "change": "2 -> 1",
+      "test": "tests.test_fix.GeneratorTest.test_a_pattern_with_few_matching_strings_still_yields_thousands"
+    },
+    {
+      "where": "hangproof/generate.py:94",
+      "change": "condition text is None -> not (...)",
       "test": "tests.test_fix.GeneratorTest.test_impossible_class_gives_no_walk_but_still_near_misses"
     },
     {
-      "where": "hangproof/generate.py:129",
-      "change": "drop: captured[av[0]] = ''.join(out[start:])",
-      "test": "tests.test_fix.GeneratorTest.test_tree_walks_match_the_pattern"
+      "where": "hangproof/generate.py:101",
+      "change": "condition text not in found -> not (...)",
+      "test": "tests.test_fix.GeneratorTest.test_a_pattern_with_few_matching_strings_still_yields_thousands"
     },
     {
-      "where": "hangproof/generate.py:133",
-      "change": "drop: self._walk(av, flags, out, captured)",
-      "test": "tests.test_fix.GeneratorTest.test_tree_walks_match_the_pattern"
-    },
-    {
-      "where": "hangproof/generate.py:184",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_replacing_a_character_keeps_the_length"
-    },
-    {
-      "where": "hangproof/graphs.py:30",
-      "change": "condition nxt not in parents -> not (...)",
-      "test": "tests.test_engine.BoundedRepeatLabelTest.test_the_pump_carries_the_repeat_bound"
-    },
-    {
-      "where": "hangproof/graphs.py:41",
-      "change": "drop: index, low, on_stack, stack, found = ({}, {}, set(), [], [])",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/graphs.py:71",
-      "change": "condition low[node] == index[node] -> not (...)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/nfa.py:163",
-      "change": "or -> and",
-      "test": "tests.test_engine.LookaroundTest.test_exponential_body_of_a_lookahead_is_found"
-    },
-    {
-      "where": "hangproof/nfa.py:168",
-      "change": "drop: path = self.scopes[scope].path",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
-    },
-    {
-      "where": "hangproof/nfa.py:251",
-      "change": "drop: text, spans = syntax.source_spans(parsed.root)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/nfa.py:284",
-      "change": "0 -> 1",
-      "test": "tests.test_engine.FlagsTest.test_ascii_ignorecase_does_not_fold_the_kelvin_sign"
-    },
-    {
-      "where": "hangproof/nfa.py:296",
-      "change": "drop: words.append(tuple(parts))",
-      "test": "tests.test_engine.BoundedRepeatLabelTest.test_the_pump_carries_the_repeat_bound"
-    },
-    {
-      "where": "hangproof/nfa.py:297",
-      "change": "return words -> return None",
-      "test": "tests.test_engine.KeywordListTest.test_a_letter_that_ends_a_word_is_not_shared_with_one_that_does_not"
-    },
-    {
-      "where": "hangproof/nfa.py:312",
-      "change": "in -> not in",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/nfa.py:317",
+      "where": "hangproof/generate.py:132",
       "change": "is -> is not",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+      "test": "tests.test_fix.AgreementCountTest.test_agreed_counts_every_compared_string_once"
     },
     {
-      "where": "hangproof/nfa.py:362",
-      "change": "0 -> 1",
-      "test": "tests.test_engine.BuildingBlockTest.test_the_automaton_remembers_how_far_back_lookbehinds_read"
-    },
-    {
-      "where": "hangproof/nfa.py:393",
-      "change": "drop: sources[loop] = min(2, sources.get(loop, 0) + paths.count)",
-      "test": "tests.test_engine.WhyTest.test_a_word_loop_with_an_optional_space_names_its_loop"
-    },
-    {
-      "where": "hangproof/nfa.py:453",
-      "change": "0 -> -1",
-      "test": "tests.test_engine.BuildingBlockTest.test_a_pump_no_attack_string_reaches_is_kept_as_a_static_finding"
-    },
-    {
-      "where": "hangproof/nfa.py:472",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_a_word_list_inside_an_atomic_group_keeps_its_commitment"
-    },
-    {
-      "where": "hangproof/nfa.py:481",
-      "change": "drop: stack.append((mask, node, True))",
-      "test": "tests.test_engine.AttackShapeAndWorkLimitTest.test_alternation_without_repeat_still_gets_the_full_analysis"
-    },
-    {
-      "where": "hangproof/nfa.py:489",
+      "where": "hangproof/generate.py:135",
       "change": "not in -> in",
-      "test": "tests.test_engine.AttackShapeAndWorkLimitTest.test_alternation_without_repeat_still_gets_the_full_analysis"
+      "test": "tests.test_fix.GeneratorTest.test_tree_walks_match_the_pattern"
     },
     {
-      "where": "hangproof/nfa.py:519",
-      "change": "and -> or",
+      "where": "hangproof/generate.py:187",
+      "change": "not text -> text",
+      "test": "tests.test_fix.GeneratorTest.test_a_pattern_with_few_matching_strings_still_yields_thousands"
+    },
+    {
+      "where": "hangproof/graphs.py:78",
+      "change": "drop: break",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/nfa.py:534",
+      "where": "hangproof/model.py:144",
       "change": "and -> or",
+      "test": "tests.test_cli.TextReportTest.test_a_fix_is_shown_with_its_evidence_or_marked_unverified"
+    },
+    {
+      "where": "hangproof/nfa.py:55",
+      "change": "0 -> -1",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/nfa.py:630",
-      "change": "drop: self.scope_stack.pop()",
-      "test": "tests.test_engine.BuildingBlockTest.test_a_pump_no_attack_string_reaches_is_kept_as_a_static_finding"
+      "where": "hangproof/nfa.py:137",
+      "change": "0 -> 1",
+      "test": "tests.test_prove.ProveTest.test_proves_quadratic_trailing_space_under_search"
     },
     {
-      "where": "hangproof/notation.py:59",
-      "change": "drop: letters = ''.join((_JS_FLAG_LETTERS[flag] for flag in fla...",
+      "where": "hangproof/nfa.py:216",
+      "change": "condition known is not None -> not (...)",
+      "test": "tests.test_engine.BuildingBlockTest.test_a_lookahead_that_needs_unread_text_is_undecided"
+    },
+    {
+      "where": "hangproof/nfa.py:224",
+      "change": "in -> not in",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/nfa.py:330",
+      "change": "return _Fragment({x: p.committed() for x, p in fragment.first.it... -> return None",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/nfa.py:347",
+      "change": "condition coarse -> not (...)",
+      "test": "tests.test_engine.BoundedRepeatTest.test_large_exact_repeat_is_capped_with_a_note"
+    },
+    {
+      "where": "hangproof/nfa.py:389",
+      "change": "== -> !=",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/nfa.py:461",
+      "change": "drop: node = level.setdefault((self._mask(char.charset), char.c...",
+      "test": "tests.test_cli.SourceNotationTest.test_a_doubled_backslash_reading_never_replaces_the_pattern"
+    },
+    {
+      "where": "hangproof/nfa.py:482",
+      "change": "drop: stack.extend(((m, child, False) for (m, _), child in node...",
+      "test": "tests.test_cli.SourceNotationTest.test_a_doubled_backslash_reading_never_replaces_the_pattern"
+    },
+    {
+      "where": "hangproof/nfa.py:494",
+      "change": "condition ends -> not (...)",
+      "test": "tests.test_engine.BoundedRepeatLabelTest.test_the_pump_carries_the_repeat_bound"
+    },
+    {
+      "where": "hangproof/nfa.py:510",
+      "change": "return fragment -> return None",
+      "test": "tests.test_engine.CaseFoldingConditionalAndBudgetTest.test_a_pump_outside_a_conditional_is_still_reported"
+    },
+    {
+      "where": "hangproof/nfa.py:531",
+      "change": "== -> !=",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/nfa.py:535",
+      "change": "or -> and",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/nfa.py:625",
+      "change": "drop: self.scopes.append(Scope(kind, text, self.scopes[self.sco...",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/nfa.py:642",
+      "change": "drop: starts[scan] = FREE",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/nfa.py:644",
+      "change": "drop: final = dict(root.last)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/nfa.py:645",
+      "change": "condition root.empty is not None -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/notation.py:58",
+      "change": "condition not (flags or body.startswith('^') or body.endswith('$')) -> not (...)",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
     },
     {
-      "where": "hangproof/paths.py:64",
-      "change": "return _then(self, other) -> return None",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+      "where": "hangproof/notation.py:82",
+      "change": "not _DOUBLED_ESCAPE.search(pattern) -> _DOUBLED_ESCAPE.search(pattern)",
+      "test": "tests.test_cli.SourceNotationTest.test_a_doubled_backslash_reading_never_replaces_the_pattern"
     },
     {
-      "where": "hangproof/paths.py:79",
-      "change": "2 -> 1",
-      "test": "tests.test_mutation_gaps.FreezeRunEngineSurvivorTest.test_a_gated_empty_parse_still_counts_as_a_second_way"
+      "where": "hangproof/notation.py:100",
+      "change": "drop: separator = '-- ' if meant.startswith('-') else ''",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_pasted_javascript_literal_gets_a_hint_in_the_report"
     },
     {
-      "where": "hangproof/paths.py:94",
-      "change": "1 -> 0",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+      "where": "hangproof/notes.py:23",
+      "change": "drop: self.add(message)",
+      "test": "tests.test_engine.BoundedRepeatTest.test_huge_upper_bound_is_analysed_as_unbounded_with_a_note"
     },
     {
-      "where": "hangproof/paths.py:98",
-      "change": "return Paths(frozenset({(frozenset({gate}), 1)})) -> return None",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/prove.py:172",
-      "change": "drop: self.close()",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_leaving_the_with_block_stops_the_child"
-    },
-    {
-      "where": "hangproof/prove.py:239",
-      "change": "return MatchRun(cpu_limit_s, None, timed_out=True, cpu_seconds=c... -> return None",
-      "test": "tests.test_prove.FixedInputTest.test_a_fixed_attack_is_timed_not_grown"
-    },
-    {
-      "where": "hangproof/prove.py:274",
-      "change": "return _DIED if line is None else line -> return None",
+      "where": "hangproof/prove.py:212",
+      "change": "not in -> in",
       "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/prove.py:313",
-      "change": "return tuple((_frozen(item) for item in value)) -> return None",
-      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
+      "where": "hangproof/prove.py:276",
+      "change": "condition line is None -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/prove.py:351",
-      "change": "0 -> 1",
-      "test": "tests.test_prove.LoadIndependenceTest.test_an_allowance_counts_the_childs_cost_and_not_waiting"
+      "where": "hangproof/prove.py:410",
+      "change": "condition run.crashed or run.error or _starved(run) -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/prove.py:403",
-      "change": "0 -> 1",
-      "test": "tests.test_prove.ProveTest.test_the_whole_proof_stops_at_its_deadline_and_says_so"
-    },
-    {
-      "where": "hangproof/prove.py:409",
-      "change": "condition _starved(run) -> not (...)",
-      "test": "tests.test_mutation_gaps.ProveWithFakeTimesTest.test_a_run_stopped_by_the_wall_clock_backstop_says_so"
-    },
-    {
-      "where": "hangproof/prove.py:416",
-      "change": "drop: runs += _bisect(time_at, runs, budget_s, per_try_timeout_s)",
+      "where": "hangproof/prove.py:509",
+      "change": "drop: low = run.n",
       "test": "tests.test_mutation_gaps.ProveWithFakeTimesTest.test_a_jump_into_the_kill_is_bisected_once_per_length"
     },
     {
-      "where": "hangproof/prove.py:499",
-      "change": "1 -> 0",
+      "where": "hangproof/prove.py:534",
+      "change": "drop: extra: list[Run] = []",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
+    },
+    {
+      "where": "hangproof/prove.py:542",
+      "change": "drop: anchors = sorted(strong | {chosen.n} | ({max(weak)} if we...",
       "test": "tests.test_mutation_gaps.ProveWithFakeTimesTest.test_a_jump_into_the_kill_is_bisected_once_per_length"
     },
     {
-      "where": "hangproof/prove.py:536",
-      "change": ">= -> >",
-      "test": "tests.test_mutation_gaps.ProveWithFakeTimesTest.test_exactly_enough_points_for_the_fit_adds_no_run"
+      "where": "hangproof/prove.py:564",
+      "change": "0 -> -1",
+      "test": "tests.test_mutation_gaps.ProveWithFakeTimesTest.test_a_jump_into_the_kill_is_bisected_once_per_length"
     },
     {
-      "where": "hangproof/prove.py:594",
+      "where": "hangproof/prove.py:600",
       "change": "not pump.pump -> pump.pump",
       "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/prove.py:598",
-      "change": "1 -> 0",
-      "test": "tests.test_prove.ProveTest.test_rejects_arguments_that_could_not_prove_anything"
+      "where": "hangproof/prove.py:626",
+      "change": "condition largest_n >= 1 -> not (...)",
+      "test": "tests.test_prove.ProveTest.test_cap_respected_with_a_multi_character_pump"
     },
     {
-      "where": "hangproof/report.py:36",
-      "change": "4 -> 3",
-      "test": "tests.test_cli.TextReportTest.test_fix_steps_are_a_short_numbered_list_and_json_keeps_every_step"
-    },
-    {
-      "where": "hangproof/report.py:75",
-      "change": "drop: lines += _labelled('pattern', ['P = ' + _display_literal(...",
-      "test": "tests.test_cli.TextReportTest.test_a_huge_pattern_is_cut_for_display"
-    },
-    {
-      "where": "hangproof/report.py:119",
-      "change": "condition round(milliseconds) >= 1000 -> not (...)",
-      "test": "tests.test_cli.DurationTest.test_seconds_milliseconds_and_the_timer_floor"
-    },
-    {
-      "where": "hangproof/report.py:119",
-      "change": ">= -> >",
-      "test": "tests.test_cli.DurationTest.test_seconds_milliseconds_and_the_timer_floor"
-    },
-    {
-      "where": "hangproof/report.py:230",
-      "change": "0 -> -1",
+      "where": "hangproof/prove.py:646",
+      "change": "condition len({chars for chars, _ in points}) < 2 and stopped_at is... -> not (...)",
       "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/report.py:292",
-      "change": "drop: lines += _labelled('rejected', _rejected_rows(result.fix,...",
-      "test": "tests.test_cli.TextReportTest.test_a_fix_is_shown_with_its_evidence_or_marked_unverified"
+      "where": "hangproof/prove.py:653",
+      "change": "condition kind == EXPONENTIAL -> not (...)",
+      "test": "tests.test_prove.FitOnSlowRunsTest.test_a_cubic_is_fitted_on_its_slow_runs"
     },
     {
-      "where": "hangproof/report.py:327",
-      "change": "condition hidden -> not (...)",
-      "test": "tests.test_cli.TextReportTest.test_a_long_curve_is_cut_to_a_tiny_table_with_the_hang_marked"
+      "where": "hangproof/prove.py:691",
+      "change": "2 -> 1",
+      "test": "tests.test_engine.DeterministicVerdictTest.test_the_same_verdict_three_times"
     },
     {
-      "where": "hangproof/report.py:467",
-      "change": "drop: chars = proof.curve[-1][0]",
+      "where": "hangproof/report.py:29",
+      "change": "200 -> 201",
+      "test": "tests.test_mutation_gaps.ReportDisplayTest.test_a_pattern_literal_of_200_characters_is_shown_whole_and_201_are_cut"
+    },
+    {
+      "where": "hangproof/report.py:141",
+      "change": "condition quote[0] not in text -> not (...)",
+      "test": "tests.test_cli.PythonLiteralTest.test_every_literal_evaluates_back_to_the_exact_text"
+    },
+    {
+      "where": "hangproof/report.py:238",
+      "change": "drop: word = _paint(_headline_parts(result)[0], result.verdict,...",
       "test": "tests.test_cli.CommandLineVerdictTest.test_scan_measures_what_it_flags_and_exits_1_on_a_proven_hang"
     },
     {
-      "where": "hangproof/report.py:480",
-      "change": "drop: parts.insert(0, repr(pump.prefix))",
-      "test": "tests.test_cli.TextReportTest.test_the_attack_line_is_python_that_rebuilds_the_slowest_measured_input"
+      "where": "hangproof/report.py:258",
+      "change": "condition result.verdict is Verdict.INVALID -> not (...)",
+      "test": "tests.test_cli.ColourTest.test_colour_wraps_only_the_verdict_word"
     },
     {
-      "where": "hangproof/scan.py:139",
+      "where": "hangproof/report.py:367",
+      "change": "drop: rows = ['drop-in for: ' + ', '.join((SHAPE_WORDS[shape] f...",
+      "test": "tests.test_cli.TextReportTest.test_a_fix_says_exactly_which_calls_it_may_replace_the_original_in"
+    },
+    {
+      "where": "hangproof/report.py:475",
       "change": "1 -> 2",
-      "test": "tests.test_scan.FixtureTreeTest.test_binary_and_broken_files_are_reported_and_the_scan_goes_on"
+      "test": "tests.test_cli.JsonReportTest.test_a_full_result_round_trips_through_json"
     },
     {
-      "where": "hangproof/scan.py:157",
-      "change": "drop: key = os.path.realpath(full_path)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+      "where": "hangproof/report.py:511",
+      "change": "drop: counts[word.lower()] = counts.get(word.lower(), 0) + 1",
+      "test": "tests.test_scan.ScanReportRenderingTest.test_one_line_per_safe_site_and_evidence_under_risky_ones"
+    },
+    {
+      "where": "hangproof/report.py:511",
+      "change": "1 -> 0",
+      "test": "tests.test_scan.ScanReportRenderingTest.test_one_line_per_safe_site_and_evidence_under_risky_ones"
     },
     {
       "where": "hangproof/scan.py:171",
@@ -1528,54 +1577,49 @@
       "test": "tests.test_diff.PlanTest.test_a_findall_site_is_rewritten_once_the_fix_is_checked_for_finditer"
     },
     {
-      "where": "hangproof/scan.py:250",
-      "change": "return (None, Skipped(shown, 0, f'cannot parse: {error or type(e... -> return None",
-      "test": "tests.test_mutation_gaps.ScanSkipTest.test_a_file_that_is_not_python_is_skipped_whole_with_the_line_of_its_error"
-    },
-    {
-      "where": "hangproof/scan.py:271",
-      "change": "drop: self.skipped: list[Skipped] = []",
+      "where": "hangproof/scan.py:207",
+      "change": "drop: name = os.path.basename(path)",
       "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
     },
     {
-      "where": "hangproof/scan.py:285",
+      "where": "hangproof/scan.py:246",
+      "change": "0 -> -1",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_reports_hangs_and_unreadable_files_without_crashing"
+    },
+    {
+      "where": "hangproof/scan.py:372",
+      "change": "return self.flag_names.get(node.id) -> return None",
+      "test": "tests.test_scan.FixtureTreeTest.test_direct_calls_in_every_literal_form"
+    },
+    {
+      "where": "hangproof/scan.py:387",
+      "change": "return ((PATTERN_METHODS[parent.attr].mode,), (use,), '') -> return None",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/scan.py:401",
+      "change": "drop: modes = tuple((mode for mode in MODES if mode in used_mod...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/scan.py:411",
+      "change": "return (modes, uses, note) -> return None",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/scan.py:428",
       "change": "and -> or",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+      "test": "tests.test_diff.PlanTest.test_a_findall_site_is_rewritten_once_the_fix_is_checked_for_finditer"
     },
     {
-      "where": "hangproof/scan.py:293",
-      "change": "drop: written = ast.unparse(call.func)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+      "where": "hangproof/scan.py:473",
+      "change": "return (f'.{method} with pos', f'{shape}_from') -> return None",
+      "test": "tests.test_diff.PlanTest.test_a_findall_site_is_rewritten_once_the_fix_is_checked_for_finditer"
     },
     {
-      "where": "hangproof/scan.py:300",
-      "change": "drop: node = value",
-      "test": "tests.test_diff.PlanTest.test_what_cannot_be_rewritten_exactly_is_left_alone_with_a_reason"
-    },
-    {
-      "where": "hangproof/scan.py:330",
-      "change": "0 -> 1",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
-    },
-    {
-      "where": "hangproof/scan.py:348",
-      "change": "return not isinstance(home, ast.ClassDef) -> return None",
-      "test": "tests.test_diff.PlanTest.test_what_cannot_be_rewritten_exactly_is_left_alone_with_a_reason"
-    },
-    {
-      "where": "hangproof/scan.py:356",
-      "change": "is -> is not",
-      "test": "tests.test_scan.FixtureTreeTest.test_calls_that_cannot_be_analysed_are_skipped_never_dropped"
-    },
-    {
-      "where": "hangproof/scan.py:455",
-      "change": "drop: escapes = True",
-      "test": "tests.test_scan.FixtureTreeTest.test_a_pattern_whose_use_is_not_traced_is_checked_in_every_mode"
-    },
-    {
-      "where": "hangproof/scan.py:491",
-      "change": "drop: functions: dict[str, str] = {}",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+      "where": "hangproof/scan.py:498",
+      "change": "drop: _bind_from_import(alias, functions, flags)",
+      "test": "tests.test_scan.FixtureTreeTest.test_direct_calls_in_every_literal_form"
     },
     {
       "where": "hangproof/scan.py:504",
@@ -1583,219 +1627,209 @@
       "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_a_star_import_binds_every_re_function"
     },
     {
-      "where": "hangproof/sre_shape.py:33",
-      "change": "4 -> 3",
-      "test": "unittest.loader._FailedTest.test_bench"
+      "where": "hangproof/sre_tree.py:68",
+      "change": "condition op is C.GROUPREF_EXISTS -> not (...)",
+      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
     },
     {
-      "where": "hangproof/sre_shape.py:70",
-      "change": "drop: problems.append('re._casefix._EXTRA_CASES is not a dict')",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_a_casefix_table_that_is_not_a_dict_is_named"
+      "where": "hangproof/sre_tree.py:81",
+      "change": "2 -> 1",
+      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
     },
     {
-      "where": "hangproof/sweep.py:146",
-      "change": "0 -> 1",
-      "test": "tests.test_mutation_gaps.SweepReadingTest.test_steepness_reads_the_last_doubling"
+      "where": "hangproof/sre_tree.py:89",
+      "change": "2 -> 3",
+      "test": "tests.test_fix.CollapseRewriteTest.test_collapse_reaches_into_both_branches_of_a_conditional"
     },
     {
-      "where": "hangproof/sweep.py:224",
-      "change": "drop: longer, later = points[-1]",
+      "where": "hangproof/sre_tree.py:102",
+      "change": "0 -> -1",
+      "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
+    },
+    {
+      "where": "hangproof/sre_tree.py:102",
+      "change": "1 -> 0",
+      "test": "tests.test_fix.AlternationRewriteTest.test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped"
+    },
+    {
+      "where": "hangproof/sre_tree.py:103",
+      "change": "in -> not in",
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
+    },
+    {
+      "where": "hangproof/sre_tree.py:109",
+      "change": "condition op in (C.ASSERT, C.ASSERT_NOT) -> not (...)",
+      "test": "tests.test_fix.AbsorbedRepeatTest.test_a_run_that_must_take_something_or_a_group_is_left"
+    },
+    {
+      "where": "hangproof/sweep.py:256",
+      "change": "drop: shorter, earlier = halves[-1]",
       "test": "tests.test_sweep.ProofGrowthTest.test_close_bisection_runs_are_not_read_as_growth"
     },
     {
-      "where": "hangproof/sweep.py:227",
-      "change": "not halves -> halves",
-      "test": "tests.test_sweep.ProofGrowthTest.test_x3_over_the_last_doubling_is_superlinear"
-    },
-    {
-      "where": "hangproof/sweep.py:245",
+      "where": "hangproof/sweep.py:272",
       "change": "condition not in_time() -> not (...)",
       "test": "tests.test_sweep.CheckWorstSweepsTest.test_a_linear_pattern_stays_safe_within_the_shared_budget"
     },
     {
       "where": "hangproof/sweep.py:282",
-      "change": "return replace(screened, curve=screened.curve + curve, heavy=heavy) -> return None",
+      "change": "drop: suspects = sorted((s for s in screened if s.heavy or s.su...",
       "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
     },
     {
-      "where": "hangproof/sweep.py:291",
-      "change": "drop: representatives = _one_per_class(sample_alphabet(tree), n...",
-      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
+      "where": "hangproof/sweep.py:299",
+      "change": "drop: extended[index] = _extended(screened[index], run_batch, l...",
+      "test": "tests.test_sweep.StagingTest.test_past_50k_only_when_the_curve_projects_past_half_the_budget"
     },
     {
-      "where": "hangproof/sweep.py:293",
-      "change": "drop: words = [ch for ch in representatives if ch.isalnum() or ...",
-      "test": "tests.test_engine.NeverSafeUnlessAnalysedTest.test_the_command_line_exits_3_for_a_backreference_after_a_nested_loop"
+      "where": "hangproof/sweep.py:381",
+      "change": "drop: yield (op, tuple(av) if op is C.IN else av, flags)",
+      "test": "tests.test_sweep.AttackShapesTest.test_a_lead_a_match_can_start_with_comes_before_a_run_of_pairs"
     },
     {
-      "where": "hangproof/sweep.py:358",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_gaps.SweepReadingTest.test_heavy_at_exactly_the_exponential_length_reads_as_exponential"
+      "where": "hangproof/syntax.py:101",
+      "change": "drop: lowered = _sre.unicode_tolower(ord(ch))",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
     },
     {
-      "where": "hangproof/syntax.py:64",
-      "change": "200 -> 201",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_groups_nested_one_past_the_limit_are_refused_and_at_it_accepted"
+      "where": "hangproof/syntax.py:149",
+      "change": "condition item[2] - item[1] <= _WALKED_RANGE -> not (...)",
+      "test": "tests.test_mutation_gaps.AsciiDigitTest.test_every_member_of_a_short_range_brings_its_case_variants"
     },
     {
-      "where": "hangproof/syntax.py:147",
-      "change": "0 -> 1",
-      "test": "tests.test_engine.BuildingBlockTest.test_cycles_that_part_and_meet_again_are_exponential"
-    },
-    {
-      "where": "hangproof/syntax.py:148",
+      "where": "hangproof/syntax.py:149",
       "change": "2 -> 3",
       "test": "tests.test_engine.BuildingBlockTest.test_cycles_that_part_and_meet_again_are_exponential"
     },
     {
-      "where": "hangproof/syntax.py:161",
-      "change": "== -> !=",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_only_class_categories_are_categories"
-    },
-    {
-      "where": "hangproof/syntax.py:170",
-      "change": "condition charset.ignorecase -> not (...)",
-      "test": "tests.test_engine.CaseFoldingConditionalAndBudgetTest.test_dotted_capital_i_folds_to_i_as_in_sre"
-    },
-    {
-      "where": "hangproof/syntax.py:266",
-      "change": "drop: _require_compilable(pattern, flags)",
-      "test": "tests.test_engine.InvalidPatternTest.test_bytes_pattern_is_invalid"
-    },
-    {
-      "where": "hangproof/syntax.py:291",
-      "change": "condition op is sre.SUBPATTERN -> not (...)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
-    },
-    {
-      "where": "hangproof/syntax.py:293",
-      "change": "condition op is sre.BRANCH -> not (...)",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
-    },
-    {
-      "where": "hangproof/syntax.py:300",
-      "change": "return [av[1]] -> return None",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_lookahead_that_reads_the_run_costs_a_degree_under_search"
-    },
-    {
-      "where": "hangproof/syntax.py:302",
-      "change": "1 -> 2",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_nesting_inside_a_conditionals_yes_branch_counts"
-    },
-    {
-      "where": "hangproof/syntax.py:339",
-      "change": "0 -> -1",
-      "test": "tests.test_engine.FixedBackreferenceTest.test_a_group_that_may_not_take_part_is_not_spelled_out"
-    },
-    {
-      "where": "hangproof/syntax.py:358",
-      "change": "return Alt(tuple((self.sequence(option, flags) for option in av[... -> return None",
-      "test": "tests.test_engine.AttackShapeAndWorkLimitTest.test_alternation_without_repeat_still_gets_the_full_analysis"
-    },
-    {
-      "where": "hangproof/syntax.py:360",
-      "change": "drop: index, add_flags, del_flags, body = av",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
-    },
-    {
-      "where": "hangproof/syntax.py:363",
-      "change": "condition index is not None and fixed and (not self.optional_depth) -> not (...)",
-      "test": "tests.test_engine.FixedBackreferenceTest.test_a_group_that_may_not_take_part_is_not_spelled_out"
-    },
-    {
-      "where": "hangproof/syntax.py:363",
-      "change": "is not -> is",
-      "test": "tests.test_engine.FixedBackreferenceTest.test_the_prefix_repeats_the_groups_text"
-    },
-    {
-      "where": "hangproof/syntax.py:364",
-      "change": "drop: self.fixed_groups[index] = fixed",
-      "test": "tests.test_engine.FixedBackreferenceTest.test_the_prefix_repeats_the_groups_text"
-    },
-    {
-      "where": "hangproof/syntax.py:368",
-      "change": "in -> not in",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
-    },
-    {
-      "where": "hangproof/syntax.py:381",
-      "change": "drop: text = ''.join((char.charset.text for char in self.fixed_...",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
-    },
-    {
-      "where": "hangproof/syntax.py:444",
-      "change": "condition at is sre.AT_END_STRING -> not (...)",
-      "test": "tests.test_engine.AssertionTest.test_word_boundary_at_the_end_lets_search_succeed_at_once"
-    },
-    {
-      "where": "hangproof/syntax.py:454",
-      "change": "== -> !=",
-      "test": "tests.test_engine.BuildingBlockTest.test_lookaheads_and_lookbehinds_keep_their_direction_and_width"
-    },
-    {
-      "where": "hangproof/syntax.py:454",
+      "where": "hangproof/syntax.py:174",
       "change": "1 -> 0",
-      "test": "tests.test_engine.BuildingBlockTest.test_lookaheads_and_lookbehinds_keep_their_direction_and_width"
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/syntax.py:483",
-      "change": "== -> !=",
-      "test": "tests.test_engine.AssertionTest.test_word_boundary_at_the_end_lets_search_succeed_at_once"
+      "where": "hangproof/syntax.py:178",
+      "change": "drop: parts.append(re.escape(chr(item[1])))",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/syntax.py:285",
+      "change": "drop: stack.extend(((child, depth + 1) for child in _subpattern...",
+      "test": "tests.test_engine.NestingTest.test_three_hundred_nested_groups_are_unsupported_not_a_crash"
+    },
+    {
+      "where": "hangproof/syntax.py:294",
+      "change": "1 -> 0",
+      "test": "tests.test_cli.SourceNotationTest.test_a_doubled_backslash_reading_never_replaces_the_pattern"
+    },
+    {
+      "where": "hangproof/syntax.py:297",
+      "change": "is -> is not",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
+    },
+    {
+      "where": "hangproof/syntax.py:354",
+      "change": "condition op in (sre.LITERAL, sre.NOT_LITERAL, sre.ANY, sre.IN) -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
+    },
+    {
+      "where": "hangproof/syntax.py:355",
+      "change": "return Char(self.charset(op, av, flags)) -> return None",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/syntax.py:393",
+      "change": "return Assertion(UNKNOWN, str(op)) -> return None",
+      "test": "tests.test_engine.BuildingBlockTest.test_a_construct_the_converter_does_not_know_is_reported_unsupported"
+    },
+    {
+      "where": "hangproof/syntax.py:398",
+      "change": "condition op is sre.LITERAL -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_backreference_is_unsupported_not_safe"
+    },
+    {
+      "where": "hangproof/syntax.py:409",
+      "change": "drop: items, texts, negated = ([], [], False)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
+    },
+    {
+      "where": "hangproof/syntax.py:442",
+      "change": "is -> is not",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
+    },
+    {
+      "where": "hangproof/syntax.py:488",
+      "change": "and -> or",
+      "test": "tests.test_engine.BuildingBlockTest.test_dollar_holds_at_the_end_and_before_a_final_newline_only"
+    },
+    {
+      "where": "hangproof/syntax.py:493",
+      "change": "condition gate in (BOUNDARY, NON_BOUNDARY) -> not (...)",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
     },
     {
       "where": "hangproof/syntax.py:494",
-      "change": "1 -> 2",
-      "test": "tests.test_engine.WhyWordingTest.test_the_loop_named_is_the_one_the_run_goes_round"
+      "change": "drop: before = index > 0 and is_word_char(subject[index - 1], a...",
+      "test": "tests.test_engine.AnchorInLookaroundTest.test_each_is_quadratic_with_an_attack_that_fails"
     },
     {
-      "where": "hangproof/syntax.py:540",
-      "change": "return out -> return None",
+      "where": "hangproof/syntax.py:519",
+      "change": "0 -> -1",
+      "test": "tests.test_engine.WhyTest.test_nested_plus_reads_the_pump_in_one_round_or_as_a_new_round"
+    },
+    {
+      "where": "hangproof/syntax.py:528",
+      "change": "return text -> return None",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/syntax.py:551",
-      "change": "condition node.index is None -> not (...)",
+      "where": "hangproof/syntax.py:535",
+      "change": "condition index -> not (...)",
       "test": "tests.test_engine.InternalsTest.test_a_conditional_is_written_back_with_and_without_its_no_branch"
     },
     {
-      "where": "hangproof/syntax.py:575",
-      "change": "1 -> 2",
-      "test": "tests.test_engine.BranchPriorityAndReachTest.test_a_loop_behind_an_unreachable_one_still_starts_a_chain"
-    },
-    {
-      "where": "hangproof/views.py:131",
-      "change": "is -> is not",
-      "test": "tests.test_engine.WorkUnitsTest.test_tiny_analyses_spend_exactly_the_pinned_work"
-    },
-    {
-      "where": "hangproof/views.py:163",
-      "change": "== -> !=",
+      "where": "hangproof/views.py:75",
+      "change": "drop: self.universe = self.own.union(*(nfa.universe(s) for s in...",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/views.py:169",
-      "change": "drop: narrowed = mask & edge.mask",
+      "where": "hangproof/views.py:78",
+      "change": "drop: self.edges = {x: self._edges_from(x) for x in self.universe}",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/views.py:190",
-      "change": "return any((state[i] == state[j] and picks[i] is picks[j] and (p... -> return None",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
-    },
-    {
-      "where": "hangproof/views.py:220",
-      "change": "1 -> 0",
-      "test": "tests.test_engine.MultilineEndTest.test_a_newline_spelling_that_fails_keeps_the_scan_in_the_chain"
-    },
-    {
-      "where": "hangproof/views.py:236",
+      "where": "hangproof/views.py:88",
       "change": "and -> or",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/why.py:61",
+      "where": "hangproof/views.py:104",
+      "change": "condition not seen -> not (...)",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/views.py:121",
+      "change": "drop: looked_at: list[int] = []",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/views.py:152",
       "change": "0 -> -1",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/views.py:164",
+      "change": "drop: yield Step(mask, tuple((edge.target for edge in picks)), ...",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
+    },
+    {
+      "where": "hangproof/why.py:61",
+      "change": "condition here.loops -> not (...)",
       "test": "tests.test_engine.WhyTest.test_a_word_loop_with_an_optional_space_names_its_loop"
+    },
+    {
+      "where": "hangproof/why.py:66",
+      "change": "2 -> 1",
+      "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
       "where": "hangproof/why.py:67",
@@ -1803,69 +1837,49 @@
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/why.py:68",
-      "change": "condition ways < MAX_COUNTED_READINGS -> not (...)",
-      "test": "tests.test_engine.WhyWordingTest.test_the_number_of_ways_is_a_lower_bound_counted_from_the_readings"
-    },
-    {
-      "where": "hangproof/why.py:81",
-      "change": "drop: scan = True",
-      "test": "tests.test_engine.WhyTest.test_trailing_spaces_under_search_are_read_from_every_start"
-    },
-    {
-      "where": "hangproof/why.py:101",
-      "change": "and -> or",
+      "where": "hangproof/why.py:105",
+      "change": "1 -> 2",
       "test": "tests.test_engine.WhyWordingTest.test_the_loop_named_is_the_one_the_run_goes_round"
     },
     {
+      "where": "hangproof/why.py:109",
+      "change": "drop: lead = f're.search tries every start in a run of {run} * ...",
+      "test": "tests.test_engine.ExponentialTest.test_cloudflare_waf_regex_of_2019_is_flagged"
+    },
+    {
       "where": "hangproof/why.py:133",
-      "change": "8 -> 7",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_inline_flags_are_named_and_no_others"
+      "change": "2 -> 1",
+      "test": "tests.test_engine.WhyWordingAgainTest.test_flags_given_apart_are_named"
     },
     {
-      "where": "hangproof/why.py:159",
-      "change": "== -> !=",
-      "test": "tests.test_cli.CommandLineVerdictTest.test_scan_json_lists_sites_and_skips"
-    },
-    {
-      "where": "hangproof/why.py:160",
-      "change": "== -> !=",
-      "test": "tests.test_engine.WhyTest.test_three_stars_each_take_the_run"
-    },
-    {
-      "where": "hangproof/why.py:166",
-      "change": "not in -> in",
-      "test": "tests.test_engine.WhyTest.test_three_stars_each_take_the_run"
-    },
-    {
-      "where": "hangproof/why.py:188",
-      "change": "condition rounds[0] != rounds[1] -> not (...)",
-      "test": "tests.test_engine.WhyTest.test_nested_plus_reads_the_pump_in_one_round_or_as_a_new_round"
-    },
-    {
-      "where": "hangproof/why.py:189",
-      "change": "1 -> 2",
+      "where": "hangproof/why.py:152",
+      "change": "drop: stack = [(start, [])]",
       "test": "tests.test_cli.CommandLineVerdictTest.test_a_nested_quantifier_can_hang_statically"
     },
     {
-      "where": "hangproof/why.py:192",
+      "where": "hangproof/why.py:168",
+      "change": "or -> and",
+      "test": "tests.test_engine.WhyTest.test_a_word_loop_with_an_optional_space_names_its_loop"
+    },
+    {
+      "where": "hangproof/why.py:188",
       "change": "0 -> 1",
-      "test": "tests.test_engine.WhyWordingTest.test_a_position_with_no_single_place_is_spelled_from_the_pump"
+      "test": "tests.test_engine.WhyTest.test_nested_plus_reads_the_pump_in_one_round_or_as_a_new_round"
     },
     {
-      "where": "hangproof/why.py:195",
-      "change": "1 -> 0",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_two_round_splits_are_both_shown"
+      "where": "hangproof/why.py:211",
+      "change": "drop: span = nfa.positions[position].span",
+      "test": "tests.test_engine.LookaheadAndCycleChoiceTest.test_a_cycle_whose_word_the_assertions_block_does_not_hide_another"
     },
     {
-      "where": "hangproof/why.py:199",
-      "change": "2 -> 1",
-      "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_two_parses_of_one_edge_differ_in_what_reads_nothing"
-    },
-    {
-      "where": "hangproof/why.py:213",
-      "change": "0 -> -1",
+      "where": "hangproof/why.py:214",
+      "change": "return read + (', starting a new round' if source else '') -> return None",
       "test": "tests.test_mutation_gaps.FreezeRunSurvivorTest.test_two_alternatives_starting_a_round_are_told_apart_by_column"
+    },
+    {
+      "where": "hangproof/why.py:238",
+      "change": "condition count == 1 -> not (...)",
+      "test": "tests.test_engine.WhyTest.test_nested_plus_reads_the_pump_in_one_round_or_as_a_new_round"
     }
   ]
 }

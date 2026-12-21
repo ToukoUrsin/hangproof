@@ -14,7 +14,7 @@ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
 Real output (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
 
 ```
-HANGS: re.fullmatch took 1.20 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
+HANGS: re.fullmatch took 1.21 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
 pattern  P = r'^(\w+\s?)*$'
 attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
 where    (\w+\s?)*
@@ -23,13 +23,13 @@ curve        chars        time
                ...  (15 shorter inputs not shown)
                 18        9 ms
                 19       18 ms
-                20       38 ms
-                21       73 ms
-                22      143 ms
-                23      345 ms
-                24      606 ms
-                25      1.20 s  <- hang
-growth   x2.0 per +1 chars
+                20       37 ms
+                21       70 ms
+                22      149 ms
+                23      321 ms
+                24      683 ms
+                25      1.21 s  <- hang
+growth   x2.1 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
          1. atomic group: (\w+\s?)* -> (?>(\w+\s?))*
          evidence: the attack now runs in < 0.01 ms; every step proven by a rule; same results on 5,000 test strings
@@ -37,7 +37,7 @@ fix      P = r'^(?>(\w+\s?))*$'
          residual worst case: safe
 ```
 
-- **It proves what it claims.** On 191 regexes from published ReDoS advisories it proved a hang with a measured run on 183 (recheck's attacks, replayed in Python, on 171), and all 267 times it printed HANGS in the bench, an independent re-measurement confirmed the hang.
+- **It proves what it claims.** On 191 regexes from published ReDoS advisories it proved a hang with a measured run on 184 (recheck's attacks, replayed in Python, on 170), and all 268 times it printed HANGS in the bench, an independent re-measurement confirmed the hang.
 - **It finds them in real code.** On 31 old PyPI releases that shipped a published ReDoS regex, `scan` found the advisory regex at its exact file and line in 24 and proved all 24 hangs.
 - **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 7 of the 17 (4 of them among those 14), and none of the 7 changed a single result on strings it had never seen.
 
@@ -50,7 +50,7 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 1. **It analyses what CPython runs.** It parses with `re._parser`, the parser `re.compile` itself uses, so CPython's own rewrites are what gets analysed: `(a|a)*` becomes `a(?:|)` inside its loop (anchored, it hangs Python in seconds), `(\d|\w)+` becomes one class and is linear in Python, the opposite of what a JavaScript-minded tool concludes.
 2. **It builds the attack.** On a position automaton it looks for the two structures that make a backtracking engine blow up (Weideman et al., 2016): two loops on the same word (exponential) and a chain of k loops that trade characters (polynomial, degree k). It turns each into a prefix, a pump and a suffix that makes the match fail. The call mode (`search`, `match`, `fullmatch`) changes the answer, so every verdict names it.
 3. **It measures before it claims.** The attack runs against the real `re` in a separate process, growing until one run takes over 1 s of CPU time; it never prints HANGS without that run. A SAFE verdict must also survive a measured sweep of generic attacks.
-4. **It tests its fix.** It tries rewrites that keep the meaning by construction first and atomic groups last, and keeps one only if the attack now runs in under 10 ms, old and new agree on thousands of generated strings, and the prover finds no hang left up to 100,000 characters. A rewrite that still hangs is shown as a partial, never as the fix. On the development set it found a fix for 74 of the 183 advisory regexes it proved hang.
+4. **It tests its fix.** It tries rewrites that keep the meaning by construction first and atomic groups last, and keeps one only if the attack now runs in under 10 ms, old and new agree on thousands of generated strings, and the prover finds no hang left up to 100,000 characters. A rewrite that still hangs is shown as a partial, never as the fix. On the development set it found a fix for 74 of the 184 advisory regexes it proved hang.
 5. **It scans codebases.** `scan PATH` reads every literal regex passed to `re` with `ast` (it never imports your code), works out how each one is called, and measures the ones it flags; `--diff` turns verified fixes into a patch.
 
 Every step in detail, with the reasons behind it: [docs/DESIGN.md](docs/DESIGN.md). One analysis traced through every function: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).

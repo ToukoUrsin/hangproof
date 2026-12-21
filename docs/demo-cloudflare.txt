@@ -1,5 +1,5 @@
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.45 s on a 513-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
+HANGS: re.search took 3.66 s on a 513-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
 attack   re.search(P, '"' * 512 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
@@ -8,12 +8,12 @@ curve        chars        time
                ...  (3 shorter inputs not shown)
                  9   < 0.01 ms
                 17   < 0.01 ms
-                33     0.08 ms
+                33   < 0.01 ms
                 65   < 0.01 ms
-               129       18 ms
-               257      250 ms
-               363      967 ms
-               513      3.45 s  <- hang
+               129       17 ms
+               257      257 ms
+               363      948 ms
+               513      3.66 s  <- hang
 growth   ~n^3.8
 partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack above, but it is not a fix
          not a fix, do not copy: r'''(?<!["'\]\}\\\d`\-\+])(?:["'\]\}\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\-\+])++\)*+;?+((?:[\s\-\~!]|\{\}|\|\||\+)*+.*=.*+)'''
