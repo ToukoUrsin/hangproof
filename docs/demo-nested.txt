@@ -1,18 +1,18 @@
-HANGS: re.fullmatch took 1.19 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
+HANGS: re.fullmatch took 1.16 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
 pattern  P = r'^(\w+\s?)*$'
 attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
 where    (\w+\s?)*
 why      'a' can be read at least 2 ways by (\w+\s?)*: inside one round or as a new round; each extra 'a' multiplies the ways by at least 2
 curve        chars        time
                ...  (15 shorter inputs not shown)
-                18        8 ms
-                19       17 ms
-                20       35 ms
-                21       70 ms
-                22      144 ms
-                23      298 ms
-                24      587 ms
-                25      1.19 s  <- hang
+                18        9 ms
+                19       32 ms
+                20       32 ms
+                21      132 ms
+                22      143 ms
+                23      297 ms
+                24      577 ms
+                25      1.16 s  <- hang
 growth   x2.0 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
          1. atomic group: (\w+\s?)* -> (?>(\w+\s?))*

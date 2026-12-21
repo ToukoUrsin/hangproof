@@ -88,7 +88,7 @@
     "curve": [
      [
       2,
-      4.8900000000004495e-06
+      5.06700000000096e-06
      ],
      [
       3,
@@ -116,25 +116,25 @@
      ],
      [
       129,
-      0.016347247
+      0.016407875000000002
      ],
      [
       257,
-      0.27021311400000003
+      0.258457003
      ],
      [
       363,
-      0.9639919680000002
+      0.9152486189999998
      ],
      [
       513,
-      3.511245854
+      3.628196201
      ]
     ],
     "proven": true,
-    "growth": "~n^3.7",
+    "growth": "~n^3.8",
     "stopped": false,
-    "spent_s": 4.764233203000001
+    "spent_s": 4.821000716
    },
    "fix": null,
    "unsupported": [],
@@ -143,11 +143,11 @@
    "candidate": {
     "pattern": "(?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++\\)*+;?+((?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+.*=.*+)",
     "how": "single-character alternatives: \"|'|\\]|\\}|\\\\|\\d -> [\"'\\]\\}\\\\\\d] (each consumes the same one character, so one class tries it once); single-character alternatives: `|\\-|\\+ -> [`\\-\\+] (each consumes the same one character, so one class tries it once); single-character alternatives: \\s|\\-|\\~|! -> [\\s\\-\\~!] (each consumes the same one character, so one class tries it once); adjacent repeats: .*.* -> .* (two repeats of one class match what one repeat of both counts does); search start: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++ (what follows still matches from the end of the full run); possessive: \\)* -> \\)*+ (what follows still matches from the end of the full run); possessive: ;? -> ;?+ (what follows still matches from the end of the full run); possessive: (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)* -> (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+ (what follows still matches from the end of the full run); possessive: .* -> .*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
-    "attack_seconds_after": 2.7299999999924607e-06,
+    "attack_seconds_after": 0.0,
     "agreed": 5982,
     "disagreed": 0,
     "counterexample": null,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars)",
     "verified_for": [
      "search",
      "match",
@@ -289,7 +289,7 @@
     "curve": [
      [
       3,
-      6.804999999998618e-06
+      6.9719999999974525e-06
      ],
      [
       4,
@@ -325,38 +325,38 @@
      ],
      [
       514,
-      0.0
+      0.00027950800000000123
      ],
      [
       1026,
-      0.004628260000000002
+      0.0030250480000000024
      ],
      [
       2050,
-      0.015017073999999998
+      0.014766349000000002
      ],
      [
       4098,
-      0.08250943500000002
+      0.06243010400000001
      ],
      [
       8194,
-      0.258787167
+      0.27749123099999995
      ],
      [
       16386,
-      1.0687242639999999
+      1.0317672729999998
      ]
     ],
     "proven": true,
-    "growth": "~n^1.8",
+    "growth": "~n^2.0",
     "stopped": false,
-    "spent_s": 1.4325000159999997
+    "spent_s": 1.3925368219999998
    },
    "fix": {
     "pattern": "^[\\s\\u200c]+|(?<![\\s\\u200c])[\\s\\u200c]+$",
     "how": "search start: [\\s\\u200c]+ -> (?<![\\s\\u200c])[\\s\\u200c]+ (a match that starts just after a whole round of the loop also starts one round earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
-    "attack_seconds_after": 5.7830000000022586e-06,
+    "attack_seconds_after": 6.34499999999788e-06,
     "agreed": 5000,
     "disagreed": 0,
     "counterexample": null,
@@ -457,7 +457,7 @@
     "curve": [
      [
       3,
-      5.9110000000008045e-06
+      4.970999999999448e-06
      ],
      [
       4,
@@ -485,7 +485,7 @@
      ],
      [
       10,
-      1.3579999999999148e-06
+      0.0
      ],
      [
       11,
@@ -497,7 +497,7 @@
      ],
      [
       13,
-      0.0
+      4.6063000000002435e-05
      ],
      [
       14,
@@ -509,54 +509,54 @@
      ],
      [
       16,
-      0.0008181280000000013
+      0.0016246060000000007
      ],
      [
       17,
-      0.0023141719999999998
+      0.0032403080000000008
      ],
      [
       18,
-      0.005554490000000002
+      0.006470918000000003
      ],
      [
       19,
-      0.016134011000000004
+      0.017244772999999998
      ],
      [
       20,
-      0.033823152
+      0.034070712999999996
      ],
      [
       21,
-      0.072411702
+      0.06958828
      ],
      [
       22,
-      0.14607330000000002
+      0.149039212
      ],
      [
       23,
-      0.353818439
+      0.2941371119999999
      ],
      [
       24,
-      0.576542657
+      0.621427078
      ],
      [
       25,
-      1.155322998
+      1.171839153
      ]
     ],
     "proven": true,
-    "growth": "x2.1 per +1 chars",
+    "growth": "x2.0 per +1 chars",
     "stopped": false,
-    "spent_s": 2.366507293
+    "spent_s": 2.372337216000001
    },
    "fix": {
     "pattern": "^(?>(\\w+\\s?))*$",
     "how": "atomic group: (\\w+\\s?)* -> (?>(\\w+\\s?))* (a round can only end inside its runs, where neither another round nor what follows can start)",
-    "attack_seconds_after": 4.590000000002231e-06,
+    "attack_seconds_after": 6.712000000002466e-06,
     "agreed": 5000,
     "disagreed": 0,
     "counterexample": null,
@@ -664,7 +664,7 @@
     "curve": [
      [
       5,
-      5.992999999999277e-06
+      6.8579999999984764e-06
      ],
      [
       7,
@@ -680,7 +680,7 @@
      ],
      [
       13,
-      0.0
+      2.198000000001865e-06
      ],
      [
       15,
@@ -712,58 +712,58 @@
      ],
      [
       29,
-      0.0010982790000000006
-     ],
-     [
-      31,
       0.0
      ],
      [
+      31,
+      0.00032986999999999947
+     ],
+     [
       33,
-      0.0010946730000000009
+      0.0016589200000000012
      ],
      [
       35,
-      0.008205827999999998
+      0.008374796999999996
      ],
      [
       37,
-      0.018812971999999997
+      0.017697385000000003
      ],
      [
       39,
-      0.035480479999999995
+      0.034043159
      ],
      [
       41,
-      0.074871283
+      0.0724408
      ],
      [
       43,
-      0.14220720200000003
+      0.146172637
      ],
      [
       45,
-      0.29235573200000003
+      0.291134549
      ],
      [
       47,
-      0.612575785
+      0.586031252
      ],
      [
       49,
-      1.1818185170000002
+      1.226552489
      ]
     ],
     "proven": true,
-    "growth": "x2.1 per +2 chars",
+    "growth": "x2.0 per +2 chars",
     "stopped": false,
-    "spent_s": 2.3723471280000004
+    "spent_s": 2.388405676
    },
    "fix": {
     "pattern": "(?i)^(?:\\u212ab)+$",
     "how": "covered alternative: kb -> (dropped) (\\u212ab in later rounds match the same text first)",
-    "attack_seconds_after": 6.892999999997401e-06,
+    "attack_seconds_after": 6.624999999999687e-06,
     "agreed": 5836,
     "disagreed": 0,
     "counterexample": null,
