@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 
 from hangproof.__main__ import CLOUDFLARE_2019
+from hangproof import ambiguity
 from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.firstchars import FirstSets
@@ -866,6 +867,18 @@ class StillHangingRewriteTest(unittest.TestCase):
         self.assertRegex(fix.shortfall,
                          r"^partial: defuses the found attack, still hangs at [\d,]+ chars$")
 
+    def test_a_fuzzed_rewrite_with_an_unanalysed_backreference_is_not_verified(self):
+        # Fuzz run at 74204ee (5,000 patterns, seed 20261219): the rewrite
+        # below was offered as verified, yet on the string below it takes
+        # 3.2 s of CPU, as the original does; its analysis stops at \2.
+        pattern = (r"(?:\w((?:a)+cc|\d(\d{2,5}){2,6}ba*+)+b{2})"
+                   r"|(?>\A\b(?:\2(?>$a)|[a-c]{2})+?c){2}?\Zc")
+        pumps = ambiguity.analyse(pattern, re.I, "match").pumps[:3]
+        # A long safety net, so that a slow machine does not end the search
+        # before the rewrite is checked (that would pass without the check).
+        fix = search(pattern, re.I, "match", pumps, deadline_s=600).fix
+        self.assertFalse(fix.verified, fix.how)
+
     def test_a_guard_and_a_proven_atomic_group_end_the_hang_together(self):
         # (?>(\w+\s?))*; alone still took 3.08 s at 25,000 characters under
         # re.search; guarded, the loop starts once per word run.
@@ -903,6 +916,14 @@ class HangCheckTest(unittest.TestCase):
         self.assertEqual(self.shortfall([(1_000, 0.01), (8_000, 0.4)], False),
                          "not measured: the hang check stopped at 8,000 chars, short of the "
                          "100,000-char cap")
+
+    def test_a_rewrite_that_is_not_fully_analysed_is_never_vouched_for(self):
+        verifier = Verifier(r"\s+$", 0, "search", (pump("", " ", "x"),), 50, 0, 50, _ByLengthChild())
+        residual = Residual("not fully analysed: backreference \\2", 0.0001, math.inf,
+                            pump("", " ", "x"), ("backreference \\2",))
+        self.assertEqual(verifier.hang_shortfall(r"\s+$", residual),
+                         "not measured: the hang check cannot vouch for a rewrite that is not "
+                         "fully analysed (backreference \\2)")
 
     def test_a_check_that_reached_the_cap_clears_the_rewrite(self):
         self.assertIsNone(self.shortfall([(50_000, 0.2), (100_000, 0.4)], False))

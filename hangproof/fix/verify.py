@@ -105,6 +105,8 @@ class Residual:
     degree: float
     # The attack whose time this is, which the hang check proves further.
     pump: Pump | None = None
+    # The constructs a fresh analysis of the rewrite could not analyse.
+    unanalysed: tuple[str, ...] = ()
 
     def outranks(self, other: Residual) -> bool:
         """Whether this residual makes a better fix than other's.
@@ -313,7 +315,8 @@ class Verifier:
         if analysis.pumps:
             seconds, slowest_pump = self._slowest(candidate, analysis.pumps, chars)
             found, degree = _static_label(analysis.pumps[0])
-            return self._timed_residual(candidate, found, degree, slowest_pump, seconds, chars)
+            timed = self._timed_residual(candidate, found, degree, slowest_pump, seconds, chars)
+            return replace(timed, unanalysed=tuple(analysis.unsupported))
         if not analysis.unsupported:
             return self._swept_residual(candidate, chars)
         # No static finding to time, so the original's own attacks are
@@ -321,10 +324,10 @@ class Verifier:
         seconds, slowest_pump = self._slowest(candidate, self._pumps, chars)
         text = (f"not fully analysed: {'; '.join(analysis.unsupported)}; the original's "
                 f"attack measured {_measured(seconds, chars)}")
-        return Residual(text, seconds, math.inf, slowest_pump)
+        return Residual(text, seconds, math.inf, slowest_pump, tuple(analysis.unsupported))
 
     def hang_shortfall(self, candidate: str, residual: Residual) -> str | None:
-        """Why the rewrite is not a fix although it means the same, or None:
+        r"""Why the rewrite is not a fix although it means the same, or None:
         it still hangs by the README's definition (a run past sweep.HANG_S on
         at most the prover's input cap), proved by the prover on the
         residual's attack; or the proof stopped short of the cap, so that
@@ -336,9 +339,20 @@ class Verifier:
         the hang runs to the cap without finding one in it. A residual under
         a millisecond is not proved further: even quartic growth stays far
         below a second at twice the length.
+
+        A rewrite the analysis could not fully analyse is never vouched for
+        either: the proof times only the attacks that are known, and a part
+        left unanalysed can hang on another input. (A fuzzed rewrite under
+        re.I with a backreference, \w((?:a++cc|\d(\d{2,5}){2,6}ba*+))+b{2}|...,
+        was fast on the original's attack yet took 3.2 s on a 70-character
+        string, as the original did.)
         """
+        unanalysed = None
+        if residual.unanalysed:
+            unanalysed = ("not measured: the hang check cannot vouch for a rewrite that is not "
+                          f"fully analysed ({'; '.join(residual.unanalysed)})")
         if residual.pump is None or residual.seconds < RESIDUAL_FLOOR_S:
-            return None
+            return unanalysed
         self._check_time()
         remaining = min(HANG_PROOF_DEADLINE_S, self._deadline - time.monotonic())
         proof = prove(candidate, self._flags, self._mode, residual.pump, budget_s=sweep.HANG_S,
@@ -351,7 +365,7 @@ class Verifier:
         if 2 * reached <= CAP_CHARS:
             return (f"not measured: the hang check stopped at {reached:,} chars, short of the "
                     f"{CAP_CHARS:,}-char cap")
-        return None
+        return unanalysed
 
     def _swept_residual(self, candidate: str, chars: int) -> Residual:
         """The analysis found nothing; "safe" stands only if the measured
