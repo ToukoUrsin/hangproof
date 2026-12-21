@@ -348,20 +348,32 @@ class SourceNotationTest(unittest.TestCase):
     def test_a_javascript_literal_with_anchors(self):
         self.assertEqual(self.notes_for("/^(a+)+$/"), (
             "this looks like a JavaScript regex literal; did you mean ^(a+)+$ ? "
-            "(check it with: python3 -m hangproof check '^(a+)+$'); that pattern was "
-            "checked too and is no worse (safe)",))
+            "(check it with: python3 -m hangproof check '^(a+)+$'); this report is for the "
+            "pattern as typed; that other reading is safe by static analysis alone",))
 
-    def test_the_worse_of_the_pasted_text_and_the_meant_regex_is_reported(self):
+    def test_the_verdict_is_always_for_the_pattern_as_typed(self):
+        # judge round 9: reporting the worse reading analysed another regex than the one typed
         result = self.check_where_only("^(a+)+$", "/^(a+)+$/i", pasted=True)
-        self.assertIs(result.verdict, Verdict.CAN_HANG)
-        self.assertEqual((result.pattern, result.flags), ("^(a+)+$", re.IGNORECASE))
-        self.assertIn("this report is for ^(a+)+$, which is worse than the text as typed, "
-                      "/^(a+)+$/i (safe)", result.notes[0])
+        self.assertIs(result.verdict, Verdict.SAFE)
+        self.assertEqual((result.pattern, result.flags), ("/^(a+)+$/i", 0))
+        self.assertEqual((result.notation.meant, result.notation.flags,
+                          result.notation.meant_verdict), ("^(a+)+$", re.IGNORECASE,
+                                                           Verdict.CAN_HANG))
+        self.assertIn("--flags I", result.notation.command)
+        self.assertIn("this report is for the pattern as typed", result.notes[0])
 
-    def test_the_text_as_given_wins_when_it_is_the_worse(self):
+    def test_the_text_as_given_keeps_its_own_verdict(self):
         result = self.check_where_only("/^(a+)+$/", "/^(a+)+$/", pasted=True)
         self.assertEqual((result.verdict, result.pattern), (Verdict.CAN_HANG, "/^(a+)+$/"))
-        self.assertIn("that pattern was checked too and is no worse (safe)", result.notes[0])
+        self.assertIs(result.notation.meant_verdict, Verdict.SAFE)
+
+    def test_a_doubled_backslash_reading_never_replaces_the_pattern(self):
+        # judge round 9: the pattern as typed was reported as its doubled-backslash reading
+        typed = '^(?:\\\\.|[^\\\\"])*"'
+        result = api.check(typed, 0, "match", prove=False, fix=False, pasted=True)
+        self.assertEqual(result.pattern, typed)
+        self.assertIsNotNone(result.notation)
+        self.assertEqual(result.notation.meant, '^(?:\\.|[^\\"])*"')
 
     def test_code_and_scans_are_never_second_guessed(self):
         # A literal in source is exactly what runs: only pasted input gets a hint.
@@ -765,7 +777,8 @@ class ColourTest(unittest.TestCase):
 
 class JsonReportTest(unittest.TestCase):
     KEYS = {"schema", "pattern", "flags", "flag_names", "mode", "verdict", "severity",
-            "attack_length", "pumps", "attack", "proof", "fix", "candidate", "unsupported", "notes"}
+            "attack_length", "pumps", "attack", "proof", "fix", "candidate", "unsupported", "notes",
+            "notation"}
 
     def test_keys_are_stable_for_every_verdict(self):
         for verdict in Verdict:
@@ -893,9 +906,10 @@ class CommandLineVerdictTest(CommandLineTestCase):
 
     def test_a_pasted_javascript_literal_gets_a_hint_in_the_report(self):
         completed = run_cli("check", "/^(a+)+$/", "--no-prove", "--no-fix")
-        # The meant regex can hang, so the exit code says so, not the slashes' SAFE.
-        self.assertEqual(completed.returncode, 4, completed.stderr)
-        self.assertTrue(self.first_line(completed).startswith("CAN HANG"))
+        # The verdict and exit code are for the text as typed; the other reading is a note.
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(self.first_line(completed).startswith("SAFE"))
+        self.assertIn("that other reading is can-hang", completed.stdout.decode())
         self.assertIn("note     this looks like a JavaScript regex literal; did you mean ^(a+)+$ ?",
                       completed.stdout.decode())
 

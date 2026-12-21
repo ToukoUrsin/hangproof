@@ -145,6 +145,16 @@ class Fix:
 
 
 @dataclass(frozen=True)
+class Notation:
+    """Another reading of a pasted pattern (source notation such as /.../i or
+    doubled backslashes), reported beside the verdict, never instead of it."""
+    meant: str
+    flags: int
+    meant_verdict: Verdict       # by static analysis alone
+    command: str                 # the command line that checks it
+
+
+@dataclass(frozen=True)
 class Result:
     pattern: str
     flags: int
@@ -155,6 +165,8 @@ class Result:
     fix: Fix | None = None
     unsupported: tuple[str, ...] = ()
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # When the pattern looks pasted with its source notation: the other reading.
+    notation: Notation | None = None
 
     @property
     def attack_length(self) -> int | None:

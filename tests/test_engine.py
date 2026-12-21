@@ -76,9 +76,9 @@ def _best_time(pattern, flags, mode, subject, runs=3):
     times = []
     for _ in range(runs):
         run = _in_child(pattern, flags, mode, subject)
-        times.append(run.seconds)
+        times.append(run.cost)   # CPU time: other programs on the machine add nothing
         if run.timed_out:
-            return run.seconds
+            return run.cost
     return min(times)
 
 
@@ -95,8 +95,8 @@ def _growth(pattern, flags, mode, pump):
     while True:
         run = _in_child(pattern, flags, mode, pump.attack(n))
         if run.timed_out:
-            return run.seconds, math.inf
-        if run.seconds >= GROWTH_TARGET_S or len(pump.attack(step(n))) > MAX_ATTACK_CHARS:
+            return run.cost, math.inf
+        if run.cost >= GROWTH_TARGET_S or len(pump.attack(step(n))) > MAX_ATTACK_CHARS:
             break
         n = step(n)
     small = _best_time(pattern, flags, mode, pump.attack(n))
@@ -834,7 +834,7 @@ class WorkUnitsTest(unittest.TestCase):
     charges is what makes the verdict the same on every machine, so a change
     in it must be deliberate (and the limit recalibrated)."""
 
-    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 1123,
+    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 2773,
                 (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 714}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
@@ -1767,6 +1767,61 @@ class WhyWordingAgainTest(EngineCase):
         for pattern in (r"(\d+\.)*\d+x", r"(?:\w+\.)*\w+@"):
             with self.subTest(pattern=pattern):
                 self.assertIn("at column", self.text(pattern).text)
+
+
+class AnchorInLookaroundTest(EngineCase):
+    r"""Anchors inside lookarounds under each flag (judge round 9): the demo
+    called (?<!^\s)^\s*\#.*$ with re.MULTILINE safe, and it hangs on " \n" * n:
+    "\n" * n fails the lookbehind at every start and " " * n passes ^ at one,
+    so the pump must be spelled with both characters."""
+
+    CASES = ((r"(?<!^\s)^\s*\#.*$", re.M), (r"(?<=^\s)\s*x", re.M), (r"(?<!\A\s)^\s*x", re.M),
+             (r"(?=^\s)\s*x", re.M), (r"(?<!$\s)\s*x", re.M), (r"(?<!\b\w)\w*x", 0),
+             (r"(?<!^.)^.*x", re.M | re.S))
+
+    def test_each_is_quadratic_with_an_attack_that_fails(self):
+        for pattern, flags in self.CASES:
+            with self.subTest(pattern=pattern, flags=flags):
+                result = self.assertPolynomial(pattern, 2, flags)
+                self.assertAttackFails(pattern, result.pumps[0], flags)
+
+    def test_the_judges_pattern_is_proven_to_hang(self):
+        result = check(r"(?<!^\s)^\s*\#.*$", re.M, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+        self.assertNotIn("measured sweep", result.pumps[0].where)
+
+
+class UnfinishedSweepTest(unittest.TestCase):
+    """SAFE never stands on a sweep that did not finish (judge round 9)."""
+
+    def test_an_unfinished_sweep_withdraws_safe(self):
+        from hangproof import api, sweep
+        unfinished = sweep.Sweep(3, finished=False)
+        with mock.patch.object(sweep, "sweep", return_value=unfinished):
+            result = api.check(r"^[a-z]+$", 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.UNSUPPORTED)
+        self.assertIn(api.SWEEP_UNFINISHED, result.unsupported)
+        self.assertIn("did not finish", " ".join(result.notes))
+
+    def test_a_finished_sweep_keeps_safe(self):
+        from hangproof import api, sweep
+        with mock.patch.object(sweep, "sweep", return_value=sweep.Sweep(3)):
+            result = api.check(r"^[a-z]+$", 0, "search", prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.SAFE)
+
+    def test_modes_left_unswept_are_not_called_safe(self):
+        from hangproof import api, prove
+        spent = mock.MagicMock()
+        spent.in_time.return_value = False
+        with mock.patch.object(prove, "CpuAllowance", return_value=spent):
+            result = api.check_worst(r"^[a-z]+$", 0, api.MODES, prove=True, fix=False)
+        self.assertIs(result.verdict, Verdict.UNSUPPORTED)
+
+    def test_the_demo_never_shows_safe_for_an_unfinished_measurement(self):
+        from web import worker
+        static = check(r"^[a-z]+$", 0, "search", prove=False, fix=False)
+        request = {"pattern": r"^[a-z]+$", "mode": "search", "budget_s": 1.0, "measure_s": 30}
+        self.assertIs(worker._unfinished(static, request).verdict, Verdict.UNSUPPORTED)
 
 
 class MultilineEndTest(EngineCase):

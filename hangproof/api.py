@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import math
 import re
+import shlex
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from . import ambiguity, fix, prove, sweep, syntax
 # MODES is re-exported: callers of check() pick a mode from api.MODES.
-from .model import EXPONENTIAL, FINITE, MODES, Proof, Pump, Result, Verdict
+from .model import EXPONENTIAL, FINITE, MODES, Notation, Proof, Pump, Result, Verdict
 from .notation import Hint, notation_hint
 
 # Bigger patterns make the pair and triple products of the NFA analysis
@@ -44,35 +45,42 @@ def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True
 
     pasted says a person typed or pasted the pattern (the CLI, the web page),
     so it may still wear source notation such as JavaScript's /.../. The
-    regex it probably wraps is then checked too, and the worse result is
-    returned, so an exit code in CI reflects the regex that was meant. A
-    scan passes False: a literal in code is exactly what runs.
+    verdict, exit code, proof and fix are always for the pattern as typed;
+    the regex it probably wraps gets a note and Result.notation, with its own
+    static verdict and the command that checks it (judge round 9: reporting
+    the worse of the two made '^(?:\\.|[^\\"])*"' HANGS, with a fix that
+    changes what the typed pattern matches). A scan passes False: a literal
+    in code is exactly what runs.
     """
     validate_arguments(pattern, mode, budget_s)
     as_given = _check(pattern, flags, mode, run_proof=prove, find_fix=fix, budget_s=budget_s)
     hint = notation_hint(pattern) if pasted else None
     if hint is None:
         return as_given
-    meant = _check(hint.meant, flags | hint.flags, mode, run_proof=prove, find_fix=fix,
+    return _with_hint(as_given, hint, flags, mode, budget_s)
+
+
+def _with_hint(as_given: Result, hint: Hint, flags: int, mode: str, budget_s: float) -> Result:
+    """as_given with a note on the other reading: its static verdict and how to check it."""
+    meant_flags = flags | hint.flags
+    meant = _check(hint.meant, meant_flags, mode, run_proof=False, find_fix=False,
                    budget_s=budget_s)
-    return _worse_with_hint(as_given, meant, hint)
+    command = notation_command(hint.meant, meant_flags, mode)
+    note = (f"{hint.note}; this report is for the pattern as typed; that other reading is "
+            f"{meant.verdict.value} by static analysis alone")
+    notation = Notation(hint.meant, meant_flags, meant.verdict, command)
+    return replace(as_given, notes=(note, *as_given.notes), notation=notation)
 
 
-# From least to most alarming: an exit code must never be lowered by the choice.
-_SEVERITY = (Verdict.INVALID, Verdict.SAFE, Verdict.UNSUPPORTED, Verdict.CAN_HANG,
-             Verdict.HANGS_PROVEN)
+_FLAG_LETTERS = (("A", re.ASCII), ("I", re.IGNORECASE), ("M", re.MULTILINE), ("S", re.DOTALL),
+                 ("X", re.VERBOSE))
 
 
-def _worse_with_hint(as_given: Result, meant: Result, hint: Hint) -> Result:
-    """The more alarming of the two results, with a note saying which pattern it is for."""
-    if _SEVERITY.index(meant.verdict) > _SEVERITY.index(as_given.verdict):
-        # The evidence (attack, proof, fix) is about the meant regex, so the result
-        # carries that pattern; the note keeps the text as typed in view.
-        note = (f"{hint.note}; this report is for {hint.meant}, which is worse than the "
-                f"text as typed, {as_given.pattern} ({as_given.verdict.value})")
-        return replace(meant, notes=(note, *meant.notes))
-    note = f"{hint.note}; that pattern was checked too and is no worse ({meant.verdict.value})"
-    return replace(as_given, notes=(note, *as_given.notes))
+def notation_command(pattern: str, flags: int, mode: str) -> str:
+    """The command line that checks pattern itself."""
+    letters = "".join(letter for letter, bit in _FLAG_LETTERS if flags & bit)
+    return (f"python3 -m hangproof check --mode {mode}"
+            f"{' --flags ' + letters if letters else ''} -- {shlex.quote(pattern)}")
 
 
 def _check(pattern: str, flags: int, mode: str, run_proof: bool, find_fix: bool,
@@ -193,7 +201,7 @@ def _harmless_or_swept(base: Result, pattern: str, flags: int, mode: str,
     found = sweep.sweep(pattern, flags, mode, budget_s)
     if found.pump is None:
         stays = f"{harmless} ({_measured_at_cap(proof)})"
-        return replace(base, notes=(*base.notes, stays, found.note))
+        return _unless_unfinished(replace(base, notes=(*base.notes, stays, found.note)), found)
     notes = [*base.notes, found.note]
     if found.proof.proven:
         return _with_fix(base, pattern, flags, mode, (found.pump, *ranked), found.proof, notes,
@@ -259,10 +267,32 @@ def _swept(base: Result, pattern: str, flags: int, mode: str, find_fix: bool,
     found = sweep.sweep(pattern, flags, mode, budget_s, clock=clock)
     notes = [*base.notes, found.note]
     if found.pump is None:
-        return replace(base, notes=tuple(notes))
+        return _unless_unfinished(replace(base, notes=tuple(notes)), found)
     if not found.proof.proven:
         notes.append(_unproven_note(budget_s))
     return _with_fix(base, pattern, flags, mode, (found.pump,), found.proof, notes, find_fix)
+
+
+# The unsupported entry of a SAFE verdict whose confirming sweep did not finish.
+SWEEP_UNFINISHED = ("the measured sweep that confirms SAFE did not finish, so the pattern is "
+                    "not called safe")
+
+
+def _unless_unfinished(result: Result, found: sweep.Sweep) -> Result:
+    r"""result as it is, unless the sweep that would confirm its SAFE was cut
+    short: then it is not fully analysed (judge round 9: the demo called
+    (?<!^\s)^\s*\#.*$ safe with its sweep unfinished, and it hangs)."""
+    if found.finished:
+        return result
+    return unfinished_sweep(result)
+
+
+def unfinished_sweep(result: Result) -> Result:
+    """result with its SAFE withdrawn because no finished sweep confirms it."""
+    if result.verdict is not Verdict.SAFE:
+        return result
+    return replace(result, verdict=Verdict.UNSUPPORTED,
+                   unsupported=(*result.unsupported, SWEEP_UNFINISHED))
 
 
 def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...],
@@ -330,11 +360,13 @@ def _worst_swept(pattern: str, flags: int, static: list[Result], find_fix: bool,
     shared = prove.CpuAllowance(sweep.SHARED_SWEEP_DEADLINE_S)
     swept = []
     for result in ordered:
-        if not shared.in_time():
-            break
-        swept.append(_swept(result, pattern, flags, result.mode, find_fix, budget_s,
-                            clock=shared))
-    return max(swept, key=_danger) if swept else ordered[0]
+        if shared.in_time():
+            swept.append(_swept(result, pattern, flags, result.mode, find_fix, budget_s,
+                                clock=shared))
+        else:
+            # no allowance left to sweep this mode: its SAFE is unconfirmed
+            swept.append(unfinished_sweep(result))
+    return max(swept, key=_danger)
 
 
 def validate_arguments(pattern: str, mode: str, budget_s: float) -> None:

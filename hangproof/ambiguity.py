@@ -589,27 +589,46 @@ class _PumpFinder:
     def _spanning_word(self, view: View, p: int, r: int,
                        word: tuple[int, ...]) -> tuple[int, ...] | None:
         r"""Beside a one-letter link, a longer one that also reads a character
-        the letter does not allow, when assertions could block the short one.
+        the letter does not allow, or two characters it allows that the
+        assertions tell apart, when assertions could block the short one.
 
-        In (w+s+)*w+. the letter w links the search scan to w+, but
-        "a" * n passes  at one start only, so that pump grows linearly. The
+        In \b(\w+\s+)*\w+\. the letter \w links the search scan to \w+, but
+        "a" * n passes \b at one start only, so that pump grows linearly. The
         quadratic one runs across words, "a " * n: re.search retries at every
-        word start, where  passes. Only the short words of _quick_link_word
-        are tried."""
+        word start, where \b passes. In (?<!^\s)^\s*\#.*$ under MULTILINE the
+        letter \s alone is blocked too: "\n" * n fails the lookbehind at every
+        start and " " * n passes ^ at one; " \n" * n passes both at every line
+        (fuzzed by judge B: 2.55 s at 40,000 characters). Only the short words
+        of _quick_link_word are tried."""
         if len(word) != 1 or not self.automaton.assertions:
             return None
         outside = [ch for ch in self.attacks.killers if not self.automaton.bit(ch) & word[0]]
-        for length in range(2, QUICK_WORD_LENGTH + 1):
-            for letters in itertools.product(self.attacks.killers, repeat=length):
-                spelled = "".join(letters)
-                if not any(ch in outside for ch in spelled):
-                    continue
-                if not view.independent:   # atomic groups: the runs must move together
-                    if self._links_in_product(view, p, r, spelled):
-                        return tuple(self.automaton.bit(ch) for ch in spelled)
-                elif self._links_run_by_run(view, p, r, spelled):
-                    return self._widened(view, p, r, spelled)
+        candidates = ["".join(letters) for length in range(2, QUICK_WORD_LENGTH + 1)
+                      for letters in itertools.product(self.attacks.killers, repeat=length)]
+        candidates = [spelled for spelled in candidates
+                      if any(ch in outside for ch in spelled) or len(set(spelled)) > 1]
+        # words that mix what assertions look at (a newline and another
+        # character, a word character and another) first: they are the ones
+        # an anchor or a boundary lets through at every start
+        candidates.sort(key=lambda spelled: -self._assertion_mix(spelled))
+        for spelled in candidates:
+            crosses = any(ch in outside for ch in spelled)
+            exact = tuple(self.automaton.bit(ch) for ch in spelled)
+            if not view.independent:   # atomic groups: the runs must move together
+                if self._links_in_product(view, p, r, spelled):
+                    return exact
+            elif self._links_run_by_run(view, p, r, spelled):
+                # widening would let both letters be spelled alike again
+                return self._widened(view, p, r, spelled) if crosses else exact
         return None
+
+    def _assertion_mix(self, spelled: str) -> int:
+        r"""How many of the things assertions look at differ inside spelled:
+        being a newline (^ and $ under MULTILINE), being a word character
+        (\b and \B)."""
+        newline = len({ch == "\n" for ch in spelled}) > 1
+        word = len({syntax.is_word_char(ch, self.automaton.ascii_only) for ch in spelled}) > 1
+        return newline + word
 
     def _links_in_product(self, view: View, p: int, r: int, word: str) -> bool:
         """Does word link p to r with the runs read together (see _links)?"""

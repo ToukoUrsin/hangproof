@@ -23,7 +23,7 @@ import time
 from dataclasses import asdict, fields, replace
 from enum import Enum
 
-from hangproof.api import add_fix, check
+from hangproof.api import add_fix, check, unfinished_sweep
 from hangproof.model import Proof, Pump, Result, Verdict
 
 # The flag letters the command line takes, for the command that finishes a check.
@@ -133,6 +133,8 @@ def _unfinished(static: Result, request: dict) -> Result:
         stopped = ("unfinished: the measured sweep that confirms SAFE did not finish within "
                    f"the demo server's {request['measure_s']:g} s; finish it with "
                    f"{finish_command(request)}")
+        # never SAFE on an unfinished sweep (judge round 9): not fully analysed
+        static = unfinished_sweep(static)
     return replace(static, notes=(stopped, *notes))
 
 

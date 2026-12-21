@@ -19,7 +19,7 @@ from .sweep import LINEAR_BUT_SLOW
 # 2: a rewrite that failed verification moved from "fix" to "candidate", so a
 # consumer that applies "fix" can never apply an unverified one.
 # 3: a scan records the paths it was given ("paths"), since it takes several.
-JSON_SCHEMA_VERSION = 4
+JSON_SCHEMA_VERSION = 5
 
 # The longest curve that stays a "tiny table"; the earliest rows are the least
 # interesting because they all run in microseconds.
@@ -179,6 +179,10 @@ def result_to_json(result: Result) -> dict:
                  verified false and counterexample or shortfall saying why; never apply it
     unsupported  [str], constructs that stopped the analysis
     notes        [str]
+    notation     null | {meant, flags, meant_verdict, command}: when a pasted pattern
+                 looks like source notation (/.../i, doubled backslashes), the other
+                 reading, its verdict by static analysis alone and the command that
+                 checks it; the verdict above is always for the pattern as typed
     """
     return {
         "schema": JSON_SCHEMA_VERSION,
@@ -196,6 +200,10 @@ def result_to_json(result: Result) -> dict:
         "candidate": _fix_to_json(result.fix) if result.fix and not result.fix.verified else None,
         "unsupported": list(result.unsupported),
         "notes": list(result.notes),
+        "notation": None if result.notation is None else {
+            "meant": result.notation.meant, "flags": result.notation.flags,
+            "meant_verdict": result.notation.meant_verdict.value,
+            "command": result.notation.command},
     }
 
 

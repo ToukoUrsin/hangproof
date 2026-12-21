@@ -99,9 +99,15 @@ class Sweep:
     attacks: int
     pump: Pump | None = None
     proof: Proof | None = None
+    # False when the CPU allowance ran out before every attack was screened:
+    # then the sweep confirms nothing, and SAFE may not stand on it (api.py)
+    finished: bool = True
 
     @property
     def note(self) -> str:
+        if self.pump is None and not self.finished:
+            return (f"the measured sweep did not finish: {self.attacks} attacks were timed "
+                    f"before its CPU allowance ran out")
         if self.pump is None and not self.attacks:
             # never claim a measurement that ran nothing
             return "no measured sweep ran (no generic attack was timed): this rests on the analysis"
@@ -199,8 +205,10 @@ def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
             return runs
 
         screening = screen(pattern, flags, run_batch, budget_s, in_time=clock.in_time)
+        # an allowance used up by the end may have cut a stage short
+        finished = clock.in_time()
     if screening.suspect is None:
-        return Sweep(screening.attacks)
+        return Sweep(screening.attacks, finished=finished)
     pump = screening.pump
     proof = prove(pattern, flags, mode, pump, budget_s=budget_s, cap_chars=MAX_CHARS,
                   deadline_s=PROOF_DEADLINE_S)

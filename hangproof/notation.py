@@ -4,8 +4,9 @@ People copy regexes out of code: a JavaScript literal with its slashes, a Python
 string with its r and quotes, a Java or non-raw Python string with every backslash
 doubled. Analysed as given, those are different regexes (usually harmless ones), so a
 SAFE verdict would answer the wrong question. A hint never rewrites the input: the
-pattern as given is still analysed, because it may really be meant that way; api.check
-analyses the probably-meant pattern as well and reports the worse of the two.
+pattern as given is what is analysed, proved and fixed, because it may really be meant
+that way; api.check adds a note on the probably-meant pattern, with its own static
+verdict and the command that checks it.
 """
 from __future__ import annotations
 

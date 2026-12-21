@@ -57,6 +57,8 @@ NOISE_FLOOR_S = 1e-3
 # Growth is fitted on the slowest few runs: lower-order terms still dominate
 # the small ones, and we want the asymptotic rate.
 FIT_POINTS = 4
+# An exponential pump's growth is the median step ratio of this many runs.
+EXPONENTIAL_FIT_POINTS = 8
 # A proof's growth is fitted on runs of at least this much CPU when it has
 # FIT_MIN_POINTS of them: on a fast CPU the bar is passed at a short length,
 # and runs of a few milliseconds, where per-call costs and timer resolution
@@ -575,6 +577,10 @@ def _proof(mode: str, pump: Pump, runs: list[Run], budget_s: float) -> Proof:
     # there are two at least; else every run below the proof run, as before
     strong = _fit_runs(runs, limit)
     fitted = strong if len({run.n for run in strong}) >= 2 else below
+    if pump.kind == EXPONENTIAL:
+        # one pump at a time: every completed run up to the proof run, for the
+        # median of the step ratios (see describe_growth)
+        fitted = sorted((run for run in measured if run.n <= limit), key=lambda run: run.n)
     growth = describe_growth(pump.kind, [(run.chars, run.seconds) for run in fitted],
                              len(pump.pump), stopped_at)
     unmeasured = [run for run in runs if run.unmeasured]
@@ -645,12 +651,26 @@ def describe_growth(kind: str, curve, pump_chars: int, stopped_at: float | None 
     if len({chars for chars, _ in points}) < 2:
         text = f"too fast to fit (fewer than 2 runs over {NOISE_FLOOR_S * 1000:g} ms)"
     elif kind == EXPONENTIAL:
-        text = f"x{exponential_ratio(points, pump_chars):.1f} per +{pump_chars} chars"
+        text = f"x{exponential_median_ratio(slow[-EXPONENTIAL_FIT_POINTS:], pump_chars):.1f} per +{pump_chars} chars"
     else:
         text = f"~n^{polynomial_degree(points):.1f}"
     if stopped_at is not None:
         text += f" (proof run stopped at the {stopped_at:g} s limit: its time is a lower bound)"
     return text
+
+
+def exponential_median_ratio(points, pump_chars: int) -> float:
+    """The median growth per pump_chars added characters, over consecutive runs.
+
+    One run disturbed by the machine (a CPU frequency step, a cache flush)
+    bends a least-squares line through a few points: on E2B a base-2 pump
+    once read x2.8. Each step's own ratio is a separate estimate, and their
+    median ignores a minority of disturbed ones."""
+    ratios = sorted((later / earlier) ** (pump_chars / (longer - shorter))
+                    for (shorter, earlier), (longer, later) in zip(points, points[1:])
+                    if longer > shorter)
+    middle = len(ratios) // 2
+    return ratios[middle] if len(ratios) % 2 else (ratios[middle - 1] + ratios[middle]) / 2
 
 
 def exponential_ratio(points, pump_chars: int) -> float:
