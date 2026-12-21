@@ -41,19 +41,19 @@ fix      P = r'^(?>(\w+\s?))*$'
 - **It finds them in real code.** On 31 old PyPI releases that shipped a published ReDoS regex, `scan` found the advisory regex at its exact file and line in 24 and proved all 24 hangs.
 - **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 7 of the 17 (4 of them among those 14), and none of the 7 changed a single result on strings it had never seen.
 
-## Verify it in about three minutes
+## Verify it in a few minutes
 
-Four commands, each with its exit code and the line to expect, copied from a run at commit 1754f4b on a 4-core Mac mini with CPython 3.12.8 (times and input lengths vary by machine):
+Four commands, each with its exit code and what it prints. The times and input lengths depend on the machine, so the expected output below leaves them out:
 
 ```
-$ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch                  # exit 1, 6 s
-HANGS: re.fullmatch took 1.21 s on a 23-character input (exponential); severe: under 1,000 characters of input are enough
-$ python3 -m hangproof check '^[a-z0-9]+(?:-[a-z0-9]+)*$' --mode fullmatch   # exit 0, under 1 s
-SAFE: re.fullmatch cannot backtrack catastrophically on this pattern (no ambiguous loop)
-$ python3 -m unittest tests.quick                                            # exit 0, 100 s
-OK (skipped=3)
-$ python3 -m bench.spot_check                                                # exit 0, 47 s
-  static verdicts match on 20 of 20 rows; proof verdicts match on 20 of 20
+$ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
+    exit 1; first line "HANGS: re.fullmatch took ...", on an input of a few dozen characters
+$ python3 -m hangproof check '^[a-z0-9]+(?:-[a-z0-9]+)*$' --mode fullmatch
+    exit 0; first line "SAFE: re.fullmatch cannot backtrack catastrophically on this pattern (no ambiguous loop)"
+$ python3 -m unittest tests.quick
+    exit 0; last line "OK", in under a minute on 2 vCPU
+$ python3 -m bench.spot_check
+    exit 0; "static verdicts match on 20 of 20 rows" (a borderline row that flips is reported as noise)
 ```
 
 Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.fly.dev**
@@ -98,7 +98,7 @@ $ python3 -m hangproof scan src/configobj/validate.py --diff
 
 ## What it does not handle
 
-- **Backreferences and conditionals** (`\1`, `(?(1)a|b)`) are not analysed, so a pattern containing them is never called safe. A hang elsewhere in the pattern is still found and reported as usual (HANGS, exit 1, when a measured run proves it), with the construct listed as not analysed; otherwise the verdict is "not fully analysed" (exit 3).
+- **Backreferences and conditionals** (`\1`, `(?(1)a|b)`) are not analysed, so a pattern containing them is never called safe. A hang elsewhere in the pattern is still found and reported as usual (HANGS, exit 1, when a measured run proves it), with the construct listed as not analysed; otherwise the verdict is UNSUPPORTED, "not fully analysed" (exit 3).
 - **Lookarounds whose body contains an atomic group, a backreference or a very large repeat** are assumed to pass; the output says so in a note.
 - **Large bounded repeats** (e.g. `{1,1000}`) are analysed as unbounded, with a note; the measured proof still runs the real pattern.
 - **The static degree is an upper bound.** The proof measures the real growth; some pumps are reported as "unconfirmed" when no attack makes the whole match fail, and they are never used to call a pattern safe.
@@ -108,17 +108,17 @@ $ python3 -m hangproof scan src/configobj/validate.py --diff
 - **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists. The fix search stops after a fixed amount of work (150,000 test-string runs), or at a 60 s safety net on a very slow machine, and says which.
 - **Severity comes from the shortest attack hangproof found.** "severe" means the proof needed at most 1,000 characters of input. A shorter attack may exist that it did not find (for example when a lookahead guards the loop), so "needs long input" is an upper bound on the input an attacker needs, not a guarantee that short inputs are harmless; a CI gate that lets those through accepts that risk.
 - **`scan` analyses str patterns only:** a bytes pattern such as `rb"(a+)+$"` is listed as SKIPPED and counted as not analysed.
-- **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time, passed through a wrapper function or stored in a lexer's token table is not seen.
+- **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time is listed as skipped, with the reason, and one passed through a wrapper function or stored in a lexer's token table is not seen.
 - **Platforms.** It uses only portable standard-library calls (processes, threads and queues; no `select`). The full suite passes on Linux (CPython 3.12); it has not been run on Windows, where the CPU-time limit on a runaway match falls back to a wall-clock kill. It models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
 
 ## Run the tests (Precision)
 
 ```
 python3 -m unittest discover -s tests     # the full suite: the test command
-python3 -m unittest tests.quick           # the quick tier, under a minute
+python3 -m unittest tests.quick           # the quick tier, under a minute on 2 vCPU
 ```
 
-The full suite is one command, standard library only: about 910 tests in about twelve minutes on 2 vCPU. The quick tier is the same suite without the slow tests listed in `tests/quick.py` (they prove real hangs by timing CPython's `re`, wait out the tool's own deadlines, or load the machine on purpose): about 780 tests from every test module in about a minute, and the tier `bench/mutation.py` runs against each mutant. The quick tier passes on CPython 3.11, 3.12, 3.13, 3.14 and 3.15, and the full suite on 3.12 ([docs/PYTHON_VERSIONS.md](docs/PYTHON_VERSIONS.md)). hangproof reads CPython's private regex parser, so it checks that parser's shape when it is imported and refuses to run, naming the Python version, if the shape differs. Exit codes of the CLI: 0 safe, 1 hangs (proven by a measured run), 2 usage error or invalid pattern, 3 not fully analysed, 4 can hang (a static finding no measured run has proven).
+The full suite is one command, standard library only: about 910 tests in about twelve minutes on 2 vCPU. The quick tier is the same suite without the slow tests listed in `tests/quick.py` (they prove real hangs by timing CPython's `re`, wait out the tool's own deadlines, or load the machine on purpose): about 770 tests from every test module in under a minute on 2 vCPU, and the tier `bench/mutation.py` runs against each mutant. The quick tier passes on CPython 3.11, 3.12, 3.13, 3.14 and 3.15, and the full suite on 3.12 ([docs/PYTHON_VERSIONS.md](docs/PYTHON_VERSIONS.md)). hangproof reads CPython's private regex parser, so it checks that parser's shape when it is imported and refuses to run, naming the Python version, if the shape differs. Exit codes of the CLI: 0 safe, 1 hangs (proven by a measured run), 2 usage error or invalid pattern, 3 unsupported or not fully analysed, 4 can hang (a static finding no measured run has proven).
 
 ## How AI tools were used
 

@@ -89,9 +89,10 @@ to a skeleton without the seams of adjacent string pieces: quotes, +, whitespace
 \t \n \r escapes, trailing comments, diff markers). Committed check (2026-12-19T09:06:05Z): of
 80 held-out rows, 71 verbatim, 5 after unescaping, 4 only after joining (listed in bench/sources_check.json), 0 not found; and 423 of 423 development rows with every literal verbatim.
 
-The held-out set has been scored on three versions of hangproof: static recall 0.850, then
-0.900, then 0.925, against recheck's 0.825 each time. Only the first, 0.850 (run finished 08:37
-UTC on 19 December), is a clean held-out score. Each later version was built by a team that had
+The held-out set has been scored again each time the bench was re-run on a newer hangproof:
+static recall 0.850 in the first run, then 0.925, 0.900, 0.925 and, in the latest run, 0.950,
+against recheck's 0.825 every time. Only the first, 0.850 (run finished 08:37 UTC on 19
+December), is a clean held-out score. Each later version was built by a team that had
 seen the earlier aggregate held-out results, so those scores are not independent of the set; read
 them as development numbers. What the repository can prove is narrower: no held-out regex (of
 12 characters or more) and no held-out id appears anywhere in hangproof's source or its tests

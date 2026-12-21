@@ -20,9 +20,10 @@ Each rule has tests that fail if it is broken (named here by file).
   (`tests/test_cli.py`, `tests/test_engine.py`)
 - **A fix is only offered when it is verified.** A rewrite counts as a fix only if three
   things hold. The attack string no longer hangs it. It agrees with the original on
-  thousands of generated strings, in every call shape it is offered for. A fresh analysis
-  states its remaining worst case. A rewrite that fails is shown as a rejected candidate,
-  never in the fix slot; JSON gives it a separate `candidate` key. A rewrite that means the
+  thousands of generated strings, in every call shape it is offered for. The prover,
+  attacking what a fresh analysis still finds in it, finds no hang up to 100,000
+  characters. The fix is shown with the worst case that fresh analysis states. A
+  rewrite that fails is shown as a rejected candidate, never in the fix slot; JSON gives it a separate `candidate` key. A rewrite that means the
   same and defuses the attack found, but that the prover still finds hanging on a longer
   input, is labelled a partial with that length (the Cloudflare regex's best rewrite is one).
   (`tests/test_fix.py`, `tests/test_cli.py`)
