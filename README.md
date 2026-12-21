@@ -14,25 +14,26 @@ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch
 Real output (exit code 1 means a measured hang, 4 a static finding not yet proven; `--json` for machines):
 
 ```
-HANGS: re.fullmatch took 1.21 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
+HANGS: re.fullmatch took 1.19 s on a 25-character input (exponential); severe: under 1,000 characters of input are enough
 pattern  P = r'^(\w+\s?)*$'
 attack   re.fullmatch(P, '_' + 'a' * 23 + '!')
 where    (\w+\s?)*
 why      'a' can be read at least 2 ways by (\w+\s?)*: inside one round or as a new round; each extra 'a' multiplies the ways by at least 2
 curve        chars        time
                ...  (15 shorter inputs not shown)
-                18        9 ms
-                19       18 ms
-                20       37 ms
+                18        8 ms
+                19       17 ms
+                20       35 ms
                 21       70 ms
-                22      149 ms
-                23      321 ms
-                24      683 ms
-                25      1.21 s  <- hang
-growth   x2.1 per +1 chars
+                22      144 ms
+                23      298 ms
+                24      587 ms
+                25      1.19 s  <- hang
+growth   x2.0 per +1 chars
 fix      P = r'^(?>(\w+\s?))*$'
          1. atomic group: (\w+\s?)* -> (?>(\w+\s?))*
          evidence: the attack now runs in < 0.01 ms; every step proven by a rule; same results on 5,000 test strings
+         python: needs Python 3.11+ (possessive quantifiers or atomic groups); --target-python X.Y finds rewrites for an older Python
          drop-in for: re.search, re.match, re.fullmatch, finditer/findall/sub/split, a search from a later pos, a match from a later pos, a fullmatch from a later pos
          residual worst case: safe
 ```

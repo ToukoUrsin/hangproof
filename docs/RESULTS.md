@@ -10,26 +10,26 @@ At 13:42 UTC on 2 July 2019 an engineer on Cloudflare's firewall team deployed a
 python3 -m hangproof demo cloudflare      # also: demo stackoverflow
 ```
 
-Real output, also in [docs/demo-cloudflare.txt](demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.66 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix. Input lengths and times depend on the machine's CPU; this run was made on a 2 vCPU Linux sandbox:
+Real output, also in [docs/demo-cloudflare.txt](demo-cloudflare.txt). 512 double quotes and an exclamation mark keep `re.search` busy for seconds (3.64 s in this run; the exact time depends on the machine), and the time grows polynomially (static degree 4). The best rewrite hangproof found means the same and defuses this attack, but its prover still finds a hang at 65,537 characters, so it is shown as a partial, never as a fix. Input lengths and times depend on the machine's CPU; this run was made on a 2 vCPU Linux sandbox:
 
 ```
 Cloudflare WAF rule, 2 July 2019: it exhausted every CPU core that handles HTTP/HTTPS traffic on Cloudflare's network worldwide, and the service went down for 27 minutes. https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/
-HANGS: re.search took 3.66 s on a 513-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
+HANGS: re.search took 3.64 s on a 513-character input (polynomial, degree 4); severe: under 1,000 characters of input are enough
 pattern  P = r'''(?:(?:\"|'|\]|\}|\\|\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\`|\-|\+)+[)]*;?((?:\s|-|~|!|{}|\|\||\+)*.*(?:.*=.*)))'''
 attack   re.search(P, '"' * 512 + '!')
 where    re.search retrying at every start position, then (?:"|'|\]|\}|\\|\d|nan|infinity|true|false|null|undefined|symbol|math|`|\-|\+)+ then .* then .*
 why      re.search tries every start in a run of '"' * n, and from each start 3 loops ((?:"|'|\]|\}|\\|\d|nan|infini… (79 characters) and .* at column 114 and .* at column 116) can share out the rest of the run: about n^4 steps in all (in the pattern as CPython parses it: (?:"|'|\]|\}|\\|\d|nan|infini… (121 characters))
 curve        chars        time
-               ...  (3 shorter inputs not shown)
+               ...  (2 shorter inputs not shown)
+                 5   < 0.01 ms
                  9   < 0.01 ms
                 17   < 0.01 ms
                 33   < 0.01 ms
                 65   < 0.01 ms
-               129       17 ms
-               257      257 ms
-               363      948 ms
-               513      3.66 s  <- hang
-growth   ~n^3.8
+               129       22 ms
+               257      256 ms
+               513      3.64 s  <- hang
+growth   ~n^3.7
 partial  Partial rewrite: still hangs at 65,537 chars; it defuses the attack above, but it is not a fix
          not a fix, do not copy: r'''(?<!["'\]\}\\\d`\-\+])(?:["'\]\}\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\-\+])++\)*+;?+((?:[\s\-\~!]|\{\}|\|\||\+)*+.*=.*+)'''
          1. single-character alternatives: "|'|\]|\}|\\|\d -> ["'\]\}\\\d]
