@@ -15,7 +15,7 @@ from unittest import mock
 
 from hangproof.api import check
 from hangproof.model import Result, Verdict
-from web import server
+from web import server, worker
 
 
 class DemoServerTest(unittest.TestCase):
@@ -210,10 +210,22 @@ class CachedExamplesTest(unittest.TestCase):
     """
 
     def test_every_cached_result_has_the_current_result_shape(self):
-        current = {field.name for field in fields(Result)}
+        # The keys a live answer has: the Result's fields plus the ones the worker
+        # derives; without severity the cached Cloudflare card lost its badge.
+        current = {field.name for field in fields(Result)} | {
+            "severity", "attack_length", "unfinished", "finish_command"}
         for example in server.EXAMPLES:
             with self.subTest(example["label"]):
                 self.assertEqual(set(example["result"]), current)
+
+    def test_cached_severity_is_what_the_result_derives(self):
+        for example in server.EXAMPLES:
+            cached = example["result"]
+            result = worker._result_from(cached)
+            with self.subTest(example["label"]):
+                self.assertEqual(cached["severity"], result.severity)
+                self.assertEqual(cached["attack_length"], result.attack_length)
+                self.assertFalse(cached["unfinished"])
 
     def test_no_cached_verified_fix_still_hangs(self):
         # What makes a rewrite a partial rather than a fix: the prover finds it hanging.

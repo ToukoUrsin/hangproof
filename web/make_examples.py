@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import json
 import platform
-from dataclasses import asdict
 from datetime import datetime, timezone
-from enum import Enum
 from pathlib import Path
 
 from hangproof.__main__ import CLOUDFLARE_2019
 from hangproof.api import check
+# The worker's own serialiser, so a cached example carries the same keys as a
+# live answer (severity, attack_length, ...) and the page renders both alike.
+from web.worker import _document
 
 # (label, pattern, mode, source). Each outage regex is copied from the company's own post-mortem.
 EXAMPLES = [
@@ -29,10 +30,6 @@ EXAMPLES = [
 ]
 
 
-def _plain(value):
-    return value.value if isinstance(value, Enum) else value
-
-
 def main() -> None:
     measured_at = datetime.now(timezone.utc).strftime("%d %b %Y")
     where = f"CPython {platform.python_version()}"
@@ -40,7 +37,7 @@ def main() -> None:
     for label, pattern, mode, source in EXAMPLES:
         result = check(pattern, mode=mode)
         out.append({"label": label, "source": source, "measured_at": f"{measured_at}, {where}",
-                    "result": json.loads(json.dumps(asdict(result), default=_plain))})
+                    "result": json.loads(_document(result))})
         print(f"{label}: {result.verdict.value}")
     path = Path(__file__).with_name("examples.json")
     path.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
