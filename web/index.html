@@ -278,9 +278,11 @@ function setSub(r) {
     sub.append(code);
   } else if (r.unfinished) {
     // The server stopped measuring: say so, and hand over the command that finishes it.
-    sub.append((r.verdict === "safe"
-      ? "The analysis found no catastrophic backtracking, but the measured sweep that confirms it did not finish within this small server's time limit."
-      : "The structure can backtrack. This small shared server stopped measuring at its time limit before any run passed the 1 s budget, so the hang is neither proven nor ruled out here.")
+    // An unfinished answer is either a possible hang (can-hang) or a pattern whose
+    // confirming sweep did not finish, which the engine reports as unsupported, never safe.
+    sub.append((r.verdict === "can-hang"
+      ? "The structure can backtrack. This small shared server stopped measuring at its time limit before any run passed the 1 s budget, so the hang is neither proven nor ruled out here."
+      : "The analysis found no catastrophic backtracking, but the measured sweep that confirms it did not finish within this small server's time limit, so it is not called safe.")
       + " Finish the measurement on your machine: ");
     const command = document.createElement("code");
     command.textContent = r.finish_command;
