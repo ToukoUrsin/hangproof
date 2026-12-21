@@ -135,6 +135,21 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "test_slow_growth_reads_as_degree_one)",
     ("hangproof/sre_tree.py", "_charset", "@lru_cache(maxsize=4096)", "4096 -> 4095"):
         "a cache one entry smaller returns the same CharSets, only evicting sooner",
+    ("hangproof/fix/rules/collapse.py", "_covers_its_rounds",
+     "return self._sets.chars(*other, flags) <= self._sets.chars(*run[1][2][0], flags)", "0 -> -1"):
+        "run comes from _run_in, which requires is_single_character(av[2]): the body has one "
+        "item, so [-1] is [0]",
+    ("hangproof/fix/rules/search_start.py", "_short_rounds",
+     "while len(body) == 1 and body[0][0] is C.SUBPATTERN and not body[0][1][1] and not "
+     "body[0][1][2]:", "0 -> -1"):
+        "the condition starts with len(body) == 1 and stops there when it is false, so body[-1] "
+        "is body[0] (the body[0][-1] variant is killed by "
+        "test_the_rounds_of_a_body_in_a_capturing_group_are_guarded)",
+    ("hangproof/fix/rules/search_start.py", "_short_rounds", "parts.append((av[2][0], av[0], av[1]))",
+     "0 -> -1"):
+        "the line before checks is_single_character(av[2]), so av[2] has one item and "
+        "av[2][-1] is av[2][0] (the av[-1] variant is killed by "
+        "test_the_rounds_of_a_body_in_a_capturing_group_are_guarded)",
 }
 # why.py's flag table: each of these changes only adds bit 1 to one flag's mask.
 _WHY_FLAG_LINE = '_FLAG_NAMES = (("IGNORECASE", 2), ("LOCALE", 4), ("MULTILINE", 8), ("DOTALL", 16),'
