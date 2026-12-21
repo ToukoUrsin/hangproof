@@ -192,8 +192,9 @@ class AttackBuilder:
                            f"no attack string reached it, so its growth could not be measured")
             pump = Pump(kind, degree, prefix, self.spell(word), self._plain_ending(), where)
             return Confirmed(pump, False, position)
+        tried = len(self._spellings(word))
         self.notes.add(f"dropped the pump {self.spell(word)!r} at {where}: with assertions "
-                       f"evaluated, the work grows only linearly however it is spelled")
+                       f"evaluated, the work grew only linearly in the {tried} spelling(s) tried")
         return None
 
     def committed_growth(self, view: View, position: int, pump: Pump) -> float:

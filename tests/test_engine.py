@@ -1824,6 +1824,38 @@ class UnfinishedSweepTest(unittest.TestCase):
         self.assertIs(worker._unfinished(static, request).verdict, Verdict.UNSUPPORTED)
 
 
+class MixedSpellingFalseSafeTest(EngineCase):
+    r"""False SAFEs of judge round 9 and QA's hunt: a pump spelled with one
+    character cannot satisfy an anchor or a boundary on its loop, so the
+    work looked linear; the runs need two characters (" \n", " a")."""
+
+    CASES = ((r"(?<!^\s)^\s*\#.*$", re.M, "search"),
+             (r"$(?:(?<![\s#])[\s\S]*^){2,}x", re.M, "search"),
+             (r"(?<!\b).*\b.*\n", re.I, "fullmatch"),
+             (r".*\b.*\n", 0, "match"),
+             (r"(?<!\B).*$\Z", re.M, "search"),
+             (r"\b(?:\s|#)*\s(?!\b)\s*\Z", 0, "search"),
+             (r"(?<=^)(?!\s*$)^[\s\S]*\b.*$", re.I | re.M, "fullmatch"),
+             (r"(?<=\b)^.*?x\n*\n", re.M | re.S, "search"),
+             (r"(?<![ \t])\A.*\b\s*\s*\Z", re.I | re.M, "match"))
+
+    def test_each_is_found_by_the_analysis(self):
+        for pattern, flags, mode in self.CASES:
+            with self.subTest(pattern=pattern):
+                result = analyse(pattern, flags, mode)
+                self.assertTrue(result.pumps, result.notes)
+
+    def test_each_is_proven_to_hang(self):
+        for pattern, flags, mode in self.CASES:
+            with self.subTest(pattern=pattern):
+                result = check(pattern, flags, mode, prove=True, fix=False)
+                self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+
+    def test_a_dropped_pump_says_how_many_spellings_were_tried(self):
+        notes = " ".join(analyse(r"(?<!^\s)^\s*\#.*$", re.M).notes)
+        self.assertNotIn("however it is spelled", notes)
+
+
 class MultilineEndTest(EngineCase):
     r"""Under MULTILINE, $ matches before every newline. re.search with
     (?m)^\s*$ on newlines then succeeds at the first start after the first

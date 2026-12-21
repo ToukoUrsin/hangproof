@@ -296,8 +296,12 @@ def attacks(pattern: str, flags: int) -> list[Attack]:
     characters; a lead character before a run of another, or of a pair."""
     tree = parse_tree(pattern, flags)
     nodes = list(dict.fromkeys(_character_nodes(tree.items, tree.flags)))
-    representatives = _one_per_class(sample_alphabet(tree), nodes)[:MAX_REPRESENTATIVES]
-    separators = _one_per_class(SEPARATORS, nodes)
+    # With an anchor or a lookaround, a newline and a word character differ
+    # even where every node reads them alike: '.*\b.*\n' hangs on " a" * n
+    seen_by_assertions = _has_assertion(tree.items)
+    representatives = _one_per_class(sample_alphabet(tree), nodes,
+                                     seen_by_assertions)[:MAX_REPRESENTATIVES]
+    separators = _one_per_class(SEPARATORS, nodes, seen_by_assertions)
     words = [ch for ch in representatives if ch.isalnum() or ch == "_"]
     pairs = [first + second for first, second in permutations(representatives, 2)]
     starters = _starters(tree, representatives)
@@ -325,15 +329,28 @@ def _starters(tree, representatives: list[str]) -> list[str] | None:
     return [ch for ch in representatives if ch in first]
 
 
-def _one_per_class(chars, nodes) -> list[str]:
-    """The first of chars for each class the pattern tells apart: characters
+def _one_per_class(chars, nodes, seen_by_assertions: bool = False) -> list[str]:
+    r"""The first of chars for each class the pattern tells apart: characters
     that every one-character node accepts or rejects alike behave alike in
-    an attack."""
+    an attack, unless an assertion tells them apart (a newline for ^ and $,
+    a word character for \b)."""
     by_signature: dict = {}
     for ch in chars:
         signature = tuple(accepts(op, av, node_flags, ch) for op, av, node_flags in nodes)
+        if seen_by_assertions:
+            signature += (ch == "\n", ch.isalnum() or ch == "_")
         by_signature.setdefault(signature, ch)
     return list(by_signature.values())
+
+
+def _has_assertion(items) -> bool:
+    """Whether the tree holds an anchor, a word boundary or a lookaround."""
+    for op, av in items:
+        if op in (C.AT, C.ASSERT, C.ASSERT_NOT):
+            return True
+        if any(_has_assertion(child) for child in children(op, av)):
+            return True
+    return False
 
 
 def _character_nodes(items, flags: int):

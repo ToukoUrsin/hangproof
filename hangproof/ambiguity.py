@@ -464,12 +464,20 @@ class _PumpFinder:
             while len(chain) >= 2 and not self.attacks.reachable(view.scope,
                                                                  holding[chain[0], chain[1]]):
                 chain, idle = chain[1:], frozenset()
-            if len(chain) < 2:
-                continue
-            start = holding[chain[0], chain[1]]
-            where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
-            found = self.attacks.confirm(view, POLYNOMIAL, len(chain), start, word,
-                                         self._scoped(view, where), idle)
+            found = None
+            # A chain the scan leads can be dropped where the chain after it
+            # holds: in \b(?:\s|#)*\s(?!\b)\s*\Z only the start after a word
+            # character passes \b, so re.search adds nothing, but at that one
+            # start the two loops still split the run (QA, round 9)
+            while found is None and len(chain) >= 2:
+                start = holding[chain[0], chain[1]]
+                where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
+                found = self.attacks.confirm(view, POLYNOMIAL, len(chain), start, word,
+                                             self._scoped(view, where), idle)
+                if found is None:
+                    if self.automaton.search_scan not in loops[chain[0]] or len(chain) < 3:
+                        break
+                    chain, idle = chain[1:], frozenset()
             if found is not None:
                 confirmed.append(found)
                 chain_parts[id(found)] = [loops[i] for i in chain]
