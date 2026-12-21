@@ -101,6 +101,38 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "for the first comparison: run counts never fall, so large == small with larger > large "
         "would need work flat from 32 to 64 pumps that then grows, which a pump never shows; "
         "the second comparison's mutant raises on log2(0) and is killed",
+    ("hangproof/prove.py", "time", "return self.run(pattern, flags, method, [text], timeout_s)[0]",
+     "0 -> -1"):
+        "run() returns one MatchRun per text unless stop_at_timeout or a deadline cuts the list "
+        "short; time() passes one text and neither, so the list has one item and [-1] is [0]",
+    ("hangproof/prove.py", "_timed",
+     "run = child.run(pattern, flags, mode, [text], max(wall, 0.0), cpu_limit_s=cpu_limit_s)[0]",
+     "0 -> -1"):
+        "one text and neither stop_at_timeout nor a deadline: run() returns exactly one MatchRun",
+    ("hangproof/sre_tree.py", "with_children", "return (op, kids[0])", "0 -> -1"):
+        "children() gives an atomic group exactly one child sequence, so kids has one item",
+    ("hangproof/sre_tree.py", "_charset", "@lru_cache(maxsize=4096)", "4096 -> 4097"):
+        "a cache one entry larger returns the same CharSets, only evicting later",
+    ("hangproof/syntax.py", "sample_points", "members.update(range(item[1], item[2] + 1))", "1 -> 0"):
+        "members is read only as members | ends, and ends already holds the range's upper end, "
+        "so leaving it out of members changes no point (the item[1] -> item[0] mutant of this "
+        "line raises a TypeError and is killed)",
+    ("hangproof/alphabet.py", "_readability", "rank = 2", "2 -> 1"):
+        "the rank is only a sort key with the code point second; ranked 1, capitals tie with "
+        "digits, and every digit (48-57) sorts before every capital (65-90) either way",
+    ("hangproof/sweep.py", "_pump_of",
+     "degree = max(1, round(math.log2(steepest))) if steepest > 1 else 1", "> -> >="):
+        "at steepest == 1, max(1, round(log2(1))) is 1, the else value",
+    ("hangproof/sweep.py", "_pump_of",
+     "degree = max(1, round(math.log2(steepest))) if steepest > 1 else 1", "1 -> 0"):
+        "the threshold moved to 0: for 0 < steepest <= 1, max(1, round(log2(steepest))) is 1, the "
+        "else value (the max and else mutants with this change are killed by "
+        "test_slow_growth_reads_as_degree_one)",
+    ("hangproof/sweep.py", "_pump_of",
+     "degree = max(1, round(math.log2(steepest))) if steepest > 1 else 1", "1 -> 2"):
+        "the threshold moved to 2: for 1 < steepest <= 2, round(log2(steepest)) is 0 or 1, so the "
+        "degree is 1, the else value (the max and else mutants with this change are killed by "
+        "test_slow_growth_reads_as_degree_one)",
 }
 CHECKPOINT_EVERY = 10
 # Set in every test run of a copy, whose sources ast.unparse has rewritten:

@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import ExitStack
 from pathlib import Path
 from re import _constants as C
@@ -379,6 +380,197 @@ class SweepReadingTest(unittest.TestCase):
     def test_heavy_at_exactly_the_exponential_length_reads_as_exponential(self):
         screened = _Screened(self.ATTACK, ((EXPONENTIAL_CHARS, 0.1),), heavy=True)
         self.assertEqual(_pump_of(screened).kind, EXPONENTIAL)
+
+
+class FreezeRunSurvivorTest(unittest.TestCase):
+    """Survivors of the freeze mutation run at 253d224, each killed by name."""
+
+    def why_text(self, pattern, mode="match"):
+        why = analyse(pattern, 0, mode).pumps[0].why
+        self.assertIsNotNone(why, pattern)
+        return why.text
+
+    # why.py _way: "splits[1]" -> "splits[0]" shows one split twice.
+    def test_two_round_splits_are_both_shown(self):
+        text = self.why_text(r"(?:a{2}|a{3})*b")
+        shown = re.search(r"split into rounds as (\S+) or as (\S+) ", text)
+        self.assertIsNotNone(shown, text)
+        self.assertNotEqual(shown.group(1), shown.group(2))
+
+    # why.py _way: "a[:2] == b[:2]" -> "a[:1] == b[:1]": the same position
+    # starting rounds of two different loops is not a path that reads nothing.
+    def test_one_character_starting_rounds_of_two_loops_names_both(self):
+        self.assertIn("starts a new round of (((a+)+)+)+ or starts a new round of ((a+)+)+",
+                      self.why_text(r"((((a+)+)+)+)+$"))
+
+    # why.py _step: "span[0]" -> "span[-1]" in the column wording.
+    def test_two_alternatives_starting_a_round_are_told_apart_by_column(self):
+        self.assertIn("is read by the a at column 4, starting a new round or is read by the a "
+                      "at column 6", self.why_text(r"(?:a|a?)+b"))
+
+    # why.py _FLAG_NAMES: MULTILINE's bit 8 -> 7.
+    def test_an_inline_multiline_flag_is_named(self):
+        self.assertIn("with re.MULTILINE", self.why_text(r"(?m)^(a+)+$"))
+
+    # syntax.py MAX_NESTING: 200 -> 201.
+    def test_groups_nested_one_past_the_limit_are_refused_and_at_it_accepted(self):
+        from hangproof import syntax
+        with self.assertRaises(syntax.NestingTooDeep):
+            syntax.parse("(" * 201 + "a" + ")" * 201)
+        syntax.parse("(" * 200 + "a" + ")" * 200)
+
+    # syntax.py _subpatterns: a conditional's "av[1:]" -> "av[2:]" skips its yes branch.
+    def test_nesting_inside_a_conditionals_yes_branch_counts(self):
+        from hangproof import syntax
+        with self.assertRaises(syntax.NestingTooDeep):
+            syntax.parse("(a)?(?(1)" + "(" * 200 + "b" + ")" * 200 + "|c)")
+
+    # syntax.py CharSet.categories: "== 'category'" -> "!=".
+    def test_only_class_categories_are_categories(self):
+        from re import _parser
+        from hangproof.sre_tree import charset_of
+        plain = list(_parser.parse("[a-c]", 0))[0]
+        digits = list(_parser.parse(r"[\da]", 0))[0]
+        self.assertEqual(charset_of(*plain, 0).categories(), set())
+        self.assertEqual(len(charset_of(*digits, 0).categories()), 1)
+
+    # diff.py _Source.read: the reason for an unreadable file -> None.
+    def test_a_file_that_is_not_utf8_is_refused_with_a_reason(self):
+        from hangproof.diff import _Source
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "latin.py")
+            path.write_bytes(b"x = '\xe9'\n")
+            self.assertEqual(_Source.read(str(path)),
+                             "cannot re-read the file as UTF-8 Python (UnicodeDecodeError)")
+
+    # scan.py _bind_from_import: dropping the RE_CALLS update for "from re import *".
+    def test_a_star_import_binds_every_re_function(self):
+        import ast
+        from hangproof.scan import _bind_from_import
+        functions, flags = {}, {}
+        _bind_from_import(ast.alias(name="*"), functions, flags)
+        self.assertEqual(functions.get("search"), "search")
+        self.assertEqual(functions.get("fullmatch"), "fullmatch")
+
+    # generate.py _replace: "text[index + 1:]" -> "text[index + 0:]" inserts instead.
+    def test_replacing_a_character_keeps_the_length(self):
+        from hangproof.generate import StringGenerator
+        generator = StringGenerator(parse_tree("[abc]+", 0), seed=3)
+        for _ in range(20):
+            self.assertEqual(len(generator._replace("abcabc", ())), 6)
+
+    # sre_shape.py shape_problems: dropping the _EXTRA_CASES problem.
+    def test_a_casefix_table_that_is_not_a_dict_is_named(self):
+        from types import SimpleNamespace
+        from re import _constants, _parser
+        from hangproof.sre_shape import shape_problems
+        problems = shape_problems(_parser, _constants, SimpleNamespace(_EXTRA_CASES=[]))
+        self.assertEqual(problems, ["re._casefix._EXTRA_CASES is not a dict"])
+
+    # prove.py ChildMatcher.__exit__: dropping self.close() leaves the child running.
+    def test_leaving_the_with_block_stops_the_child(self):
+        with ChildMatcher() as child:
+            child.time("a", 0, "search", "a", 10.0)
+            self.assertIsNotNone(child._process)
+        self.assertIsNone(child._process)
+
+
+class ProveWithFakeTimesTest(unittest.TestCase):
+    """prove() over a fake timing call (no child process), so the branches that
+    real CPU times reach only on a slow or busy machine run every time."""
+
+    POLY = Pump(POLYNOMIAL, 2, "", "a", "!", "test")
+
+    def prove_with(self, cost_of, timed=None):
+        lengths = []
+
+        def fake(child, pattern, flags, mode, text, cpu_limit_s, allowance):
+            lengths.append(len(text))
+            cost = cost_of(len(text))
+            run = MatchRun(min(cost, cpu_limit_s), None, cost > cpu_limit_s,
+                           cpu_seconds=min(cost, cpu_limit_s))
+            allowance.spend([run])
+            return run
+
+        with unittest.mock.patch.object(prove, "_timed", timed or fake):
+            proof = prove.prove("a*a*!", 0, "match", self.POLY, budget_s=1.0,
+                                per_try_timeout_s=2.0, deadline_s=60.0)
+        return proof, lengths
+
+    # prove(): dropping "runs += _bisect(...)"; _bisect: "high - low > 1" -> "> 0".
+    def test_a_jump_into_the_kill_is_bisected_once_per_length(self):
+        # under 701 characters a run costs 1 ms, from 701 on it is killed
+        proof, lengths = self.prove_with(lambda chars: 0.001 if chars <= 700 else 100.0)
+        self.assertIn(700, [chars for chars, _ in proof.curve])
+        self.assertEqual(len(lengths), len(set(lengths)), "no length is timed twice")
+
+    # prove(): "STARVED if _starved(run) else ..." negated.
+    def test_a_run_stopped_by_the_wall_clock_backstop_says_so(self):
+        def starved(child, pattern, flags, mode, text, cpu_limit_s, allowance):
+            return MatchRun(cpu_limit_s, None, timed_out=True, crashed=False, cpu_seconds=None)
+        proof, _ = self.prove_with(None, timed=starved)
+        self.assertIn(prove.STARVED, proof.growth)
+
+    # _fill_for_fit: "len(strong) >= FIT_MIN_POINTS" -> ">".
+    def test_exactly_enough_points_for_the_fit_adds_no_run(self):
+        runs = [prove.Run(8, 9, 0.001), prove.Run(16, 17, 0.05), prove.Run(32, 33, 0.3),
+                prove.Run(64, 65, 2.0)]
+        self.assertEqual(len({r.n for r in runs if r.seconds >= prove.FIT_FLOOR_S}), prove.FIT_MIN_POINTS)
+        asked = []
+        self.assertEqual(prove._fill_for_fit(lambda n, timeout: asked.append(n), runs, 1.0, 10.0), [])
+        self.assertEqual(asked, [])
+
+
+class FreezeRunEngineSurvivorTest(unittest.TestCase):
+    """More survivors of the freeze mutation run at 253d224, in the analysis
+    and the measured checks around it."""
+
+    # ambiguity.py _coarse_analysis: dropping notes.add(COARSE_NOTE). A small
+    # work limit sends the pattern to the coarse model in milliseconds.
+    def test_a_finding_in_the_coarse_model_says_so(self):
+        from hangproof import ambiguity
+        result = analyse(r"(.*a){20}", 0, "search", work_limit=20_000)
+        self.assertTrue(result.pumps)
+        self.assertIn(ambiguity.COARSE_NOTE, result.notes)
+
+    # api.py _why_harmless: "return BOUNDED_AND_LINEAR" -> "return None".
+    def test_bounded_pumps_with_a_linear_proof_are_harmless(self):
+        proof = Proof("re.search", ((50_000, 0.0001), (100_000, 0.0002)), False, "linear")
+        pump = Pump(POLYNOMIAL, 2, "", "a", "!", "test", bound=1000)
+        self.assertEqual(api._why_harmless("(?:a|b){1000}c", 0, "search", (pump,), proof),
+                         api.BOUNDED_AND_LINEAR)
+
+    # api.py _stays_linear: "2 * longer <= CAP_CHARS" -> "<": a proof whose longest
+    # run is half the cap could still have doubled, so it did not reach the cap.
+    def test_a_proof_that_stopped_at_half_the_cap_is_not_linear_to_it(self):
+        half = prove.CAP_CHARS // 2
+        proof = Proof("re.search", ((half // 2, 0.0001), (half, 0.0001)), False, "linear")
+        self.assertFalse(api._stays_linear(proof))
+
+    # alphabet.py _readability: upper case "rank = 2" -> 3 ties it with punctuation.
+    def test_capital_letters_read_before_punctuation(self):
+        from hangproof.alphabet import _readability
+        self.assertLess(_readability("Z"), _readability("!"))
+
+    # sweep.py _pump_of: "max(1, round(log2(steepest)))" and "else 1" with 1 -> 0:
+    # growth too slow to round to a degree is still at least linear.
+    def test_slow_growth_reads_as_degree_one(self):
+        attack = Attack("", "a", "!")
+        for curve in (((1_000, 0.10), (2_000, 0.12)), ((1_000, 0.10), (2_000, 0.09))):
+            with self.subTest(curve=curve):
+                self.assertEqual(_pump_of(_Screened(attack, curve)).degree, 1)
+
+    # nfa.py _word_positions: "scope_stack[-1]" -> "scope_stack[0]" puts a word
+    # list inside an atomic group at the top level, where it could backtrack.
+    def test_a_word_list_inside_an_atomic_group_keeps_its_commitment(self):
+        self.assertEqual(analyse(r"(?:(?>foo|foobar|bar))*x", 0, "match").pumps, ())
+        self.assertTrue(analyse(r"(?:foo|foobar|bar)*x", 0, "match").pumps)
+
+    # paths.py Paths.passing: "min(2, ...)" -> "min(1, ...)": a lookahead-gated
+    # second parse of the way back still doubles the ways.
+    def test_a_gated_empty_parse_still_counts_as_a_second_way(self):
+        pumps = analyse(r"(?:a(?=a)|a)*b", 0, "match").pumps
+        self.assertEqual([(pump.kind, pump.pump) for pump in pumps[:1]], [(EXPONENTIAL, "a")])
 
 
 @unittest.skipIf(os.environ.get(MUTATION_COPY_ENV), "the table names lines as written; "
