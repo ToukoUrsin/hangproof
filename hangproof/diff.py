@@ -35,6 +35,7 @@ class SiteOutcome:
     verdict: Verdict
     rewritten: bool
     reason: str = ""          # why not rewritten; for a rewritten site, an optional note
+    needs_python: str = ""    # Fix.needs_python of a rewritten site: the oldest Python it needs
 
 
 def rewrite_literal(literal: str, value: str) -> str | None:
@@ -92,7 +93,8 @@ def plan(root: str, checked, base: str = os.curdir) -> tuple[str, list[SiteOutco
                                  edits.setdefault(path, {}))
         rewritten = reason is None
         note = _rewritten_note(site) if rewritten else reason
-        outcomes.append(SiteOutcome(site.file, site.line, result.verdict, rewritten, note))
+        needs = result.fix.needs_python if rewritten else ""
+        outcomes.append(SiteOutcome(site.file, site.line, result.verdict, rewritten, note, needs))
     diff = "".join(_file_diff(sources[path], spans, base)
                    for path, spans in edits.items() if spans)
     return diff, outcomes

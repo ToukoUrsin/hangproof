@@ -24,14 +24,21 @@ __all__ = ["alternation_rewrite", "atomic_rewrites", "candidates", "collapse_rew
            "first_delimiter_rewrite", "possessive_rewrite", "search_start_rewrite"]
 
 
-def candidates(tree: Tree, mode: str):
+def candidates(tree: Tree, mode: str, modern: bool = True):
     """Every rewrite to try, most certain first: the exact rules alone, then
-    combined, then the atomic groups that only the differential test can vouch for."""
-    exact = (alternation_rewrite(tree), collapse_rewrite(tree), first_delimiter_rewrite(tree, mode),
-             possessive_rewrite(tree), search_start_rewrite(tree, mode),
-             combined_rewrite(tree, mode))
+    combined, then the atomic groups that only the differential test can vouch for.
+
+    modern=False leaves out what only Python 3.11+ compiles (possessive
+    quantifiers, atomic groups): the possessive and atomic rules, and the
+    first-delimiter scan written greedy instead.
+    """
+    exact = (alternation_rewrite(tree), collapse_rewrite(tree),
+             first_delimiter_rewrite(tree, mode, possessive=modern),
+             possessive_rewrite(tree) if modern else None, search_start_rewrite(tree, mode),
+             combined_rewrite(tree, mode, modern))
     yield from (rewrite for rewrite in exact if rewrite is not None)
-    yield from atomic_rewrites(tree)
+    if modern:
+        yield from atomic_rewrites(tree)
 
 
 def _first_proven_atomic(tree: Tree) -> Rewrite | None:
@@ -39,7 +46,7 @@ def _first_proven_atomic(tree: Tree) -> Rewrite | None:
                  if all(step.exact for step in rewrite.steps)), None)
 
 
-def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
+def combined_rewrite(tree: Tree, mode: str, modern: bool = True) -> Rewrite | None:
     """The exact rewrites applied in turn. Each keeps meaning, so their
     composition does; some hangs need several, e.g. .*.*=.* under search
     needs .*.* collapsed, the start guarded and the last .* possessive.
@@ -47,11 +54,13 @@ def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     Alternations are simplified first, since merging alternatives into one
     class can expose a collapse of nested repeats. The start is guarded
     before scans are cut short or made possessive because the guard's proof
-    relies on the leading repeat still trying every count.
+    relies on the leading repeat still trying every count. modern=False
+    keeps to what Pythons before 3.11 compile (see candidates).
     """
     current, applied = tree, []
     rules = (alternation_rewrite, collapse_rewrite, partial(search_start_rewrite, mode=mode),
-             partial(first_delimiter_rewrite, mode=mode), possessive_rewrite)
+             partial(first_delimiter_rewrite, mode=mode, possessive=modern))
+    rules += (possessive_rewrite,) if modern else ()
     for rule in rules:
         rewrite = rule(current)
         if rewrite is not None:
@@ -59,7 +68,7 @@ def combined_rewrite(tree: Tree, mode: str) -> Rewrite | None:
             applied.append(rewrite)
     # Last, the atomic groups whose proof holds: they rest only on the loop's
     # body and on what follows it, which the rules above do not make wider.
-    proven = _first_proven_atomic(current)
+    proven = _first_proven_atomic(current) if modern else None
     while proven is not None:
         current = replace(current, items=proven.items)
         applied.append(proven)

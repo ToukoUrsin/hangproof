@@ -17,7 +17,7 @@ from ..tree import BACKREFERENCES, Rewrite, contains_op, flatten_groups, is_sing
 from ..writer import write_node, write_sequence
 
 
-def first_delimiter_rewrite(tree: Tree, mode: str) -> Rewrite | None:
+def first_delimiter_rewrite(tree: Tree, mode: str, possessive: bool = True) -> Rewrite | None:
     """B{m,}?D -> B{m}(?:B but not D)*+D: a lazy repeat of one class B,
     followed by a one-character D, stops at the first D past its minimum,
     when the rest T of the pattern after D cannot succeed after a later D
@@ -37,8 +37,14 @@ def first_delimiter_rewrite(tree: Tree, mode: str) -> Rewrite | None:
     unchanged. So if T fails after p1 the original fails too, and if it
     succeeds both return that same match. Patterns with backreferences are
     left alone, since T could then see the different group texts.
+
+    possessive=False writes the scan greedy, (?:B but not D)*, for Pythons
+    before 3.11: the scan's class leaves D out, so whatever it gives back is
+    never a D, and D, which must come next, fails there at once. Greedy and
+    possessive then reach the same D the same way; the greedy one only takes
+    a step per character it gives back.
     """
-    writer = _DelimiterWriter(tree, mode)
+    writer = _DelimiterWriter(tree, mode, possessive)
     items = writer.sequence(tree.items, tree.flags, [])
     if not writer.steps:
         return None
@@ -48,7 +54,8 @@ def first_delimiter_rewrite(tree: Tree, mode: str) -> Rewrite | None:
 class _DelimiterWriter:
     """Rebuilds a tree, ending eligible lazy scans at their first delimiter."""
 
-    def __init__(self, tree: Tree, mode: str):
+    def __init__(self, tree: Tree, mode: str, possessive: bool):
+        self._possessive = possessive
         self._sets = FirstSets(tree)
         self._names = tree.group_names
         self._mode = mode
@@ -92,7 +99,8 @@ class _DelimiterWriter:
     def _scan_to_first(self, op, av, flags: int, delimiter) -> list:
         low, _, body = av
         minimum = [] if low == 0 else body if low == 1 else [(C.MAX_REPEAT, (low, low, body))]
-        scan = [(C.POSSESSIVE_REPEAT, (0, C.MAXREPEAT, _without(body[0], delimiter, flags)))]
+        scan_op = C.POSSESSIVE_REPEAT if self._possessive else C.MAX_REPEAT
+        scan = [(scan_op, (0, C.MAXREPEAT, _without(body[0], delimiter, flags)))]
         stop = write_node(*delimiter, self._names)
         self.steps.append(FixStep("first delimiter", write_node(op, av, self._names),
                                   write_sequence(minimum + scan, self._names),

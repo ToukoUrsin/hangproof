@@ -27,6 +27,7 @@ from ..model import FINITE, MODES, Fix
 from ..prove import ChildMatcher
 from .rules import candidates
 from .verify import FAST_S, OutOfWork, Residual, SearchStopped, Verifier
+from .tree import NEW_SYNTAX_PYTHON, needs_python
 from .writer import write_pattern
 
 __all__ = ["DEFAULT_ATTACK_CHARS", "FAST_S", "FIX_SAFETY_NET_S", "FIX_WORK_LIMIT", "FixSearch",
@@ -76,15 +77,17 @@ class FixSearch:
 
 def suggest(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed: int = 0,
             attack_chars: int = DEFAULT_ATTACK_CHARS, work_limit: int = FIX_WORK_LIMIT,
-            deadline_s: float = FIX_SAFETY_NET_S) -> Fix | None:
+            deadline_s: float = FIX_SAFETY_NET_S,
+            target_python: tuple[int, int] | None = None) -> Fix | None:
     """The fix that search() finds; see there."""
     return search(pattern, flags, mode, pumps, samples, seed, attack_chars, work_limit,
-                  deadline_s).fix
+                  deadline_s, target_python).fix
 
 
 def search(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed: int = 0,
            attack_chars: int = DEFAULT_ATTACK_CHARS, work_limit: int = FIX_WORK_LIMIT,
-           deadline_s: float = FIX_SAFETY_NET_S) -> FixSearch:
+           deadline_s: float = FIX_SAFETY_NET_S,
+           target_python: tuple[int, int] | None = None) -> FixSearch:
     """Find a rewrite of pattern that defuses every pump and means the same.
 
     attack_chars is the attack length the rewrite must survive in under
@@ -96,6 +99,12 @@ def search(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed
     when no candidate even defuses the attacks. The search stops after
     work_limit strings run in the child, or at the deadline_s safety net;
     stopped_by then says which, and the fix is the best found so far.
+
+    target_python (major, minor) is the oldest Python the rewrite must
+    compile on; below 3.11 no rewrite with possessive quantifiers or atomic
+    groups is offered. None means the running interpreter. The rewrite is
+    always verified on the running interpreter, and Fix.needs_python says
+    which Python it needs.
     """
     if mode not in MODES:
         raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}")
@@ -115,7 +124,8 @@ def search(pattern: str, flags: int, mode: str, pumps, samples: int = 5000, seed
         try:
             verifier = Verifier(pattern, flags, mode, pumps, samples, seed, attack_chars, child,
                                 deadline=started + deadline_s, work_limit=work_limit)
-            _try_candidates(tree, mode, verifier, choice)
+            modern = target_python is None or tuple(target_python) >= NEW_SYNTAX_PYTHON
+            _try_candidates(tree, mode, verifier, choice, modern)
         except SearchStopped as stop:
             stopped_by = WORK_LIMIT if isinstance(stop, OutOfWork) else TIME_LIMIT
             work = 0 if verifier is None else verifier.work
@@ -131,17 +141,21 @@ def _stopped(result: FixSearch) -> FixSearch:
     return replace(result, fix=replace(result.fix, how=f"{result.fix.how}; {result.note}"))
 
 
-def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice) -> None:
-    """Check each candidate in order until one is verified and safe."""
+def _try_candidates(tree, mode: str, verifier: Verifier, choice: _Choice,
+                    modern: bool = True) -> None:
+    """Check each candidate in order until one is verified and safe; with
+    modern False, only candidates that Pythons before 3.11 compile."""
     tried = {verifier.pattern, write_pattern(tree.items, tree)}
-    for rewrite in candidates(tree, mode):
+    for rewrite in candidates(tree, mode, modern):
         candidate = write_pattern(rewrite.items, tree)
-        if candidate in tried:
+        needs = needs_python(rewrite.items)
+        if candidate in tried or (needs and not modern):
             continue
         tried.add(candidate)
         fix = verifier.check(candidate, rewrite.steps)
         if fix is None:
             continue
+        fix = replace(fix, needs_python=needs)
         if not fix.verified:
             choice.offer_unverified(fix)
             continue

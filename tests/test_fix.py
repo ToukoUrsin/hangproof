@@ -6,6 +6,8 @@ that changes meaning is never called verified, and names a string where the
 two really differ; and when no rewrite works it says so.
 """
 import contextlib
+import io
+import json
 import math
 import os
 import re
@@ -20,6 +22,9 @@ from hangproof import ambiguity
 from hangproof.api import check
 from hangproof.fix import FAST_S, NOT_MEASURED, WORK_LIMIT, _Choice, search, suggest
 from hangproof.firstchars import FirstSets
+from hangproof.fix.rules import candidates
+from hangproof.fix.tree import contains_op
+from re import _constants as C
 from hangproof.fix.rules import (alternation_rewrite, atomic_rewrites, collapse_rewrite,
                                  combined_rewrite, first_delimiter_rewrite, possessive_rewrite,
                                  search_start_rewrite)
@@ -851,6 +856,45 @@ class _StoppingVerifier:
 
     def residual(self, pattern):
         raise OutOfWork
+
+
+class TargetPythonTest(unittest.TestCase):
+    """Rewrites for a project that supports Pythons before 3.11 (judge round 11)."""
+
+    CONFIGOBJ = r"(.+?)\((.*)\)"
+
+    def test_the_default_rewrite_says_it_needs_3_11(self):
+        fix = suggest(self.CONFIGOBJ, 0, "match", [pump("", "(", "", "polynomial")],
+                      samples=TEST_SAMPLES, attack_chars=5_000)
+        self.assertTrue(fix.verified, fix.how)
+        self.assertIn("*+", fix.pattern)
+        self.assertEqual(fix.needs_python, "3.11")
+
+    def test_below_3_11_no_possessive_or_atomic_syntax_is_offered(self):
+        fix = suggest(self.CONFIGOBJ, 0, "match", [pump("", "(", "", "polynomial")],
+                      samples=TEST_SAMPLES, attack_chars=5_000, target_python=(3, 7))
+        self.assertTrue(fix.verified, fix.how)
+        self.assertEqual(fix.needs_python, "")
+        self.assertNotRegex(fix.pattern, r"[*+?}]\+|\(\?>")
+        self.assertEqual(rewritten(first_delimiter_rewrite, self.CONFIGOBJ, "match"),
+                         r"(.[^\(\x0a]*+)\((.*)\)")
+        self.assertEqual(fix.pattern, r"(.[^\(\x0a]*)\((.*)\)")
+
+    def test_the_command_line_flag_reaches_the_fix_and_the_json_says_so(self):
+        from hangproof.__main__ import main
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["check", "--mode", "match", "--no-prove", "--target-python", "3.7", "--json",
+                  self.CONFIGOBJ])
+        fix = json.loads(out.getvalue())["fix"]
+        self.assertEqual((fix["needs_python"], fix["python"]),
+                         ("", "needs no newer Python than the original"))
+
+    def test_the_rules_for_old_pythons_emit_no_new_syntax(self):
+        tree = parse_tree(r"^(\w+\s?)*$", 0)
+        for rewrite in candidates(tree, "search", modern=False):
+            self.assertFalse(contains_op(rewrite.items, (C.POSSESSIVE_REPEAT, C.ATOMIC_GROUP)),
+                             rewrite.how)
 
 
 class StillHangingRewriteTest(unittest.TestCase):

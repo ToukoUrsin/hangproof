@@ -499,6 +499,14 @@ class Verifier:
             raise OutOfTime
 
 
+def describe_python(needs_python: str) -> str:
+    """The Python a rewrite needs, worded once for the CLI, the JSON and the diff."""
+    if needs_python:
+        return (f"needs Python {needs_python}+ (possessive quantifiers or atomic groups); "
+                "--target-python X.Y finds rewrites for an older Python")
+    return "needs no newer Python than the original"
+
+
 def describe_evidence(exact: bool, agreed: int) -> str:
     """What vouches for a rewrite, worded once for the CLI, the JSON and the page."""
     if exact:

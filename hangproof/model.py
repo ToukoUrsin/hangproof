@@ -138,6 +138,10 @@ class Fix:
     # "every step proven by a rule; same results on N test strings" or
     # "tested on N strings, not proven by a rule" (fix/verify.py).
     evidence: str = ""
+    # The oldest Python whose re compiles the rewrite, when it is newer than
+    # what the original needs: "3.11" for possessive quantifiers and atomic
+    # groups; "" when the rewrite adds no such syntax.
+    needs_python: str = ""
 
     @property
     def verified(self) -> bool:

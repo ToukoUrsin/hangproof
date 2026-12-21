@@ -230,7 +230,7 @@ class InProcessCommandTest(unittest.TestCase):
         self.assertEqual(stderr.splitlines(), [
             f"the diff's paths are relative to {root}: apply it with patch -p1 -d '{root}', "
             f"or with git apply run from '{root}'",
-            "app.py:2  hangs-proven  rewritten"])
+            "app.py:2  hangs-proven  rewritten; needs no newer Python than the original"])
 
     def test_scan_diff_of_several_folders_names_files_from_their_common_parent(self):
         rewrite = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0, verified_for=proving.CALLS)

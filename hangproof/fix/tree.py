@@ -60,6 +60,17 @@ def flatten_groups(items) -> list:
     return linear
 
 
+# Syntax that re accepts only from Python 3.11 on.
+NEW_SYNTAX = (C.POSSESSIVE_REPEAT, C.ATOMIC_GROUP)
+NEW_SYNTAX_PYTHON = (3, 11)
+
+
+def needs_python(items) -> str:
+    """"3.11" when items use possessive quantifiers or atomic groups, which
+    re accepts only from Python 3.11 on; "" when they use neither."""
+    return ".".join(map(str, NEW_SYNTAX_PYTHON)) if contains_op(items, NEW_SYNTAX) else ""
+
+
 def referenced_groups(items) -> set:
     """The group numbers a backreference or a conditional in items refers to."""
     found = set()

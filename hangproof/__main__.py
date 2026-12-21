@@ -33,6 +33,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 
 from . import api, diff, report  # noqa: E402
+from .fix.verify import describe_python  # noqa: E402
 from .model import Result, Verdict  # noqa: E402
 from .scan import ScanReport, Skipped, scan  # noqa: E402
 
@@ -188,6 +189,7 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--no-prove", action="store_true", help="static analysis only; no timing")
     check.add_argument("--no-fix", action="store_true", help="do not look for a rewrite")
     check.add_argument("--json", action="store_true", help="print JSON instead of text")
+    _add_target_python(check)
     check.set_defaults(run=_run_check)
 
     scan_command = commands.add_parser("scan", help="check every literal regex in Python files",
@@ -197,6 +199,7 @@ def _build_parser() -> argparse.ArgumentParser:
     scan_command.add_argument("--no-prove", action="store_true",
                               help="static analysis only: do not measure the sites it flags")
     _add_budget(scan_command)
+    _add_target_python(scan_command)
     output = scan_command.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="print JSON instead of text")
     output.add_argument("--diff", action="store_true",
@@ -228,6 +231,20 @@ def _flag_letters(letters: str) -> int:
     return flags
 
 
+def _add_target_python(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--target-python", type=_python_version, default=None, metavar="X.Y",
+                         help="the oldest Python a suggested rewrite must compile on (default: "
+                              "this interpreter); below 3.11 no rewrite uses possessive "
+                              "quantifiers or atomic groups")
+
+
+def _python_version(text: str) -> tuple[int, int]:
+    match = re.fullmatch(r"3\.(\d{1,2})", text.strip())
+    if match is None:
+        raise argparse.ArgumentTypeError(f"not a Python 3 version like 3.8: {text!r}")
+    return (3, int(match.group(1)))
+
+
 def _budget_seconds(text: str) -> float:
     try:
         seconds = float(text)
@@ -244,7 +261,8 @@ def _run_check(args: argparse.Namespace) -> int:
     pattern = _pattern_from_stdin() if args.pattern == "-" else _pattern_from_argv(args.pattern)
     _validate(pattern, args.mode, args.budget)
     result = api.check(pattern, args.flags, args.mode, prove=not args.no_prove,
-                       fix=not args.no_fix, budget_s=args.budget, pasted=True)
+                       fix=not args.no_fix, budget_s=args.budget, pasted=True,
+                       target_python=args.target_python)
     return _emit_result(result, args.json)
 
 
@@ -262,7 +280,8 @@ def _run_scan(args: argparse.Namespace) -> int:
     except FileNotFoundError as error:
         raise UsageError(str(error)) from None
     checked, too_long = _check_sites(found, prove=not args.no_prove or args.diff,
-                                     fix=args.diff, budget_s=args.budget)
+                                     fix=args.diff, budget_s=args.budget,
+                                     target_python=args.target_python)
     skipped = found.skipped + too_long
     # File names are relative to the one path given, or (with several) to here.
     root = args.paths[0] if len(args.paths) == 1 else os.curdir
@@ -289,6 +308,7 @@ def _print_diff(root: str, base: str, checked, skipped) -> None:
     for outcome in outcomes:
         if outcome.rewritten:
             action = f"rewritten ({outcome.reason})" if outcome.reason else "rewritten"
+            action += f"; {describe_python(outcome.needs_python)}"
         else:
             action = f"not rewritten: {outcome.reason}"
         print(f"{outcome.file}:{outcome.line}  {outcome.verdict.value}  {action}",
@@ -298,7 +318,8 @@ def _print_diff(root: str, base: str, checked, skipped) -> None:
         print(f"{where}  skipped  {item.reason}", file=sys.stderr)
 
 
-def _check_sites(found: ScanReport, prove: bool, fix: bool, budget_s: float):
+def _check_sites(found: ScanReport, prove: bool, fix: bool, budget_s: float,
+                 target_python: tuple[int, int] | None = None):
     """Check each site once per distinct (pattern, flags, modes): code bases repeat regexes.
 
     Every site is analysed statically; only the ones that can hang are then
@@ -315,18 +336,19 @@ def _check_sites(found: ScanReport, prove: bool, fix: bool, budget_s: float):
             continue
         key = (site.pattern, site.flags, site.modes)
         if key not in cache:
-            cache[key] = _check_site(site, prove, fix, budget_s)
+            cache[key] = _check_site(site, prove, fix, budget_s, target_python)
         checked.append((site, cache[key]))
     return checked, tuple(too_long)
 
 
-def _check_site(site, prove: bool, fix: bool, budget_s: float) -> Result:
+def _check_site(site, prove: bool, fix: bool, budget_s: float,
+                target_python: tuple[int, int] | None = None) -> Result:
     static = api.check_worst(site.pattern, site.flags, site.modes, prove=False, fix=False,
                              budget_s=budget_s)
     if static.verdict is not Verdict.CAN_HANG or not (prove or fix):
         return static
     return api.check(site.pattern, site.flags, static.mode, prove=prove, fix=fix,
-                     budget_s=budget_s)
+                     budget_s=budget_s, target_python=target_python)
 
 
 def _scan_exit_code(checked, skipped) -> int:

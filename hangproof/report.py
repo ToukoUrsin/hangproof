@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 
-from .fix.verify import CALL_SHAPES, SHAPE_WORDS
+from .fix.verify import CALL_SHAPES, SHAPE_WORDS, describe_python
 from .model import (EXPONENTIAL, FINITE, SEVERE, SEVERE_INPUT_CHARS, Fix, FixStep, Proof, Pump,
                     Result, Verdict, Why)
 from .sweep import LINEAR_BUT_SLOW
@@ -174,7 +174,9 @@ def result_to_json(result: Result) -> dict:
                   counterexample (null), residual ("safe", a growth, or ""),
                   verified_for (call shapes the rewrite was checked in),
                   steps [{rule, before, after, reason, exact}], shortfall (null),
-                  evidence (str: what vouches for it, as the fixer words it)}
+                  evidence (str: what vouches for it, as the fixer words it),
+                  needs_python ("3.11" when it uses possessive or atomic syntax, else ""),
+                  python (str: that requirement in words)}
     candidate    null | a rewrite that failed verification, same keys as fix with
                  verified false and counterexample or shortfall saying why; never apply it
     unsupported  [str], constructs that stopped the analysis
@@ -350,6 +352,7 @@ def _fix_rows(fix: Fix, width: int) -> list[str]:
     rows = ["P = " + _display_literal(fix.pattern)] + _step_rows(fix.steps, width)
     after = format_duration(fix.attack_seconds_after)
     rows.append(f"evidence: the attack now runs in {after}; {evidence_text(fix)}")
+    rows.append("python: " + describe_python(fix.needs_python))
     rows += _drop_in_rows(fix)
     if fix.residual:
         rows.append("residual worst case: " + _residual_text(fix.residual))
@@ -551,6 +554,7 @@ def _fix_to_json(fix: Fix | None) -> dict | None:
             "counterexample": fix.counterexample, "residual": fix.residual,
             "evidence": evidence_text(fix),
             "verified_for": list(fix.verified_for),
+            "needs_python": fix.needs_python, "python": describe_python(fix.needs_python),
             "steps": [{"rule": step.rule, "before": step.before, "after": step.after,
                        "reason": step.reason, "exact": step.exact} for step in fix.steps],
             "shortfall": fix.shortfall}

@@ -35,7 +35,8 @@ class PatternTooLong(ValueError):
 
 
 def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True,
-          fix: bool = True, budget_s: float = 1.0, pasted: bool = False) -> Result:
+          fix: bool = True, budget_s: float = 1.0, pasted: bool = False,
+          target_python: tuple[int, int] | None = None) -> Result:
     """Decide whether ``re.<mode>(pattern, s, flags)`` can hang, and prove it.
 
     The verdict is HANGS_PROVEN only when a measured run of CPython's re took
@@ -51,9 +52,16 @@ def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True
     the worse of the two made '^(?:\\.|[^\\"])*"' HANGS, with a fix that
     changes what the typed pattern matches). A scan passes False: a literal
     in code is exactly what runs.
+
+    target_python (major, minor) is the oldest Python a suggested rewrite
+    must compile on (None: the running interpreter, so no limit); the
+    verdict and proof do not depend on it.
     """
     validate_arguments(pattern, mode, budget_s)
-    as_given = _check(pattern, flags, mode, run_proof=prove, find_fix=fix, budget_s=budget_s)
+    as_given = _check(pattern, flags, mode, run_proof=prove,
+                      find_fix=fix and target_python is None, budget_s=budget_s)
+    if fix and target_python is not None:
+        as_given = add_fix(as_given, target_python)
     hint = notation_hint(pattern) if pasted else None
     if hint is None:
         return as_given
@@ -296,7 +304,8 @@ def unfinished_sweep(result: Result) -> Result:
 
 
 def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...],
-              proof: Proof | None, notes: list[str], find_fix: bool) -> Result:
+              proof: Proof | None, notes: list[str], find_fix: bool,
+              target_python: tuple[int, int] | None = None) -> Result:
     """The verdict for a pattern that can hang, with a verified rewrite if asked."""
     suggestion = None
     if find_fix:
@@ -304,7 +313,8 @@ def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[P
         # the very input that proved the hang.
         measured = proof is not None and proof.curve
         attack_chars = proof.curve[-1][0] if measured else fix.DEFAULT_ATTACK_CHARS
-        found = fix.search(pattern, flags, mode, ranked, attack_chars=attack_chars)
+        found = fix.search(pattern, flags, mode, ranked, attack_chars=attack_chars,
+                           target_python=target_python)
         suggestion = found.fix
         if suggestion is None:
             notes.append("no rewrite found that hangproof could verify")
@@ -315,7 +325,7 @@ def _with_fix(base: Result, pattern: str, flags: int, mode: str, ranked: tuple[P
                    notes=tuple(notes))
 
 
-def add_fix(result: Result) -> Result:
+def add_fix(result: Result, target_python: tuple[int, int] | None = None) -> Result:
     """result, measured without a fix search, with the fix search run now.
 
     For a caller that showed the measured verdict first and asks for the fix
@@ -326,11 +336,12 @@ def add_fix(result: Result) -> Result:
     if result.verdict not in (Verdict.CAN_HANG, Verdict.HANGS_PROVEN) or result.fix is not None:
         return result
     return _with_fix(result, result.pattern, result.flags, result.mode, result.pumps,
-                     result.proof, list(result.notes), find_fix=True)
+                     result.proof, list(result.notes), find_fix=True, target_python=target_python)
 
 
 def check_worst(pattern: str, flags: int, modes: Iterable[str], prove: bool = True,
-                fix: bool = True, budget_s: float = 1.0) -> Result:
+                fix: bool = True, budget_s: float = 1.0,
+                target_python: tuple[int, int] | None = None) -> Result:
     """Check one pattern under several call modes and return the most dangerous result.
 
     No mode is the worst case for every pattern: search tries every start
@@ -340,15 +351,16 @@ def check_worst(pattern: str, flags: int, modes: Iterable[str], prove: bool = Tr
     """
     modes = tuple(dict.fromkeys(modes))
     if len(modes) == 1:
-        return check(pattern, flags, modes[0], prove, fix, budget_s)
+        return check(pattern, flags, modes[0], prove, fix, budget_s, target_python=target_python)
     static = [check(pattern, flags, mode, prove=False, fix=False, budget_s=budget_s)
               for mode in modes]
     worst = max(static, key=_danger)
     if prove and all(result.verdict is Verdict.SAFE for result in static):
-        return _worst_swept(pattern, flags, static, fix, budget_s)
+        swept = _worst_swept(pattern, flags, static, fix and target_python is None, budget_s)
+        return add_fix(swept, target_python) if fix and target_python is not None else swept
     if worst.verdict is not Verdict.CAN_HANG or not (prove or fix):
         return worst
-    return check(pattern, flags, worst.mode, prove, fix, budget_s)
+    return check(pattern, flags, worst.mode, prove, fix, budget_s, target_python=target_python)
 
 
 def _worst_swept(pattern: str, flags: int, static: list[Result], find_fix: bool,
