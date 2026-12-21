@@ -132,7 +132,10 @@
     "stopped": false,
     "spent_s": 14.024337
    },
-   "fix": {
+   "fix": null,
+   "unsupported": [],
+   "notes": [],
+   "candidate": {
     "pattern": "(?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++\\)*+;?+((?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+.*=.*+)",
     "how": "single-character alternatives: \"|'|\\]|\\}|\\\\|\\d -> [\"'\\]\\}\\\\\\d] (each consumes the same one character, so one class tries it once); single-character alternatives: `|\\-|\\+ -> [`\\-\\+] (each consumes the same one character, so one class tries it once); single-character alternatives: \\s|\\-|\\~|! -> [\\s\\-\\~!] (each consumes the same one character, so one class tries it once); adjacent repeats: .*.* -> .* (two repeats of one class match what one repeat of both counts does); search start: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++ (what follows still matches from the end of the full run); possessive: \\)* -> \\)*+ (what follows still matches from the end of the full run); possessive: ;? -> ;?+ (what follows still matches from the end of the full run); possessive: (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)* -> (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+ (what follows still matches from the end of the full run); possessive: .* -> .*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
     "attack_seconds_after": 7.00000000000145e-05,
@@ -221,8 +224,6 @@
     "shortfall": "partial: defuses the found attack, still hangs at 65,537 chars",
     "evidence": "every step proven by a rule; same results on 5,982 test strings"
    },
-   "unsupported": [],
-   "notes": [],
    "severity": "severe",
    "attack_length": 385,
    "unfinished": false,
@@ -374,6 +375,7 @@
    },
    "unsupported": [],
    "notes": [],
+   "candidate": null,
    "severity": "needs-long-input",
    "attack_length": 16386,
    "unfinished": false,
@@ -566,6 +568,7 @@
    },
    "unsupported": [],
    "notes": [],
+   "candidate": null,
    "severity": "severe",
    "attack_length": 23,
    "unfinished": false,
@@ -762,6 +765,7 @@
    },
    "unsupported": [],
    "notes": [],
+   "candidate": null,
    "severity": "severe",
    "attack_length": 45,
    "unfinished": false,
@@ -784,6 +788,7 @@
    "notes": [
     "a measured sweep of 21 attacks found no growth beyond linear"
    ],
+   "candidate": null,
    "severity": null,
    "attack_length": null,
    "unfinished": false,
@@ -806,6 +811,7 @@
    "notes": [
     "a measured sweep of 51 attacks found no growth beyond linear"
    ],
+   "candidate": null,
    "severity": null,
    "attack_length": null,
    "unfinished": false,

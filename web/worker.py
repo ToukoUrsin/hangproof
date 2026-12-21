@@ -148,6 +148,13 @@ def finish_command(request: dict) -> str:
 def _document(result: Result, finish: str | None = None) -> str:
     """The JSON the page reads; finish is the command for a check stopped unfinished."""
     document = asdict(result)
+    # The CLI's JSON rule (report.to_json): "fix" holds only a verified rewrite, so
+    # a client that applies it can never apply a partial or an unverified one;
+    # anything else the fix search found goes under "candidate".
+    verified = result.fix is not None and result.fix.verified
+    document["candidate"] = None if verified else document["fix"]
+    if not verified:
+        document["fix"] = None
     # derived fields asdict leaves out: how long an input the proof needed
     document["severity"] = result.severity
     document["attack_length"] = result.attack_length

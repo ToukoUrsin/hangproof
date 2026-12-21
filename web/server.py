@@ -24,8 +24,22 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
-PAGE = (HERE / "index.html").read_bytes()
 EXAMPLES = json.loads((HERE / "examples.json").read_text(encoding="utf-8"))
+# The page's empty slot for the examples. Filled in here, the example buttons and
+# the first result are on screen at first paint, with no wait for /api/examples.
+EXAMPLES_SLOT = '<script type="application/json" id="examplesData">null</script>'
+
+
+def _page_with_examples(page: str, examples: list) -> bytes:
+    if page.count(EXAMPLES_SLOT) != 1:
+        raise ValueError("index.html must hold the examples slot exactly once")
+    # "</" inside the JSON would end the script element early; "<\/" is the same JSON.
+    data = json.dumps(examples, ensure_ascii=False).replace("</", "<\\/")
+    filled = EXAMPLES_SLOT.replace(">null<", ">" + data + "<")
+    return page.replace(EXAMPLES_SLOT, filled).encode("utf-8")
+
+
+PAGE = _page_with_examples((HERE / "index.html").read_text(encoding="utf-8"), EXAMPLES)
 
 MAX_PATTERN_CHARS = 2_000      # the famous outage regexes are all under 200 chars
 BUDGET_S = 1.0                 # a measured run this slow counts as a proven hang

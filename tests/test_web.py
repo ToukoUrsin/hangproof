@@ -9,12 +9,12 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-from dataclasses import fields
+from dataclasses import fields, replace
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from hangproof.api import check
-from hangproof.model import Result, Verdict
+from hangproof.model import Fix, Result, Verdict
 from web import server, worker
 
 
@@ -52,6 +52,18 @@ class DemoServerTest(unittest.TestCase):
             with urllib.request.urlopen(self.base + path, timeout=10) as response:
                 self.assertEqual(response.status, 200)
                 self.assertIn(kind, response.headers["Content-Type"])
+
+    def test_the_page_arrives_with_the_examples_in_it(self):
+        # The example buttons and the first result paint without waiting for /api/examples.
+        with urllib.request.urlopen(self.base + "/", timeout=10) as response:
+            page = response.read().decode("utf-8")
+        self.assertEqual(_embedded_examples(page), server.EXAMPLES)
+
+    def test_embedded_examples_cannot_end_their_script_early(self):
+        hostile = [{"label": "</script><script>alert(1)</script>"}]
+        page = server._page_with_examples(server.EXAMPLES_SLOT, hostile).decode("utf-8")
+        self.assertEqual(page.count("</script>"), 1)
+        self.assertEqual(_embedded_examples(page), hostile)
 
     def test_unknown_paths_are_404_json(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -200,6 +212,44 @@ class DemoServerTest(unittest.TestCase):
 
 
 
+def _embedded_examples(page: str):
+    start = page.index('id="examplesData">') + len('id="examplesData">')
+    return json.loads(page[start:page.index("</script>", start)])
+
+
+class WorkerDocumentTest(unittest.TestCase):
+    """The worker's answer follows the CLI's JSON rule: "fix" is only ever a verified
+    rewrite. A judge found a partial (still hangs at 65,536 chars) under "fix" for
+    '^\\s*#.*$' with re.MULTILINE, through the page's fix follow-up."""
+
+    def setUp(self):
+        self.base = check("^(a+)+$", mode="fullmatch", prove=False, fix=False)
+
+    def document(self, rewrite):
+        return json.loads(worker._document(replace(self.base, fix=rewrite)))
+
+    def test_a_partial_rewrite_is_a_candidate_not_a_fix(self):
+        partial = Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0,
+                      shortfall="partial: defuses the found attack, still hangs at 65,536 chars")
+        answer = self.document(partial)
+        self.assertIsNone(answer["fix"])
+        self.assertEqual(answer["candidate"]["shortfall"], partial.shortfall)
+
+    def test_a_rewrite_that_changes_the_results_is_a_candidate_not_a_fix(self):
+        answer = self.document(Fix("^a+$", "collapse", 0.0001, 2990, 10, counterexample="a\n"))
+        self.assertIsNone(answer["fix"])
+        self.assertEqual(answer["candidate"]["disagreed"], 10)
+
+    def test_a_verified_rewrite_is_the_fix(self):
+        answer = self.document(Fix("^(?>a+)+$", "atomic group", 0.0001, 3000, 0))
+        self.assertEqual(answer["fix"]["pattern"], "^(?>a+)+$")
+        self.assertIsNone(answer["candidate"])
+
+    def test_no_rewrite_is_neither(self):
+        answer = self.document(None)
+        self.assertEqual((answer["fix"], answer["candidate"]), (None, None))
+
+
 class CachedExamplesTest(unittest.TestCase):
     """web/examples.json caches engine results that the page shows before any check.
 
@@ -213,7 +263,7 @@ class CachedExamplesTest(unittest.TestCase):
         # The keys a live answer has: the Result's fields plus the ones the worker
         # derives; without severity the cached Cloudflare card lost its badge.
         current = {field.name for field in fields(Result)} | {
-            "severity", "attack_length", "unfinished", "finish_command"}
+            "candidate", "severity", "attack_length", "unfinished", "finish_command"}
         for example in server.EXAMPLES:
             with self.subTest(example["label"]):
                 self.assertEqual(set(example["result"]), current)

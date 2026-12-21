@@ -36,7 +36,12 @@
   .try span { font-size: 13px; color: var(--muted); margin-right: 2px; }
   .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; min-height: 32px; padding: 4px 12px; font-size: 13px; color: var(--ink); cursor: pointer; }
   .chip:hover { border-color: #c9ccd2; }
-  .result.stale { opacity: 0.35; }
+  .progress { display: flex; gap: 12px; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-top: 18px; }
+  .progress code { overflow-wrap: anywhere; font-weight: 600; }
+  .progress .detail { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .spinner { flex: none; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   .result { min-width: 0; margin-top: 30px; transition: opacity .15s; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
   .result[hidden] { display: none; }
   .pill { display: inline-block; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; }
@@ -126,6 +131,8 @@
     <p class="error" id="error" role="alert" hidden></p>
   </form>
 
+  <div class="progress" id="progress" role="status" hidden><span class="spinner" aria-hidden="true"></span><span>Checking <code id="progressPattern"></code><span class="detail" id="progressDetail"></span></span></div>
+
   <section class="result" id="result" aria-live="polite" hidden>
     <div class="pills"><span class="pill" id="pill"></span><span class="pill small" id="severitypill" hidden></span><span class="pill safe" id="fixpill" hidden>Fix: verified</span></div>
     <p class="headline" id="headline"></p>
@@ -144,6 +151,7 @@
     The command-line tool runs the same checks on your machine, with no rate limit: <a href="https://github.com/ToukoUrsin/hangproof">github.com/ToukoUrsin/hangproof</a>. Made by Touko Ursin.
   </footer>
 </main>
+<script type="application/json" id="examplesData">null</script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -404,7 +412,9 @@ function render(r, cachedNote) {
   $("headline").textContent = headline;
   setSub(r);
 
-  const fix = r.fix;
+  // The answer's "fix" holds only a verified rewrite; a partial or unverified one
+  // comes as "candidate" (the CLI's JSON rule) and is shown folded away below.
+  const fix = r.fix || r.candidate;
   const verified = !!fix && fix.disagreed === 0 && fix.agreed > 0 && !fix.shortfall;
   $("fixpill").hidden = !verified;
   const fullFix = verified && fix.residual === "safe";
@@ -586,15 +596,13 @@ async function runCheck(event, fromHistory = false) {
   if (!fromHistory) remember(pattern);
   $("go").disabled = true;
   $("go").textContent = "Measuring...";
-  $("result").classList.add("stale");
-  $("error").textContent = "Measuring " + (pattern.length > 60 ? pattern.slice(0, 57) + "..." : pattern) + ": hangproof grows the input until re takes over 1 s. The result below is the previous pattern's until this one is done.";
-  $("error").className = "cached";
-  $("error").hidden = false;
+  showProgress(pattern);
   try {
     // First the verdict and the measured hang, then the slower fix search.
     const request = { pattern, mode, flags: flagLetters() };
     const quick = await post({ ...request, fix: false });
-    $("error").hidden = true;
+    hideProgress();
+    clearError();
     render(quick, "");
     // An unfinished measurement would not finish in the slower fix request either.
     if ((quick.verdict === "hangs-proven" || quick.verdict === "can-hang") && !quick.unfinished) {
@@ -624,8 +632,32 @@ async function runCheck(event, fromHistory = false) {
   } finally {
     $("go").disabled = false;
     $("go").textContent = "Check";
-    $("result").classList.remove("stale");
+    hideProgress();
   }
+}
+
+// While a check runs, the previous pattern's result is hidden, never left under
+// the new input: the card says which pattern is being measured and for how long.
+let progressTimer = null;
+
+function showProgress(pattern) {
+  $("result").hidden = true;
+  $("progressPattern").textContent = pattern.length > 200 ? pattern.slice(0, 197) + "..." : pattern;
+  const call = "re." + mode + (flagLetters() ? ", flags " + flagLetters() : "");
+  const started = Date.now();
+  const tick = () => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    $("progressDetail").textContent = call + " · growing the input until one run of re takes over 1 s (up to half a minute) · " + seconds + " s so far";
+  };
+  tick();
+  clearInterval(progressTimer);
+  progressTimer = setInterval(tick, 1000);
+  $("progress").hidden = false;
+}
+
+function hideProgress() {
+  clearInterval(progressTimer);
+  $("progress").hidden = true;
 }
 
 function showExample(ex, fromHistory = false) {
@@ -662,8 +694,9 @@ async function init() {
   $("pattern").addEventListener("input", () => { growTextarea(); showHint(); });
   $("form").addEventListener("submit", runCheck);
   window.addEventListener("resize", () => { if (lastResult && lastResult.verdict === "hangs-proven") drawCurve(lastResult.proof.curve, lastResult.fix && lastResult.fix.disagreed === 0 && lastResult.fix.agreed > 0 ? lastResult.fix.attack_seconds_after : null); });
-  let examples = [];
-  try { examples = await (await fetch("/api/examples")).json(); } catch { examples = []; }
+  // The server writes the examples into the page, so the buttons and the first
+  // result paint at once; the page opened some other way fetches them.
+  const examples = embeddedExamples() ?? await fetchExamples();
   for (const ex of examples) {
     const chip = document.createElement("button");
     chip.type = "button"; chip.className = "chip"; chip.textContent = ex.label;
@@ -683,6 +716,14 @@ async function init() {
     showExample(examples[0], true);
   }
 }
+function embeddedExamples() {
+  try { return JSON.parse($("examplesData").textContent); } catch { return null; }
+}
+
+async function fetchExamples() {
+  try { return await (await fetch("/api/examples")).json(); } catch { return []; }
+}
+
 init();
 </script>
 </body>
