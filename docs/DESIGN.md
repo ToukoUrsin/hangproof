@@ -64,7 +64,7 @@ pattern ─► syntax ─► nfa ─► ambiguity ─► prove ─► fix/ ─�
 - **Analyse what CPython runs, not what you typed.** `syntax.py` parses with `re._parser`, the parser `re.compile` itself uses. It rewrites patterns before matching: `(a|a)*` becomes `a(?:|)` inside the loop, and `(\d|\w)+` becomes the single class `[\d\w]+`. A tool that reads the pattern text, or that follows JavaScript's semantics, gets these cases wrong in both directions: the first hangs Python in seconds on under 30 characters, the second is linear in Python. Relying on a private module is a deliberate trade: it is the only exact source of truth, it has had its current name since 3.11 (it was `sre_parse` before), and the test suite pins the behaviour we rely on.
 - **Find the attack, not just a smell.** `nfa.py` builds a position automaton whose edges count distinct parse paths; `views.py`, `attacks.py` and `ambiguity.py` look for the two structures that make a backtracking engine blow up (Weideman et al., 2016): two different loops through the same state on the same word (exponential, EDA) and a chain of k loops that can trade characters (polynomial of degree k, IDA). They then build a prefix that reaches the loop (satisfying any lookbehind on the way), the pump, and a suffix that makes the overall match fail so the engine has to try every path. Each candidate attack is re-simulated with the assertions and lookarounds evaluated exactly (except the lookarounds listed under limits) before it is reported.
 - **The call mode changes the answer.** `re.search` retries from every start position, `re.match` and `re.fullmatch` do not, and `match` stops at the first accepting state while `fullmatch` cannot. CPython also tries alternatives in order. The same pattern can be linear under one mode and exponential under another, so every verdict names its mode, and `scan` works out the mode from the call site.
-- **The same answer on every machine.** The analysis budget counts units of real work (edges examined, states built, characters simulated), not seconds, so a slow laptop gets the same verdict as a fast one; a 10-second safety net, which also counts CPU time, is reported separately if it ever fires.
+- **The same answer on every machine.** The analysis budget counts units of real work (edges examined, states built, characters simulated), not seconds, so a slow laptop gets the same analysis as a fast one (the proof's times are CPU times; prove.py below names their one borderline case); a 10-second safety net, which also counts CPU time, is reported separately if it ever fires.
 - **Measure before claiming, and never hang.** `prove.py` runs the attack in a separate interpreter (`python -I`) read through a thread and a queue, and kills it at a hard per-run limit, so a runaway match can never hang hangproof itself. It grows the input (pump by pump for exponential, doubling for polynomial, bisecting back when a run overshoots) until a completed run passes the budget, and fits the growth from the measured times. The whole proof stops after 60 s and the fix search after a fixed amount of work (with a 60 s wall-clock safety net); the report says when a limit cut something short.
 - **A fix is a claim too.** `fix/` first tries rewrites that preserve meaning by construction (each rule's docstring holds the argument) and an atomic group last, never inside a lookaround, then checks every candidate anyway: the attack must now run in under 10 ms, and the original and the rewrite must agree on match, span and group spans for thousands of generated strings (seeded, so reproducible). A rewrite that disagrees is shown as a rejected candidate with the shortest counterexample, never as a fix. The rewrite is analysed again and the remaining worst case is reported.
 
@@ -140,7 +140,7 @@ the line says so.
 ### budget.py: work units and the safety net
 
 The analysis is limited by units of work (an edge looked at, a product state built, a
-character simulated), not seconds, so a pattern gets the same verdict on any machine.
+character simulated), not seconds, so a pattern gets the same static verdict on any machine.
 Past the limit the verdict is "not fully analysed", never "safe". A safety net of 10 s of
 CPU time remains, reported apart; the wall clock only backs it up.
 
@@ -149,8 +149,10 @@ CPU time remains, reported apart; the wall clock only backs it up.
 The attack is timed in CPython's own `re`, in a child process that can be killed,
 growing n (one pump at a time for an exponential pump, doubling for a polynomial one)
 until a run passes the budget, up to 100,000 characters. A run far past the budget is
-bisected down to one just past it. Every time is the CPU time of the `re` call, so a busy
-machine does not change it. The growth is a least-squares fit on the runs of at least
+bisected down to one just past it. Every time is the CPU time of the `re` call, so load
+does not change a verdict; an attack whose run lands right at the 1 s line can still fall
+on either side of it from one run to the next, and the bench reports such rows as
+borderline. The growth is a least-squares fit on the runs of at least
 20 ms.
 
 ### sweep.py: a measured check before SAFE

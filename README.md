@@ -41,6 +41,21 @@ fix      P = r'^(?>(\w+\s?))*$'
 - **It finds them in real code.** On 31 old PyPI releases that shipped a published ReDoS regex, `scan` found the advisory regex at its exact file and line in 24 and proved all 24 hangs.
 - **Its fixes keep the meaning.** Of 17 published patches that replaced the regex, 14 changed what it matches; hangproof verified a fix for 7 of the 17 (4 of them among those 14), and none of the 7 changed a single result on strings it had never seen.
 
+## Verify it in about three minutes
+
+Four commands, each with its exit code and the line to expect, copied from a run at commit 1754f4b on a 4-core Mac mini with CPython 3.12.8 (times and input lengths vary by machine):
+
+```
+$ python3 -m hangproof check '^(\w+\s?)*$' --mode fullmatch                  # exit 1, 6 s
+HANGS: re.fullmatch took 1.21 s on a 23-character input (exponential); severe: under 1,000 characters of input are enough
+$ python3 -m hangproof check '^[a-z0-9]+(?:-[a-z0-9]+)*$' --mode fullmatch   # exit 0, under 1 s
+SAFE: re.fullmatch cannot backtrack catastrophically on this pattern (no ambiguous loop)
+$ python3 -m unittest tests.quick                                            # exit 0, 100 s
+OK (skipped=3)
+$ python3 -m bench.spot_check                                                # exit 0, 47 s
+  static verdicts match on 20 of 20 rows; proof verdicts match on 20 of 20
+```
+
 Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.fly.dev**
 
 `python3 -m hangproof demo cloudflare` replays the regex that took Cloudflare down for 27 minutes in 2019. Its output, and every study behind the numbers above (development and held-out sets against three other tools, CPython-only semantics, real releases, published patches, every edge case by its test, the fuzzer and the mutation tester), is in **[docs/RESULTS.md](docs/RESULTS.md)**.
@@ -52,6 +67,13 @@ Or try it in a browser, nothing to install: **https://hk-codeolympics-com-winte.
 3. **It measures before it claims.** The attack runs against the real `re` in a separate process, growing until one run takes over 1 s of CPU time; it never prints HANGS without that run. A SAFE verdict must also survive a measured sweep of generic attacks.
 4. **It tests its fix.** It tries rewrites that keep the meaning by construction first and atomic groups last, and keeps one only if the attack now runs in under 10 ms, old and new agree on thousands of generated strings, and the prover finds no hang left up to 100,000 characters. A rewrite that still hangs is shown as a partial, never as the fix. On the development set it found a fix for 74 of the 184 advisory regexes it proved hang.
 5. **It scans codebases.** `scan PATH` reads every literal regex passed to `re` with `ast` (it never imports your code), works out how each one is called, and measures the ones it flags; `--diff` turns verified fixes into a patch.
+
+Words the output uses:
+
+- **pump**: the attack string is a prefix, a pump repeated n times, and a suffix that makes the match fail; the pump is the part that grows.
+- **round**: one pass through a loop such as `(\w+\s?)*`; "a new round" means the loop starts over.
+- **reading**: one way the regex can match a piece of the input; a hang needs a pump the regex can read in at least 2 ways, so the ways multiply as the pump repeats.
+- **spelling**: choosing the pump's actual characters so that the pattern's anchors and lookarounds let it through.
 
 Every step in detail, with the reasons behind it: [docs/DESIGN.md](docs/DESIGN.md). One analysis traced through every function: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
@@ -81,9 +103,11 @@ $ python3 -m hangproof scan src/configobj/validate.py --diff
 - **Large bounded repeats** (e.g. `{1,1000}`) are analysed as unbounded, with a note; the measured proof still runs the real pattern.
 - **The static degree is an upper bound.** The proof measures the real growth; some pumps are reported as "unconfirmed" when no attack makes the whole match fail, and they are never used to call a pattern safe.
 - **Nesting deeper than 200 groups** is refused as not analysed (Python's own recursion limit is near 1,000 frames).
-- **Proof times are CPU times:** the CPU seconds CPython's re spent on the attack in a separate child process, so a busy machine does not inflate them or change a verdict. The analysis' own 10 s safety net also counts CPU time. The fix search's limits are on CPU time and counted work; only its 60 s wall-clock safety net, which a very slow or overloaded machine can reach, depends on load, and the output says when it fired.
+- **Proof times are CPU times:** the CPU seconds CPython's re spent on the attack in a separate child process, so load does not change a verdict. One case is not exact: an attack whose run lands right at the 1 s line can flip between proven and not proven from one run to the next, and the bench reports such rows as borderline. The analysis' own 10 s safety net also counts CPU time. The fix search's limits are on CPU time and counted work; only its 60 s wall-clock safety net, which a very slow or overloaded machine can reach, depends on load, and the output says when it fired.
 - **Analysis budget.** A pattern whose analysis runs out of its work budget is reported as not fully analysed, never as safe.
 - **A fix can leave a slower worst case.** For some patterns (a literal followed by `.*` under `re.search`, for example) the rewrite rules find nothing that makes Python's backtracking engine linear; hangproof then shows the best verified rewrite and the residual it measured, or says that no verified rewrite exists. The fix search stops after a fixed amount of work (150,000 test-string runs), or at a 60 s safety net on a very slow machine, and says which.
+- **Severity comes from the shortest attack hangproof found.** "severe" means the proof needed at most 1,000 characters of input. A shorter attack may exist that it did not find (for example when a lookahead guards the loop), so "needs long input" is an upper bound on the input an attacker needs, not a guarantee that short inputs are harmless; a CI gate that lets those through accepts that risk.
+- **`scan` analyses str patterns only:** a bytes pattern such as `rb"(a+)+$"` is listed as SKIPPED and counted as not analysed.
 - **`scan` reads literal patterns at `re` call sites only:** a pattern built at run time, passed through a wrapper function or stored in a lexer's token table is not seen.
 - **Platforms.** It uses only portable standard-library calls (processes, threads and queues; no `select`). The full suite passes on Linux (CPython 3.12); it has not been run on Windows, where the CPU-time limit on a runaway match falls back to a wall-clock kill. It models CPython's `re`; the third-party `regex` module, PyPy and other engines behave differently.
 

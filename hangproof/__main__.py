@@ -159,6 +159,9 @@ pattern, 3 unsupported or not fully analysed, 4 can hang (not proven)
 severity of a proven hang (exit 1), in the JSON of check --json:
   "severity": "severe"            the proof needed at most 1,000 characters
   "severity": "needs-long-input"  it needed more; "attack_length" says how many
+Severity comes from the shortest attack found: a shorter one may exist (a
+lookahead guarding the loop, say), so "needs-long-input" is an upper bound on
+the input needed, not a guarantee that short inputs are harmless.
 A CI gate that blocks only severe hangs:
   python3 -m hangproof check --json P | python3 -c \\
     'import json, sys; sys.exit(json.load(sys.stdin)["severity"] == "severe")'
