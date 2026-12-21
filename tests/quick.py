@@ -82,7 +82,11 @@ SLOW = frozenset((
     "test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_inside_an_atomic_loop_rescans_at_every_round",  # 2.7 s
     "test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_loop_rereads_the_run_at_every_start",  # 1.8 s
     "test_engine.LookaheadAndCycleChoiceTest.test_an_unreachable_cycle_does_not_hide_a_reachable_one",  # 34 s
+    "test_engine.AnchorInLookaroundTest.test_the_judges_pattern_is_proven_to_hang",  # 2.6 s
+    "test_engine.DeterministicVerdictTest.test_the_same_verdict_three_times",  # 6.9 s
+    "test_engine.LookaheadAttackTest",  # 149 s for its three tests, each check repeated
     "test_engine.LookaroundEvaluationTest.test_cloudflare_rewrite_keeps_a_quadratic_that_the_guard_cannot_stop",  # 2.1 s
+    "test_engine.MixedSpellingFalseSafeTest.test_each_is_proven_to_hang",  # 34 s
     "test_engine.NeverSafeUnlessAnalysedTest.test_backreferences_and_conditionals_never_end_safe",  # 15 s
     "test_engine.PerStartBlowupTest.test_nested_bounded_repeats_are_proven_to_hang_in_cpython",  # 56 s
     "test_engine.PolynomialTest.test_digits_before_a_literal_backslash_are_quadratic_and_proven",  # 2.7 s
@@ -103,6 +107,7 @@ SLOW = frozenset((
     "test_fix.StillHangingRewriteTest.test_a_guard_and_a_proven_atomic_group_end_the_hang_together",  # 12 s
     "test_fix.StillHangingRewriteTest.test_a_rewrite_that_still_hangs_is_only_a_labelled_partial",  # 31 s
     "test_fix.StillHangingRewriteTest.test_a_fuzzed_rewrite_with_an_unanalysed_backreference_is_not_verified",  # 70 s
+    "test_fix.SuggestTest.test_a_multiline_guard_that_still_hangs_on_mixed_lines_is_a_partial",  # 11 s
     "test_fix.SuggestTest.test_a_pattern_that_blows_up_on_its_own_test_strings_is_verified_on_cut_ones",  # 17 s
     "test_fix.SuggestTest.test_a_tested_not_proven_rewrite_needs_three_times_the_evidence",  # 6.1 s
     "test_fix.SuggestTest.test_an_html_comment_scan_is_exact_but_still_a_partial",  # 13 s
