@@ -835,7 +835,7 @@ class WorkUnitsTest(unittest.TestCase):
     in it must be deliberate (and the limit recalibrated)."""
 
     EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 4473,
-                (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 714}
+                (r"(?=b+\W)", "search"): 3467, (r"(?:ab|ac|bc)d", "search"): 714}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
         for (pattern, mode), expected in self.EXPECTED.items():
@@ -1870,6 +1870,34 @@ class DeterministicVerdictTest(unittest.TestCase):
         pumps = analyse(r"(?<!\b).*\b.*!", 0, "match").pumps
         self.assertTrue(pumps)
         self.assertNotIn("!", pumps[0].pump)
+
+
+class LookaheadAttackTest(unittest.TestCase):
+    """Judge B, round 10: a lookahead on the path to the pump must be
+    satisfied by the attack too. (?=.*b)(a+)+$ was 'needs-long-input' on
+    'a' * 57,110 + '!' while 'a' * 30 + 'b' hangs; (?=a{0,9999}b)(a+)+$
+    gave HANGS in one run and CAN_HANG in the next. Each check three times."""
+
+    def assertSevereEveryTime(self, pattern):
+        for _ in range(3):
+            result = check(pattern, 0, "search", prove=True, fix=False)
+            self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
+            self.assertEqual(result.severity, "severe", result.proof)
+
+    def test_the_ending_satisfies_the_lookahead(self):
+        pump = analyse(r"(?=.*b)(a+)+$").pumps[0]
+        self.assertEqual((pump.kind, pump.suffix), ("exponential", "b"))
+        self.assertSevereEveryTime(r"(?=.*b)(a+)+$")
+
+    def test_a_long_bounded_lookahead_is_a_severe_exponential_hang(self):
+        self.assertSevereEveryTime(r"(?=a{0,9999}b)(a+)+$")
+        result = check(r"(?=a{0,9999}b)(a+)+$", 0, "search", prove=True, fix=False)
+        self.assertEqual(result.pumps[0].kind, "exponential")
+        self.assertTrue(result.proof.growth.startswith("x2"), result.proof.growth)
+
+    def test_a_short_bounded_lookahead_hangs_on_repeated_tries(self):
+        # 'a' * 20 + 'b' costs 0.3 s; re.search tries it again at every copy
+        self.assertSevereEveryTime(r"(?=a{0,20}b)(a+)+$")
 
 
 class MultilineEndTest(EngineCase):

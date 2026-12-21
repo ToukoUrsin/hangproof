@@ -47,7 +47,7 @@ from typing import NamedTuple
 from . import syntax
 from .budget import Budget
 from .model import FINITE, POLYNOMIAL, Pump
-from .nfa import ATOMIC, NFA, START, TOP_SCOPE
+from .nfa import ATOMIC, LOOKAHEAD, NFA, START, TOP_SCOPE
 from .notes import Notes
 from .paths import Paths
 from .views import View
@@ -73,6 +73,8 @@ MIN_RUNS_PER_START = 2 ** 10
 SCAN_ATTACK_RUNS = 2 ** 26
 MAX_SCAN_ATTACK_LENGTH = 100_000
 MAX_PAIR_UNITS = 16        # two-character units tried for a per-character blow-up
+# Failing attacks compared by their run count before one is kept (see _failing_attack).
+MAX_FAILING_ATTACKS = 6
 GROWTH_PUMPS = 32          # run counts are compared at n = 32 and n = 64 pumps
 # Pumps re.search may start inside and still count as idle (see idle_scan_spellings):
 # a fixed number of starts costs a fixed factor, not one that grows with n.
@@ -126,6 +128,7 @@ class AttackBuilder:
         self._ending_cache: dict[tuple, Explored] = {}
         self._prefix_cache: dict[tuple[int, int], str | None] = {}
         self.killers = self._distinct_characters()
+        self._lookahead = any(scope.kind == LOOKAHEAD for scope in automaton.scopes)
         self.readable = sorted(self.killers, key=automaton.alphabet.index)
         self.preferred = list(dict.fromkeys(["\n", " "] + self.killers))
         # characters before an index that assertions there can look at
@@ -350,7 +353,14 @@ class AttackBuilder:
         "   x" but fails on "x   x". So every lead (see _leads) is tried in
         front of the prefix; the search scan lets a run reach the pump after
         any lead. Endings may need more than one character: after .*$ a
-        lone newline lets $ match, a newline and one more character does not."""
+        lone newline lets $ match, a newline and one more character does not.
+
+        Of the first MAX_FAILING_ATTACKS that fail, the one that leaves the
+        matcher the most runs to try is kept: in (?=.*b)(a+)+$ the ending "!"
+        fails at once, since the lookahead finds no b, while "b" satisfies the
+        lookahead and then fails $, after 2^n tries (judge B, round 10:
+        'a' * 57,110 + '!' against a 31-character hang)."""
+        found: list[Attack] = []
         for lead in self._leads_cheapest_first(view):
             body = lead + prefix + word * FAILURE_CHECK_PUMPS
             alive = self._alive_after(view, position, lead + prefix, body)
@@ -360,8 +370,25 @@ class AttackBuilder:
                 if (not self._succeeds_from(view, alive, body, ending)
                         and not self._succeeds_anywhere(view, position, lead + prefix,
                                                         body + ending)):
-                    return Attack(lead + prefix, ending)
-        return None
+                    found.append(Attack(lead + prefix, ending))
+                    # only a lookahead can make one failing ending fail
+                    # before the pump: without one, the first is as good
+                    if len(found) == (MAX_FAILING_ATTACKS if self._lookahead else 1):
+                        return self._busiest(view, position, word, found)
+        return self._busiest(view, position, word, found) if found else None
+
+    def _busiest(self, view: View, position: int, word: str, attacks: list[Attack]) -> Attack:
+        """The attack whose runs, counted with every assertion and lookaround
+        evaluated on the whole text, are the most: the first on a tie."""
+        if len(attacks) == 1:
+            return attacks[0]
+
+        def runs(attack: Attack) -> int:
+            text = attack.prefix + word * GROWTH_PUMPS + attack.suffix
+            return self._work(view, position, attack.prefix, text).total
+
+        counts = [runs(attack) for attack in attacks]
+        return attacks[counts.index(max(counts))]
 
     def _succeeds_anywhere(self, view: View, position: int, prefix: str, subject: str) -> bool:
         r"""Does a run succeed somewhere on the whole subject? The check from the

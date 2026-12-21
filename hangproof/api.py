@@ -429,9 +429,55 @@ def _prove_steepest(pattern: str, flags: int, mode: str, ranked: tuple[Pump, ...
         attempts.append((pump, proof))
         if proof.proven:
             break
+    if not attempts[-1][1].proven:
+        repeated = _repeated_block(pattern, flags, mode, ranked[0], budget_s)
+        if repeated is not None:
+            return (repeated[0], *ranked), repeated[1]
     shown_pump, shown_proof = attempts[-1] if attempts[-1][1].proven else attempts[0]
     others = tuple(pump for pump in ranked if pump is not shown_pump)
     return (shown_pump, *others), shown_proof
+
+
+# Pump counts tried for one bounded block (see _repeated_block), and the CPU a
+# block must cost before copies of it are worth proving.
+BLOCK_COUNTS = (4, 8, 12, 16, 20, 24, 28, 32)
+BLOCK_FLOOR_S = 0.01
+
+
+def _repeated_block(pattern: str, flags: int, mode: str, pump: Pump,
+                    budget_s: float) -> tuple[Pump, Proof] | None:
+    """A fixed attack made of copies of the pump's costliest bounded try, when
+    the pump's own growth was cut short and its proof failed.
+
+    An assertion can bound how far one try reads: in (?=a{0,20}b)(a+)+$ the
+    lookahead lets (a+)+ start only within 20 a's of a b, so more a's stop
+    the growth, yet 'a' * 20 + 'b' costs 0.3 s of CPU and re.search tries it
+    again at every copy (judge B, round 10). The block is the prefix, the
+    pump repeated, then the suffix; the costliest one is repeated until the
+    copies should pass the budget, and that fixed attack is proved."""
+    if pump.kind == FINITE or not pump.suffix:
+        return None
+    best = None
+    with prove.ChildMatcher() as child:
+        for count in BLOCK_COUNTS:
+            block = pump.prefix + pump.pump * count + pump.suffix
+            run = child.run(pattern, flags, mode, [block], 10 * budget_s,
+                            cpu_limit_s=budget_s)[0]
+            if run.crashed or run.error:
+                break
+            if best is None or run.cost > best[1]:
+                best = (block, run.cost)
+            if run.timed_out:
+                break
+    if best is None or best[1] < BLOCK_FLOOR_S:
+        return None
+    block, cost = best
+    copies = max(1, min(math.ceil(2 * budget_s / cost), prove.CAP_CHARS // len(block)))
+    fixed = Pump(FINITE, None, block * copies, "", "",
+                 f"{pump.where}, one bounded try repeated: an assertion stops each try "
+                 f"early, and every copy is a try again")
+    proof = prove.prove(pattern, flags, mode, fixed, budget_s=budget_s)
+    return (fixed, proof) if proof.proven else None
 
 
 @dataclass(frozen=True)
