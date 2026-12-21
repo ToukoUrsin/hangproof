@@ -133,7 +133,17 @@ EQUIVALENT: dict[tuple[str, str, str, str], str] = {
         "the threshold moved to 2: for 1 < steepest <= 2, round(log2(steepest)) is 0 or 1, so the "
         "degree is 1, the else value (the max and else mutants with this change are killed by "
         "test_slow_growth_reads_as_degree_one)",
+    ("hangproof/sre_tree.py", "_charset", "@lru_cache(maxsize=4096)", "4096 -> 4095"):
+        "a cache one entry smaller returns the same CharSets, only evicting sooner",
 }
+# why.py's flag table: each of these changes only adds bit 1 to one flag's mask.
+_WHY_FLAG_LINE = '_FLAG_NAMES = (("IGNORECASE", 2), ("LOCALE", 4), ("MULTILINE", 8), ("DOTALL", 16),'
+EQUIVALENT.update({
+    ("hangproof/why.py", "", _WHY_FLAG_LINE, change):
+        "bit 1 is re.TEMPLATE, under which CPython refuses every repeat, so no pattern with it has "
+        "a pump to explain; no other flag of a str pattern (UNICODE 32, VERBOSE 64, DEBUG 128, "
+        "ASCII 256) shares a bit with the new mask"
+    for change in ("2 -> 3", "4 -> 5", "8 -> 9", "16 -> 17")})
 CHECKPOINT_EVERY = 10
 # Set in every test run of a copy, whose sources ast.unparse has rewritten:
 # a test of the original source text (the EQUIVALENT table's) skips there.

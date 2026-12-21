@@ -408,9 +408,16 @@ class FreezeRunSurvivorTest(unittest.TestCase):
         self.assertIn("is read by the a at column 4, starting a new round or is read by the a "
                       "at column 6", self.why_text(r"(?:a|a?)+b"))
 
-    # why.py _FLAG_NAMES: MULTILINE's bit 8 -> 7.
-    def test_an_inline_multiline_flag_is_named(self):
-        self.assertIn("with re.MULTILINE", self.why_text(r"(?m)^(a+)+$"))
+    # why.py _FLAG_NAMES: MULTILINE's bit 8 -> 7, DOTALL's 16 -> 15 and LOCALE's
+    # 4 -> 3 each name a flag the pattern does not have.
+    def test_inline_flags_are_named_and_no_others(self):
+        self.assertIn("with re.MULTILINE: ", self.why_text(r"(?m)^(a+)+$"))
+        self.assertIn("with re.IGNORECASE: ", self.why_text(r"(?i)^(a+)+$"))
+
+    # why.py _way: "a[:2] == b[:2]" -> "a[:1] == b[:2]" or "a[:3] == b[:3]": two
+    # parses of one edge (same position, same loop) differ only in what reads nothing.
+    def test_two_parses_of_one_edge_differ_in_what_reads_nothing(self):
+        self.assertIn("differ only in what reads nothing", self.why_text(r"(a|a)*$"))
 
     # syntax.py MAX_NESTING: 200 -> 201.
     def test_groups_nested_one_past_the_limit_are_refused_and_at_it_accepted(self):
@@ -432,7 +439,18 @@ class FreezeRunSurvivorTest(unittest.TestCase):
         plain = list(_parser.parse("[a-c]", 0))[0]
         digits = list(_parser.parse(r"[\da]", 0))[0]
         self.assertEqual(charset_of(*plain, 0).categories(), set())
-        self.assertEqual(len(charset_of(*digits, 0).categories()), 1)
+        self.assertEqual(charset_of(*digits, 0).categories(), {"digit"})
+
+    # syntax.py CharSet.sample_points: "range(item[1], item[2] + 1)" with 1 -> 2:
+    # under IGNORECASE every member of a short range brings its other case, and
+    # nothing past the range does.
+    def test_case_variants_come_from_every_member_of_a_range_and_no_further(self):
+        from re import _parser
+        from hangproof.sre_tree import charset_of
+        middle = list(_parser.parse("[a-c]", re.I))[0]
+        self.assertIn(ord("B"), charset_of(*middle, re.I).sample_points())
+        short = list(_parser.parse("[a-y]", re.I))[0]
+        self.assertNotIn(ord("Z"), charset_of(*short, re.I).sample_points())
 
     # diff.py _Source.read: the reason for an unreadable file -> None.
     def test_a_file_that_is_not_utf8_is_refused_with_a_reason(self):
