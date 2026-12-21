@@ -352,7 +352,7 @@ class SourceNotationTest(unittest.TestCase):
             "pattern as typed; that other reading is safe by static analysis alone",))
 
     def test_the_verdict_is_always_for_the_pattern_as_typed(self):
-        # judge round 9: reporting the worse reading analysed another regex than the one typed
+        # reporting the worse reading once analysed another regex than the one typed
         result = self.check_where_only("^(a+)+$", "/^(a+)+$/i", pasted=True)
         self.assertIs(result.verdict, Verdict.SAFE)
         self.assertEqual((result.pattern, result.flags), ("/^(a+)+$/i", 0))
@@ -368,7 +368,7 @@ class SourceNotationTest(unittest.TestCase):
         self.assertIs(result.notation.meant_verdict, Verdict.SAFE)
 
     def test_a_doubled_backslash_reading_never_replaces_the_pattern(self):
-        # judge round 9: the pattern as typed was reported as its doubled-backslash reading
+        # the pattern as typed was once reported as its doubled-backslash reading
         typed = '^(?:\\\\.|[^\\\\"])*"'
         result = api.check(typed, 0, "match", prove=False, fix=False, pasted=True)
         self.assertEqual(result.pattern, typed)

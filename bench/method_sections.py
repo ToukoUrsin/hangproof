@@ -53,7 +53,7 @@ def noise() -> str:
     dev = numbers["datasets"]["dev"]["advisory_vulnerable"]
     heldout = numbers["datasets"]["heldout"]["advisory_vulnerable"]
     return (
-        "- **Run-to-run noise in the headline counts.** A judge's rerun of an earlier version differed\n"
+        "- **Run-to-run noise in the headline counts.** An independent rerun of an earlier version differed\n"
         "  from our run by one row in each of four counts: hangproof's and recheck's proven hangs on\n"
         "  the development set, one recheck static verdict, and one confirmed HANGS claim. That is the\n"
         "  size the timing noise predicts. An outcome can only flip when an attack was timed at the\n"

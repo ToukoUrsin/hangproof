@@ -48,8 +48,8 @@ def check(pattern: str, flags: int = 0, mode: str = "search", prove: bool = True
     so it may still wear source notation such as JavaScript's /.../. The
     verdict, exit code, proof and fix are always for the pattern as typed;
     the regex it probably wraps gets a note and Result.notation, with its own
-    static verdict and the command that checks it (judge round 9: reporting
-    the worse of the two made '^(?:\\.|[^\\"])*"' HANGS, with a fix that
+    static verdict and the command that checks it (reporting the worse of
+    the two once made '^(?:\\.|[^\\"])*"' HANGS, with a fix that
     changes what the typed pattern matches). A scan passes False: a literal
     in code is exactly what runs.
 
@@ -288,7 +288,7 @@ SWEEP_UNFINISHED = ("the measured sweep that confirms SAFE did not finish, so th
 
 def _unless_unfinished(result: Result, found: sweep.Sweep) -> Result:
     r"""result as it is, unless the sweep that would confirm its SAFE was cut
-    short: then it is not fully analysed (judge round 9: the demo called
+    short: then it is not fully analysed (the demo once called
     (?<!^\s)^\s*\#.*$ safe with its sweep unfinished, and it hangs)."""
     if found.finished:
         return result
@@ -464,7 +464,7 @@ def _repeated_block(pattern: str, flags: int, mode: str, pump: Pump,
     An assertion can bound how far one try reads: in (?=a{0,20}b)(a+)+$ the
     lookahead lets (a+)+ start only within 20 a's of a b, so more a's stop
     the growth, yet 'a' * 20 + 'b' costs 0.3 s of CPU and re.search tries it
-    again at every copy (judge B, round 10). The block is the prefix, the
+    again at every copy. The block is the prefix, the
     pump repeated, then the suffix; the costliest one is repeated until the
     copies should pass the budget, and that fixed attack is proved."""
     if pump.kind == FINITE or not pump.suffix:

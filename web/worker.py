@@ -133,7 +133,7 @@ def _unfinished(static: Result, request: dict) -> Result:
         stopped = ("unfinished: the measured sweep that confirms SAFE did not finish within "
                    f"the demo server's {request['measure_s']:g} s; finish it with "
                    f"{finish_command(request)}")
-        # never SAFE on an unfinished sweep (judge round 9): not fully analysed
+        # never SAFE on an unfinished sweep: not fully analysed
         static = unfinished_sweep(static)
     return replace(static, notes=(stopped, *notes))
 

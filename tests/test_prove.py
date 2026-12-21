@@ -411,7 +411,7 @@ class GrowthFitTest(unittest.TestCase):
 class LoadIndependenceTest(unittest.TestCase):
     """Verdicts must not change when other programs load the machine: every
     time limit that decides one counts CPU seconds, and the wall clock only
-    backs it up (QA reproduced changed verdicts at load 8 to 55)."""
+    backs it up (wall-clock limits once changed verdicts at load 8 to 55)."""
 
     def test_the_analysis_safety_net_counts_cpu_not_waiting(self):
         from hangproof.budget import Budget, BudgetExceeded, CLOCK_CHECK_EVERY

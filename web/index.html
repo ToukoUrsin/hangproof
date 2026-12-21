@@ -259,7 +259,10 @@ function verdictPill(r) {
   const pill = $("pill");
   const hangs = r.verdict === "hangs-proven" || r.verdict === "can-hang";
   pill.className = "pill " + (hangs ? "hangs" : r.verdict === "safe" ? "safe" : "other");
-  pill.textContent = { "hangs-proven": "Hangs: proven", "can-hang": "Can hang: not proven", "safe": "Safe", "unsupported": "Not fully analysed", "invalid": "Not a Python regex" }[r.verdict] || r.verdict;
+  // A verdict holds for one call mode, and the mode buttons keep their choice between
+  // checks, so the pill names the mode: a fullmatch SAFE must not read as a search one.
+  const under = " under re." + r.mode;
+  pill.textContent = { "hangs-proven": "Hangs" + under + ": proven", "can-hang": "Can hang" + under + ": not proven", "safe": "Safe" + under, "unsupported": "Not fully analysed", "invalid": "Not a Python regex" }[r.verdict] || r.verdict;
   if (r.unfinished) pill.textContent += " (measurement unfinished)";
 }
 

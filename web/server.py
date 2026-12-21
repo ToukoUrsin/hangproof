@@ -47,8 +47,8 @@ MAX_BODY_BYTES = 16_384
 FLAG_BITS = {"i": re.IGNORECASE, "m": re.MULTILINE, "s": re.DOTALL, "x": re.VERBOSE, "a": re.ASCII}
 REQUESTS_PER_MINUTE = 20       # checks per client address; the fix follow-up of a check is free
 # A check that finds the single analysis slot taken waits its turn, in arrival order,
-# for up to this long; only then does it answer "busy" with a retry hint (judge
-# round 11: four parallel visitors got an immediate 503 each).
+# for up to this long; only then does it answer "busy" with a retry hint, so
+# visitors who arrive together are all answered instead of refused.
 QUEUE_WAIT_S = 40
 RETRY_AFTER_S = 5
 # A whole check (analysis, proof and fix search) is stopped after this long, so
@@ -121,7 +121,7 @@ def _allowed(client: str) -> bool:
         return True
 
 
-# The same pattern asked again (a judge re-checking, two visitors trying the same
+# The same pattern asked again (a visitor re-checking, two visitors trying the same
 # example) is answered from memory: a proof costs seconds of the single CPU.
 _answers: OrderedDict = OrderedDict()
 _answers_lock = threading.Lock()

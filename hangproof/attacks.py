@@ -358,8 +358,8 @@ class AttackBuilder:
         Of the first MAX_FAILING_ATTACKS that fail, the one that leaves the
         matcher the most runs to try is kept: in (?=.*b)(a+)+$ the ending "!"
         fails at once, since the lookahead finds no b, while "b" satisfies the
-        lookahead and then fails $, after 2^n tries (judge B, round 10:
-        'a' * 57,110 + '!' against a 31-character hang)."""
+        lookahead and then fails $, after 2^n tries ('a' * 57,110 + '!'
+        was once reported against a 31-character hang)."""
         found: list[Attack] = []
         for lead in self._leads_cheapest_first(view):
             body = lead + prefix + word * FAILURE_CHECK_PUMPS
@@ -452,7 +452,7 @@ class AttackBuilder:
             # Under re.search the starts multiply the fixed input's parses: a
             # longer attack that still fails is the stronger one. On its 24
             # fixed characters ([a-z]{1,10}){1,10}! took 0.93 s, under the
-            # budget, while "a" * 100 ran past 60 s of CPU (QA, round 7).
+            # budget, while "a" * 100 ran past 60 s of CPU.
             repeated = self._per_character_blowup(view, length, must_fail=True)
             if repeated is not None:
                 return repeated
@@ -743,3 +743,4 @@ class AttackBuilder:
             if last_start is not None and index >= last_start:
                 states.discard(self.automaton.search_scan)
         return states
+

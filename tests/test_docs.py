@@ -75,9 +75,9 @@ class ReadmeReferencesTest(unittest.TestCase):
 
     def test_a_test_renamed_after_the_readme_cited_it_is_caught(self):
         # The names the README cited before the engine tests were regrouped.
-        stale = "a branch that cannot start (`FuzzFoundTest`, `JudgeRoundOneTest`)"
+        stale = "a branch that cannot start (`FuzzFoundTest`, `EarlyProbeTest`)"
         self.assertEqual(set(_TEST_NAME.findall(stale)) - defined_test_names(),
-                         {"FuzzFoundTest", "JudgeRoundOneTest"})
+                         {"FuzzFoundTest", "EarlyProbeTest"})
 
     def test_every_cited_test_file_exists(self):
         missing = sorted(path for path in set(_TEST_FILE.findall(ALL_TEXT))

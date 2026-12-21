@@ -455,7 +455,7 @@ class SearchStartRewriteTest(unittest.TestCase):
 
 class AlternationRewriteTest(unittest.TestCase):
     def test_an_alternative_that_rounds_of_earlier_ones_match_is_dropped(self):
-        # Judge round 7: both hung and had no verified rewrite.
+        # Both once hung with no verified rewrite.
         self.assertEqual(rewritten(alternation_rewrite, r"^(?:a|aa|ab)*b$"), r"^(?:a|ab)*b$")
         self.assertEqual(rewritten(alternation_rewrite, r"(a|b|ab)*?c"), r"([ab])*?c")
 
@@ -622,7 +622,7 @@ class CallShapeTest(unittest.TestCase):
     """A fix records the ways of calling the regex it was verified for."""
 
     def test_a_start_guard_is_not_a_drop_in_for_searches_from_a_later_pos(self):
-        # Judge round 2: (?<!\d)\d+\.\d\d sees the digit before pos, so
+        # (?<!\d)\d+\.\d\d sees the digit before pos, so
         # compiled.search("x12.34", 2) stops matching.
         pattern = r"\d+\.\d\d"
         fix = suggest(pattern, 0, "search", [pump("", "1", "", "polynomial")], samples=TEST_SAMPLES)
@@ -665,8 +665,8 @@ def _cpu_hog():
 
 class MachineIndependenceTest(unittest.TestCase):
     """The fix search is bounded by work, not wall-clock time, and times
-    attacks in CPU time, so a busy machine gets the same fix (judge round 3:
-    the 1-CPU live server stopped where a laptop found a fix)."""
+    attacks in CPU time, so a busy machine gets the same fix (the 1-CPU live
+    server once stopped where a laptop found a fix)."""
 
     CASES = ((r"^(\w+\s?)*$", "fullmatch", ("", "a", "!")), (r"(\d+,?)+;", "search", ("", "1", "")))
 
@@ -859,7 +859,7 @@ class _StoppingVerifier:
 
 
 class TargetPythonTest(unittest.TestCase):
-    """Rewrites for a project that supports Pythons before 3.11 (judge round 11)."""
+    """Rewrites for a project that supports Pythons before 3.11."""
 
     CONFIGOBJ = r"(.+?)\((.*)\)"
 
@@ -899,7 +899,7 @@ class TargetPythonTest(unittest.TestCase):
 
 class StillHangingRewriteTest(unittest.TestCase):
     """A rewrite in which the prover still finds a hang (a run past 1 s on at
-    most 100,000 characters) is never the fix (QA probes, judge round 7)."""
+    most 100,000 characters) is never the fix."""
 
     def test_a_rewrite_that_still_hangs_is_only_a_labelled_partial(self):
         # One round stands for the loop, so \{.*(\|.*)\} means the same, but
@@ -1118,7 +1118,7 @@ class SuggestTest(unittest.TestCase):
                 self.assertTrue(fix.residual)
 
     def test_a_multiline_guard_that_still_hangs_on_mixed_lines_is_a_partial(self):
-        # Round 9: the search-start guard (?<!^\s) defuses "\n" * n, but the
+        # The search-start guard (?<!^\s) defuses "\n" * n, but the
         # analysis now spells " \n" * n, and the rewrite measures ~n^2.0 (over
         # 0.5 s at 50,000 characters): exact, but a partial, not a fix.
         fix = suggest(r"(?m)^(\s*\w)+$", 0, "search", [pump("", "\n", "!", "polynomial")],
@@ -1127,7 +1127,7 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(fix.disagreed, 0)
         self.assertRegex(fix.shortfall, r"^partial: ")
 
-    def test_judge_round_7_hangs_get_exact_verified_fixes(self):
+    def test_alternation_hangs_get_exact_verified_fixes(self):
         cases = [(r"^(?:a|aa|ab)*b$", "search", pump("a", "aa", "!")),
                  (r"(a|b|ab)*?c", "search", pump("a", "ba", "!"))]
         for pattern, mode, attack in cases:
@@ -1167,7 +1167,7 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(tested.evidence, f"tested on {tested.agreed:,} strings, not proven by a rule")
 
     def test_a_pattern_that_blows_up_on_its_own_test_strings_is_verified_on_cut_ones(self):
-        # Judge round 8: (x+x+)+y under re.search had 770 of 5,821 test
+        # (x+x+)+y under re.search had 770 of 5,821 test
         # strings the original could not answer; cut below the length where
         # it stops answering, they are decided comparisons.
         fix = suggest(r"(x+x+)+y", 0, "search", [pump("", "x", "")], samples=TEST_SAMPLES,

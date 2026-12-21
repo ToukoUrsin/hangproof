@@ -82,7 +82,7 @@ SLOW = frozenset((
     "test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_inside_an_atomic_loop_rescans_at_every_round",  # 2.7 s
     "test_engine.LookaheadAndCycleChoiceTest.test_a_lookahead_loop_rereads_the_run_at_every_start",  # 1.8 s
     "test_engine.LookaheadAndCycleChoiceTest.test_an_unreachable_cycle_does_not_hide_a_reachable_one",  # 34 s
-    "test_engine.AnchorInLookaroundTest.test_the_judges_pattern_is_proven_to_hang",  # 2.6 s
+    "test_engine.AnchorInLookaroundTest.test_the_multiline_comment_pattern_is_proven_to_hang",  # 2.6 s
     "test_engine.DeterministicVerdictTest.test_the_same_verdict_three_times",  # 6.9 s
     "test_engine.LookaheadAttackTest",  # 149 s for its three tests, each check repeated
     "test_engine.LookaroundEvaluationTest.test_cloudflare_rewrite_keeps_a_quadratic_that_the_guard_cannot_stop",  # 2.1 s
@@ -90,9 +90,9 @@ SLOW = frozenset((
     "test_engine.NeverSafeUnlessAnalysedTest.test_backreferences_and_conditionals_never_end_safe",  # 15 s
     "test_engine.PerStartBlowupTest.test_nested_bounded_repeats_are_proven_to_hang_in_cpython",  # 56 s
     "test_engine.PolynomialTest.test_digits_before_a_literal_backslash_are_quadratic_and_proven",  # 2.7 s
-    "test_engine.RoundSevenProbeTest.test_a_counted_repeat_measured_linear_is_not_degree_2",  # 12 s
-    "test_engine.RoundSevenProbeTest.test_a_literal_claims_no_sweep_it_did_not_run",  # 4.1 s
-    "test_engine.RoundSevenProbeTest.test_bounded_blow_up_under_search_is_proven_on_a_longer_input",  # 24 s
+    "test_engine.HostileProbeTest.test_a_counted_repeat_measured_linear_is_not_degree_2",  # 12 s
+    "test_engine.HostileProbeTest.test_a_literal_claims_no_sweep_it_did_not_run",  # 4.1 s
+    "test_engine.HostileProbeTest.test_bounded_blow_up_under_search_is_proven_on_a_longer_input",  # 24 s
     "test_engine.SearchLeadTest.test_quadratic_lead_attack_really_grows_quadratically",  # 1.2 s
     "test_engine.UnicodeTest.test_unicode_digit_class_overlaps_arabic_indic_digits",  # 3.5 s
     "test_engine.WordBoundaryChainTest.test_the_pumps_are_proven_to_hang_in_cpython",  # 20 s
@@ -112,7 +112,7 @@ SLOW = frozenset((
     "test_fix.SuggestTest.test_a_tested_not_proven_rewrite_needs_three_times_the_evidence",  # 6.1 s
     "test_fix.SuggestTest.test_an_html_comment_scan_is_exact_but_still_a_partial",  # 13 s
     "test_fix.SuggestTest.test_an_original_too_slow_on_its_long_test_strings_is_compared_on_cut_ones",  # 11 s
-    "test_fix.SuggestTest.test_judge_round_7_hangs_get_exact_verified_fixes",  # 14 s
+    "test_fix.SuggestTest.test_alternation_hangs_get_exact_verified_fixes",  # 14 s
     "test_fix.SuggestTest.test_known_hangs_get_a_verified_fast_rewrite",  # 114 s
     "test_fix.SuggestTest.test_meaning_changing_rewrite_is_never_called_verified",  # 3.0 s
     "test_fix.SuggestTest.test_the_evidence_is_worded_once_for_every_surface",  # 15 s

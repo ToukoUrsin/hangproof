@@ -114,7 +114,7 @@ class EngineCase(unittest.TestCase):
         # Only far enough above timer noise for the ratio to mean something: a
         # fast CPU can stay under GROWTH_TARGET_S up to MAX_ATTACK_CHARS (E2B
         # measured 0.090 s for a quadratic whose growth was plain), and the
-        # ratio, not an absolute time, says whether it grows (judge A, round 11).
+        # ratio, not an absolute time, says whether it grows.
         self.assertGreater(large, MEASURABLE_S,
                            f"{pump} stays too fast to measure up to {MAX_ATTACK_CHARS:,} chars")
         self.assertGreater(ratio, 1.8 if pump.kind == "exponential" else 2.5,
@@ -183,7 +183,7 @@ class ExponentialTest(EngineCase):
 
 class PolynomialTest(EngineCase):
     def test_digits_before_a_literal_backslash_are_quadratic_and_proven(self):
-        # judge round 5's measured sweep: \d+ then a literal backslash and "s"
+        # found by the measured sweep: \d+ then a literal backslash and "s"
         result = self.assertPolynomial(r"\d+\\s", 2)
         self.assertAttackFails(r"\d+\\s", result.pumps[0])
         proof = check(r"\d+\\s", 0, "search", prove=True, fix=False)
@@ -1267,7 +1267,7 @@ class BuildingBlockTest(EngineCase):
 
 class WordBoundaryChainTest(EngineCase):
     r"""\b or (?<!\w) in front of separator-delimited words under re.search
-    (judge round 5). The letter \w links the search scan to \w+, but on
+    The letter \w links the search scan to \w+, but on
     "a" * n the boundary passes at one start only, so that pump is linear;
     the quadratic one runs across words, "a " * n, since re.search retries at
     every word start, where \b passes."""
@@ -1290,7 +1290,7 @@ class WordBoundaryChainTest(EngineCase):
 
 
 class PerStartBlowupTest(EngineCase):
-    r"""Bounded repeats of bounded repeats under re.search (judge round 5).
+    r"""Bounded repeats of bounded repeats under re.search.
     (a{1,5}){1,5}b has no loop, but each start splits the next 25 a's in
     3,905 ways, and re.search tries every start. Measured in CPython on
     "a" * n + "!": 0.87 s at 12,500, 1.77 s at 25,000, 3.55 s at 50,000,
@@ -1329,8 +1329,8 @@ class PerStartBlowupTest(EngineCase):
 
 class FixedBackreferenceTest(EngineCase):
     r"""A backreference to a group that always matches one fixed string is
-    spelled as that string, so the attack prefix gets past it (judge round
-    5: for (a)\1(b+)+$ the prefix "ab" never reached the pump, while
+    spelled as that string, so the attack prefix gets past it (for
+    (a)\1(b+)+$ the prefix "ab" once never reached the pump, while
     "aab" + "b" * n + "!" hangs). The backreference is still reported as not
     analysed."""
 
@@ -1406,8 +1406,8 @@ class FuzzedShapesTest(EngineCase):
 class CoarseFallbackTest(EngineCase):
     r"""When the exact automaton runs out of the work limit with nothing
     found, counted repeats are analysed again as loops, so the pattern gets
-    a finding for the prover to measure instead of no answer (judge round 6:
-    the Wikipedia example (.*a){20} was "analysis budget exceeded" while
+    a finding for the prover to measure instead of no answer (the
+    Wikipedia example (.*a){20} was "analysis budget exceeded" while
     (.*a){11} was proven)."""
 
     PATTERNS = (r"(.*a){20}", r"((a{0,9}){0,9}){0,9}b")
@@ -1439,8 +1439,8 @@ class CoarseFallbackTest(EngineCase):
 class NeverSafeUnlessAnalysedTest(EngineCase):
     r"""A pattern with a backreference or a conditional is never SAFE (exit 0):
     it ends HANGS_PROVEN when a measured proof exists, else UNSUPPORTED
-    (exit 3), even when the attacks tried stayed linear (judge round 7:
-    ((a+)+)\2 printed SAFE while listing \2 as not analysed)."""
+    (exit 3), even when the attacks tried stayed linear (((a+)+)\2 once
+    printed SAFE while listing \2 as not analysed)."""
 
     PATTERNS = (r"((a+)+)\2", r"(?:(a)\1)+$", r"(?P<x>a+)+(?P=x)", r"(a)?(?(1)a|b)",
                 r"(a+)+(?(1)a|b)", r"(a)(b)\2+\1")
@@ -1470,7 +1470,7 @@ class NeverSafeUnlessAnalysedTest(EngineCase):
 
 class SeverityTest(unittest.TestCase):
     """Every proven hang says how long an input it needed: severe at most
-    1,000 characters, needs-long-input above (judge round 7: \\d+$ needs
+    1,000 characters, needs-long-input above (\\d+$ needs
     65,537 characters for 1 s and printed the same as a 24-character
     exponential blow-up). Verdicts and exit codes do not change."""
 
@@ -1509,7 +1509,7 @@ class SeverityTest(unittest.TestCase):
 
 class BoundedRepeatLabelTest(EngineCase):
     """A pump in a counted repeat too large to unroll grows only up to its
-    bound: labelled as such, not as plain exponential (judge round 7)."""
+    bound: labelled as such, not as plain exponential."""
 
     PATTERN = "(?:a|b|c|d|e|f|g|h|i|j|k|l|m|n|o|p|ab|cd|ef){1,16}x"
 
@@ -1527,7 +1527,7 @@ class BoundedRepeatLabelTest(EngineCase):
 
 class GrowthWordingTest(unittest.TestCase):
     def test_a_proof_run_stopped_at_the_limit_is_not_called_too_fast(self):
-        # judge round 7: (?:[a-z]{0,16}[0-9]{0,16}){0,16}$ said "too fast to fit"
+        # (?:[a-z]{0,16}[0-9]{0,16}){0,16}$ once said "too fast to fit"
         # about runs whose proof was killed at 10 s on 35 characters
         from hangproof.prove import describe_growth
         text = describe_growth("exponential", [], 2, stopped_at=10.0)
@@ -1537,8 +1537,9 @@ class GrowthWordingTest(unittest.TestCase):
         self.assertIn("too fast", describe_growth("exponential", [], 2))
 
 
-class RoundSevenProbeTest(EngineCase):
-    """QA's hostile probes after round 7 (H3, H4) and the empty-sweep note."""
+class HostileProbeTest(EngineCase):
+    """Hostile probes (a bounded blow-up under search, a literal's sweep claim) and the
+    empty-sweep note."""
 
     def test_bounded_blow_up_under_search_is_proven_on_a_longer_input(self):
         # H3: the fixed 24-character attack took 0.93 s, under the budget,
@@ -1568,7 +1569,7 @@ class RoundSevenProbeTest(EngineCase):
 
 
 class MutationGapTest(EngineCase):
-    """Fast tests for lines QA's mutation run reached with no quick test."""
+    """Fast tests for lines a mutation run reached with no quick test."""
 
     def test_a_spanning_word_is_found_through_an_atomic_group_statically(self):
         # fuzz case 1069: (?>bc) makes the runs move together, so the word
@@ -1682,7 +1683,7 @@ class WhyTest(EngineCase):
 
 
 class WhyWordingTest(EngineCase):
-    """QA's hostile pass on the why line (round 9): each sentence says what the
+    """A hostile pass on the why line: each sentence says what the
     readings really show."""
 
     def text(self, pattern, mode="search"):
@@ -1734,7 +1735,7 @@ class WhyWordingTest(EngineCase):
 
 
 class WhyWordingAgainTest(EngineCase):
-    """QA's re-probe of the why line (N1, N2, N4b-d)."""
+    """A second probe of the why line: columns, the pump's own length, spaces, flags."""
 
     def text(self, pattern, mode="search", flags=0):
         why = analyse(pattern, flags, mode).pumps[0].why
@@ -1775,7 +1776,7 @@ class WhyWordingAgainTest(EngineCase):
 
 
 class AnchorInLookaroundTest(EngineCase):
-    r"""Anchors inside lookarounds under each flag (judge round 9): the demo
+    r"""Anchors inside lookarounds under each flag: the demo once
     called (?<!^\s)^\s*\#.*$ with re.MULTILINE safe, and it hangs on " \n" * n:
     "\n" * n fails the lookbehind at every start and " " * n passes ^ at one,
     so the pump must be spelled with both characters."""
@@ -1790,14 +1791,14 @@ class AnchorInLookaroundTest(EngineCase):
                 result = self.assertPolynomial(pattern, 2, flags)
                 self.assertAttackFails(pattern, result.pumps[0], flags)
 
-    def test_the_judges_pattern_is_proven_to_hang(self):
+    def test_the_multiline_comment_pattern_is_proven_to_hang(self):
         result = check(r"(?<!^\s)^\s*\#.*$", re.M, "search", prove=True, fix=False)
         self.assertIs(result.verdict, Verdict.HANGS_PROVEN, result.notes)
         self.assertNotIn("measured sweep", result.pumps[0].where)
 
 
 class UnfinishedSweepTest(unittest.TestCase):
-    """SAFE never stands on a sweep that did not finish (judge round 9)."""
+    """SAFE never stands on a sweep that did not finish."""
 
     def test_an_unfinished_sweep_withdraws_safe(self):
         from hangproof import api, sweep
@@ -1830,7 +1831,7 @@ class UnfinishedSweepTest(unittest.TestCase):
 
 
 class MixedSpellingFalseSafeTest(EngineCase):
-    r"""False SAFEs of judge round 9 and QA's hunt: a pump spelled with one
+    r"""False SAFEs found by hostile probing: a pump spelled with one
     character cannot satisfy an anchor or a boundary on its loop, so the
     work looked linear; the runs need two characters (" \n", " a")."""
 
@@ -1862,7 +1863,7 @@ class MixedSpellingFalseSafeTest(EngineCase):
 
 
 class DeterministicVerdictTest(unittest.TestCase):
-    r"""QA, round 9: (?<!\b).*\b.*! under re.match read SAFE in 8 of 24 checks
+    r"""(?<!\b).*\b.*! under re.match once read SAFE in 8 of 24 checks
     on E2B. The analysis spelled its pump "!_", whose "!" lets the match
     succeed; " a" * n hangs. The same verdict, three times in a row."""
 
@@ -1878,7 +1879,7 @@ class DeterministicVerdictTest(unittest.TestCase):
 
 
 class LookaheadAttackTest(unittest.TestCase):
-    """Judge B, round 10: a lookahead on the path to the pump must be
+    """A lookahead on the path to the pump must be
     satisfied by the attack too. (?=.*b)(a+)+$ was 'needs-long-input' on
     'a' * 57,110 + '!' while 'a' * 30 + 'b' hangs; (?=a{0,9999}b)(a+)+$
     gave HANGS in one run and CAN_HANG in the next. Each check three times."""
@@ -1910,7 +1911,7 @@ class MultilineEndTest(EngineCase):
     (?m)^\s*$ on newlines then succeeds at the first start after the first
     newline whatever follows, so the later starts the chain "re.search
     retrying, then \s*" needs are never tried. Spelled with spaces, ^ stops
-    every later start at once. Neither spelling is a pump (judge round 4)."""
+    every later start at once. Neither spelling is a pump."""
 
     def test_blank_line_pattern_is_safe_under_search(self):
         self.assertSafe(r"(?m)^\s*$")
@@ -1957,7 +1958,7 @@ class KeywordListTest(EngineCase):
     r"""Alternations of plain words (keyword lists) are built as a prefix tree
     whose common endings are shared too, so 150 builtin names or 3,000
     keywords finish well inside the work limit with the right verdict
-    (judge round 4: both ran out of the limit before)."""
+    (both once ran out of the limit)."""
 
     BUILTIN_NAMES = sorted(name for name in dir(builtins) if not name.startswith("_"))[:150]
     QUARTER_OF_THE_LIMIT = DEFAULT_WORK_LIMIT // 4
@@ -2024,3 +2025,4 @@ class KeywordListTest(EngineCase):
 
 if __name__ == "__main__":
     unittest.main()
+

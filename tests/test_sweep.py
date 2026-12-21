@@ -14,7 +14,7 @@ from hangproof.prove import MatchRun
 from hangproof.model import Proof
 from hangproof.sweep import Attack, grew_superlinearly, _next_stage, _pump_of, _Screened, attacks
 
-# Patterns of the kind judges found called SAFE: a word loop that must end in
+# Patterns of the kind reviewers found called SAFE: a word loop that must end in
 # a character it cannot reach (quadratic under search), and nested small
 # bounded repeats whose fixed but large cost is paid at every start.
 MISSED = [
@@ -79,7 +79,7 @@ class CheckWorstSweepsTest(unittest.TestCase):
 
 class HarmlessLoopTest(unittest.TestCase):
     """An ambiguous loop that no input makes fail after it, and that stays
-    linear in the engine, is SAFE (judge round 6)."""
+    linear in the engine, is SAFE."""
 
     def test_loops_whose_every_attack_matches_and_stays_linear_are_safe(self):
         for pattern, mode in ((r"^(\s|.)*$", "search"), (r"\A(?:\w+\W*){2,}\Z", "search")):

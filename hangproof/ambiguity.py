@@ -469,7 +469,7 @@ class _PumpFinder:
             # A chain the scan leads can be dropped where the chain after it
             # holds: in \b(?:\s|#)*\s(?!\b)\s*\Z only the start after a word
             # character passes \b, so re.search adds nothing, but at that one
-            # start the two loops still split the run (QA, round 9)
+            # start the two loops still split the run
             while found is None and len(chain) >= 2:
                 start = holding[chain[0], chain[1]]
                 where = _chain_text([self._innermost_loop(min(loops[i])) for i in chain])
@@ -607,10 +607,10 @@ class _PumpFinder:
         word start, where \b passes. In (?<!^\s)^\s*\#.*$ under MULTILINE the
         letter \s alone is blocked too: "\n" * n fails the lookbehind at every
         start and " " * n passes ^ at one; " \n" * n passes both at every line
-        (fuzzed by judge B: 2.55 s at 40,000 characters). Only the short words
+        (2.55 s at 40,000 characters). Only the short words
         of _quick_link_word are tried, and the first MAX_SPANNING_WORDS that
         link are kept: in (?<!\b).*\b.*! the first, "!_", spells the pattern's
-        own "!", which lets the match succeed, while " a" * n hangs (QA)."""
+        own "!", which lets the match succeed, while " a" * n hangs."""
         if len(word) != 1 or not self.automaton.assertions:
             return []
         found: list[tuple[int, ...]] = []
@@ -790,3 +790,4 @@ class _PumpFinder:
         if view.scope == TOP_SCOPE:
             return where
         return f"{where} inside {self.automaton.scopes[view.scope].text}"
+

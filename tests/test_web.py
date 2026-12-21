@@ -272,7 +272,7 @@ class FifoSlotTest(unittest.TestCase):
 
 class WorkerDocumentTest(unittest.TestCase):
     """The worker's answer follows the CLI's JSON rule: "fix" is only ever a verified
-    rewrite. A judge found a partial (still hangs at 65,536 chars) under "fix" for
+    rewrite. A partial (still hangs at 65,536 chars) once came under "fix" for
     '^\\s*#.*$' with re.MULTILINE, through the page's fix follow-up."""
 
     def setUp(self):

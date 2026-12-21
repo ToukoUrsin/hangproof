@@ -149,7 +149,7 @@ class GeneratorTest(unittest.TestCase):
 
     def test_the_slice_uses_every_construct_the_analysis_has_a_rule_for(self):
         text = "".join(case.pattern for case in generate_cases(SEED, GENERATED))
-        # The last two are the shapes judges found false SAFEs in: a guarded word
+        # The last two are the shapes reviewers found false SAFEs in: a guarded word
         # list and nested bounded repeats.
         for construct in ("(?>", "(?=", "(?!", "(?<", "*?", "++", "{", "|", "\\b", "$", "\\1", "(?(",
                           "(?<!\\w)", "}){"):
@@ -206,7 +206,7 @@ class FuzzSliceTest(unittest.TestCase):
 
 
 class FoundByFuzzingTest(unittest.TestCase):
-    """Broken promises the full fuzz found (bench/fuzz.json), or judges found in
+    """Broken promises the full fuzz found (bench/fuzz.json), or reviewers found in
     shapes the fuzz now generates on purpose, kept as tests until the analysis
     or the fixer is corrected. Times are CPython 3.12.3 on the E2B sandbox,
     each run in a fresh interpreter by bench.measure.
@@ -322,7 +322,7 @@ class FoundByFuzzingTest(unittest.TestCase):
             re.S, "fullmatch", "\U0001F600cccc\x85\u0663\u0663ccc")
 
     def test_a_guarded_word_list_rescans_at_every_word(self):
-        # Found by a judge. re.search on ("a" + separator) * n + "!": at every
+        # Found by a reviewer. re.search on ("a" + separator) * n + "!": at every
         # word boundary the list is walked to the end before the terminator
         # fails. 0.85 s at 10,000 characters and 3.72 s at 20,000 for
         # \b(\w+\s+)*\w+\.; the other separators and the lookbehind guard
@@ -333,7 +333,7 @@ class FoundByFuzzingTest(unittest.TestCase):
                 self.assertNotSafe(pattern, 0, "search")
 
     def test_nested_bounded_repeats_cost_their_product_at_every_start(self):
-        # Found by a judge. Each start of re.search tries every split of the
+        # Found by a reviewer. Each start of re.search tries every split of the
         # run into rounds before the follower fails: linear in the input, but
         # with a constant that grows as the bounds multiply. (a{1,5}){1,5}b on
         # "a" * n: 0.58 s at 10,000 characters, 1.16 s at 20,000;

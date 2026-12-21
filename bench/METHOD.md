@@ -222,7 +222,7 @@ bench/numbers.json; nothing in it re-measures.
   why both truths are reported.
 
 <!-- generated: noise (python3 -m bench.readme_numbers --write) -->
-- **Run-to-run noise in the headline counts.** A judge's rerun of an earlier version differed
+- **Run-to-run noise in the headline counts.** An independent rerun of an earlier version differed
   from our run by one row in each of four counts: hangproof's and recheck's proven hangs on
   the development set, one recheck static verdict, and one confirmed HANGS claim. That is the
   size the timing noise predicts. An outcome can only flip when an attack was timed at the
@@ -514,7 +514,7 @@ the same mutants. Timings differ between machines; the counts of findings should
 has a rule for: classes (\w \W \d \s . [^a] [a-c]), alternation, capturing, non-capturing and atomic
 groups, greedy, lazy and possessive quantifiers including {m,n}, anchors (^ $ \A \Z), \b and \B,
 lookaheads and fixed-width lookbehinds, plus the backreferences and conditionals hangproof must
-refuse. Two shapes that judges found false SAFEs in are generated on purpose: word lists (a guard
+refuse. Two shapes that reviewers found false SAFEs in are generated on purpose: word lists (a guard
 such as \b or (?<!\w), then (word separator) repeated, then a last word and a terminator, as in
 \b(\w+\s+)*\w+\.) and nested small bounded repeats (as in (a{1,5}){1,5}b). Each pattern gets
 random flags (none, IGNORECASE, MULTILINE, DOTALL, ASCII) and a random call
