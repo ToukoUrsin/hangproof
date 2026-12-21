@@ -1052,9 +1052,18 @@ class SuggestTest(unittest.TestCase):
                 self.assertIsNone(fix.counterexample)
                 self.assertTrue(fix.residual)
 
+    def test_a_multiline_guard_that_still_hangs_on_mixed_lines_is_a_partial(self):
+        # Round 9: the search-start guard (?<!^\s) defuses "\n" * n, but the
+        # analysis now spells " \n" * n, and the rewrite measures ~n^2.0 (over
+        # 0.5 s at 50,000 characters): exact, but a partial, not a fix.
+        fix = suggest(r"(?m)^(\s*\w)+$", 0, "search", [pump("", "\n", "!", "polynomial")],
+                      samples=TEST_SAMPLES)
+        self.assertTrue(all(step.exact for step in fix.steps), fix.how)
+        self.assertEqual(fix.disagreed, 0)
+        self.assertRegex(fix.shortfall, r"^partial: ")
+
     def test_judge_round_7_hangs_get_exact_verified_fixes(self):
-        cases = [(r"(?m)^(\s*\w)+$", "search", pump("", "\n", "!", "polynomial")),
-                 (r"^(?:a|aa|ab)*b$", "search", pump("a", "aa", "!")),
+        cases = [(r"^(?:a|aa|ab)*b$", "search", pump("a", "aa", "!")),
                  (r"(a|b|ab)*?c", "search", pump("a", "ba", "!"))]
         for pattern, mode, attack in cases:
             with self.subTest(pattern=pattern):

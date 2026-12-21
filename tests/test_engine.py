@@ -834,7 +834,7 @@ class WorkUnitsTest(unittest.TestCase):
     charges is what makes the verdict the same on every machine, so a change
     in it must be deliberate (and the limit recalibrated)."""
 
-    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 2773,
+    EXPECTED = {(r"^(a+)+$", "fullmatch"): 490, (r"\s+$", "search"): 4473,
                 (r"(?=b+\W)", "search"): 1159, (r"(?:ab|ac|bc)d", "search"): 714}
 
     def test_tiny_analyses_spend_exactly_the_pinned_work(self):
@@ -1854,6 +1854,22 @@ class MixedSpellingFalseSafeTest(EngineCase):
     def test_a_dropped_pump_says_how_many_spellings_were_tried(self):
         notes = " ".join(analyse(r"(?<!^\s)^\s*\#.*$", re.M).notes)
         self.assertNotIn("however it is spelled", notes)
+
+
+class DeterministicVerdictTest(unittest.TestCase):
+    r"""QA, round 9: (?<!\b).*\b.*! under re.match read SAFE in 8 of 24 checks
+    on E2B. The analysis spelled its pump "!_", whose "!" lets the match
+    succeed; " a" * n hangs. The same verdict, three times in a row."""
+
+    def test_the_same_verdict_three_times(self):
+        verdicts = [check(r"(?<!\b).*\b.*!", 0, "match", prove=True, fix=False).verdict
+                    for _ in range(3)]
+        self.assertEqual(verdicts, [Verdict.HANGS_PROVEN] * 3)
+
+    def test_the_analysis_finds_it_without_the_sweep(self):
+        pumps = analyse(r"(?<!\b).*\b.*!", 0, "match").pumps
+        self.assertTrue(pumps)
+        self.assertNotIn("!", pumps[0].pump)
 
 
 class MultilineEndTest(EngineCase):

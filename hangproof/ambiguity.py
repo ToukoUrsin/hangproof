@@ -95,6 +95,7 @@ MAX_PUMPS = 8                  # pumps reported; the proof measures the first fe
 MAX_CYCLES_TRIED = 8           # cycles of one component confirmed before giving up on it
 CYCLE_DETOURS = 2              # off-diagonal pairs tried as the turning point of a cycle
 EDA_SHARE = 0.5             # part of the work limit the exponential search may use
+MAX_SPANNING_WORDS = 3     # two-character link words kept beside a one-letter link
 QUICK_WORD_LENGTH = 2       # link words tried run by run before the triple product
 NEAREST_LOOPS = 6           # successor loops each loop is linked with
 STRAIGHT_NOTE = ("no repeat and no alternation: every start is matched in one way only, "
@@ -563,7 +564,7 @@ class _PumpFinder:
                     MAX_LINK_SEARCH_STATES, self.budget)
                 if word:
                     links[i, j] = word
-                    spanning.append(self._spanning_word(view, p, r, word))
+                    spanning += self._spanning_words(view, p, r, word)
                     break
         return links, [word for word in dict.fromkeys(spanning) if word]
 
@@ -594,8 +595,8 @@ class _PumpFinder:
                     return self._widened(view, p, r, word)
         return None
 
-    def _spanning_word(self, view: View, p: int, r: int,
-                       word: tuple[int, ...]) -> tuple[int, ...] | None:
+    def _spanning_words(self, view: View, p: int, r: int,
+                        word: tuple[int, ...]) -> list[tuple[int, ...]]:
         r"""Beside a one-letter link, a longer one that also reads a character
         the letter does not allow, or two characters it allows that the
         assertions tell apart, when assertions could block the short one.
@@ -607,9 +608,12 @@ class _PumpFinder:
         letter \s alone is blocked too: "\n" * n fails the lookbehind at every
         start and " " * n passes ^ at one; " \n" * n passes both at every line
         (fuzzed by judge B: 2.55 s at 40,000 characters). Only the short words
-        of _quick_link_word are tried."""
+        of _quick_link_word are tried, and the first MAX_SPANNING_WORDS that
+        link are kept: in (?<!\b).*\b.*! the first, "!_", spells the pattern's
+        own "!", which lets the match succeed, while " a" * n hangs (QA)."""
         if len(word) != 1 or not self.automaton.assertions:
-            return None
+            return []
+        found: list[tuple[int, ...]] = []
         outside = [ch for ch in self.attacks.killers if not self.automaton.bit(ch) & word[0]]
         candidates = ["".join(letters) for length in range(2, QUICK_WORD_LENGTH + 1)
                       for letters in itertools.product(self.attacks.killers, repeat=length)]
@@ -620,15 +624,17 @@ class _PumpFinder:
         # an anchor or a boundary lets through at every start
         candidates.sort(key=lambda spelled: -self._assertion_mix(spelled))
         for spelled in candidates:
+            if len(found) == MAX_SPANNING_WORDS:
+                break
             crosses = any(ch in outside for ch in spelled)
             exact = tuple(self.automaton.bit(ch) for ch in spelled)
             if not view.independent:   # atomic groups: the runs must move together
                 if self._links_in_product(view, p, r, spelled):
-                    return exact
+                    found.append(exact)
             elif self._links_run_by_run(view, p, r, spelled):
                 # widening would let both letters be spelled alike again
-                return self._widened(view, p, r, spelled) if crosses else exact
-        return None
+                found.append(self._widened(view, p, r, spelled) if crosses else exact)
+        return list(dict.fromkeys(found))
 
     def _assertion_mix(self, spelled: str) -> int:
         r"""How many of the things assertions look at differ inside spelled:

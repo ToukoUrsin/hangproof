@@ -59,6 +59,11 @@ SCREEN_CPU_S = 0.1
 SCREEN_WALL_S = 2.0
 # Growth at least this per doubling of the input, twice in a row, is super-linear.
 SUPERLINEAR_RATIO = 3.0
+# A last doubling past this, short of super-linear, is close enough that
+# timing could decide it either way: such an attack is measured again by the
+# prover on longer runs (up to MAX_CHARS) before SAFE stands, so the verdict
+# does not hang on one short run ((?<!\b).*\b.*! read SAFE 8 times in 24).
+NEAR_SUPERLINEAR_RATIO = 2.6
 # Growth this steep per doubling, or heavy already on a string this short, is exponential.
 EXPONENTIAL_RATIO = 16.0
 EXPONENTIAL_CHARS = 256
@@ -157,6 +162,11 @@ class _Screened:
         ratios = self.ratios
         return len(ratios) >= 2 and min(ratios[-2:]) >= SUPERLINEAR_RATIO
 
+    @property
+    def near_superlinear(self) -> bool:
+        ratios = self.ratios
+        return bool(ratios) and ratios[-1] >= NEAR_SUPERLINEAR_RATIO
+
     def projected(self) -> float:
         """The time the curve so far projects at MAX_CHARS: its last cost,
         grown at its last measured rate (at least linear), or at
@@ -183,6 +193,8 @@ class Screening:
 
     attacks: int
     suspect: _Screened | None
+    # the steepest attack close to super-linear, measured again before SAFE stands
+    near: _Screened | None = None
 
     @property
     def pump(self) -> Pump | None:
@@ -207,6 +219,13 @@ def sweep(pattern: str, flags: int, mode: str, budget_s: float = HANG_S,
         screening = screen(pattern, flags, run_batch, budget_s, in_time=clock.in_time)
         # an allowance used up by the end may have cut a stage short
         finished = clock.in_time()
+    if screening.suspect is None and screening.near is not None:
+        # close to super-linear on short runs: the prover's longer runs decide
+        pump = _pump_of(screening.near)
+        proof = prove(pattern, flags, mode, pump, budget_s=budget_s, cap_chars=MAX_CHARS,
+                      deadline_s=PROOF_DEADLINE_S)
+        if proof.proven or grew_superlinearly(proof):
+            return Sweep(screening.attacks, _with_measured_degree(pump, proof), proof)
     if screening.suspect is None:
         return Sweep(screening.attacks, finished=finished)
     pump = screening.pump
@@ -262,7 +281,9 @@ def screen(pattern: str, flags: int, run_batch, budget_s: float = HANG_S,
             screened = _next_stage(screened, run_batch, lengths, budget_s, in_time)
     suspects = sorted((s for s in screened if s.heavy or s.superlinear),
                       key=lambda s: s.steepness())
-    return Screening(len(screened), suspects[0] if suspects else None)
+    near = sorted((s for s in screened if s.near_superlinear), key=lambda s: s.steepness())
+    return Screening(len(screened), suspects[0] if suspects else None,
+                     near[0] if near else None)
 
 
 def _next_stage(screened: list[_Screened], run_batch, lengths: tuple[int, ...], budget_s: float,
