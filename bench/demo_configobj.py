@@ -4,8 +4,8 @@
 
 It downloads configobj 5.0.8 (the release the advisory names) from PyPI into
 bench/_work, checks its sha256 against PyPI, unpacks it without running any
-of it, and runs `python3 -m hangproof scan src/configobj/validate.py --diff`
-in the unpacked folder, exactly as the README shows. The file it writes holds
+of it, and runs `python3 -m hangproof scan src/configobj/validate.py --diff
+--target-python 3.5` in the unpacked folder, exactly as the README shows. The file it writes holds
 that command and the diff's hunk for the advisory's regex (_func_re).
 
 Only that hunk is kept: the scan may flag other regexes in the release, and
@@ -29,7 +29,9 @@ WORK = ROOT / "bench" / "_work" / "demo_configobj"
 OUT = ROOT / "docs" / "demo-configobj.diff"
 PROJECT, VERSION = "configobj", "5.0.8"
 TARGET = "src/configobj/validate.py"
-COMMAND = ["python3", "-m", "hangproof", "scan", TARGET, "--diff"]
+# configobj 5.0.8 supports Python 3.5 and later, so its patch must not use possessive
+# quantifiers or atomic groups, which need Python 3.11.
+COMMAND = ["python3", "-m", "hangproof", "scan", TARGET, "--diff", "--target-python", "3.5"]
 # The advisory's regex, as validate.py binds it: the hunk that rewrites it is kept.
 ADVISORY_LINE = "_func_re = re.compile("
 
