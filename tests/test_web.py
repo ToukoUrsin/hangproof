@@ -163,10 +163,10 @@ class DemoServerTest(unittest.TestCase):
         self.assertIsNone(full["fix"])
         self.assertIn("the fix search did not finish", full["notes"][-1])
 
-    def test_a_busy_demo_answers_at_once_with_a_retry_hint(self):
+    def test_a_busy_demo_answers_busy_after_its_queue_wait_with_a_retry_hint(self):
         server._analysis_lock.acquire()
         try:
-            with mock.patch.object(server, "BUSY_WAIT_S", 0.05):
+            with mock.patch.object(server, "QUEUE_WAIT_S", 0.05):
                 started = time.monotonic()
                 status, body = self.post({"pattern": "^[a-z]+$", "mode": "fullmatch"})
                 waited = time.monotonic() - started
@@ -176,6 +176,31 @@ class DemoServerTest(unittest.TestCase):
         self.assertTrue(body["busy"])
         self.assertEqual(body["retry_after_s"], server.RETRY_AFTER_S)
         self.assertLess(waited, 5)
+
+    def test_parallel_checks_wait_their_turn_instead_of_being_refused(self):
+        payloads = [{"pattern": f"^[a-z]{{{n}}}$", "mode": "fullmatch", "fix": False} for n in range(1, 5)]
+        answers = [None] * len(payloads)
+
+        def ask(i):
+            answers[i] = self.post(payloads[i])
+
+        threads = [threading.Thread(target=ask, args=(i,)) for i in range(len(payloads))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(120)
+        self.assertEqual([status for status, _ in answers], [200] * len(payloads))
+
+    def test_an_invalid_or_empty_pattern_never_waits_for_the_slot(self):
+        server._analysis_lock.acquire()
+        try:
+            invalid = self.post({"pattern": "(a", "mode": "search", "fix": False})
+            empty = self.post({"pattern": "", "mode": "search"})
+        finally:
+            server._analysis_lock.release()
+        self.assertEqual((invalid[0], invalid[1]["verdict"]), (200, "invalid"))
+        self.assertEqual(empty[0], 400)
+        self.assertIn("Type a regular expression first", empty[1]["error"])
 
     def test_a_remembered_answer_never_waits_for_the_busy_slot(self):
         payload = {"pattern": "^[a-z]+$", "mode": "fullmatch", "fix": False}
@@ -215,6 +240,34 @@ class DemoServerTest(unittest.TestCase):
 def _embedded_examples(page: str):
     start = page.index('id="examplesData">') + len('id="examplesData">')
     return json.loads(page[start:page.index("</script>", start)])
+
+
+class FifoSlotTest(unittest.TestCase):
+    def test_waiters_get_the_slot_in_arrival_order(self):
+        slot, order = server._FifoSlot(), []
+        slot.acquire()
+
+        def wait(name):
+            slot.acquire()
+            order.append(name)
+            slot.release()
+
+        threads = []
+        for name in "abc":
+            threads.append(threading.Thread(target=wait, args=(name,)))
+            threads[-1].start()
+            time.sleep(0.05)  # so each arrives after the one before
+        slot.release()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(order, ["a", "b", "c"])
+
+    def test_a_waiter_past_its_timeout_gives_up_and_leaves_the_queue(self):
+        slot = server._FifoSlot()
+        slot.acquire()
+        self.assertFalse(slot.acquire(timeout=0.05))
+        slot.release()
+        self.assertTrue(slot.acquire(timeout=0.05))
 
 
 class WorkerDocumentTest(unittest.TestCase):

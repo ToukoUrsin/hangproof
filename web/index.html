@@ -53,6 +53,8 @@
   .whycaption { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
   .why-pattern { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; background: #f8f9fb; border-radius: 8px; padding: 8px 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .why-pattern .loop { background: var(--warn-bg); box-shadow: inset 0 -2px 0 var(--warn); }
+  .why-pattern sup.loopno { font: 600 10px system-ui, sans-serif; color: var(--warn); margin-right: 1px; }
+  .reading .same { font-size: 12px; color: var(--muted); margin-left: 4px; }
   .r0 { color: var(--hang); } .r1 { color: #175cd3; } .r2 { color: var(--safe); } .r3 { color: #6941c6; }
   .why-pattern .r0, .why-pattern .r1, .why-pattern .r2, .why-pattern .r3 { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
   ul.readings { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
@@ -106,7 +108,8 @@
   <h1>Can this regex hang your service?</h1>
   <p class="story">At 13:42 UTC on 2 July 2019 a Cloudflare engineer deployed one firewall rule. Its regular expression exhausted every CPU core serving HTTP traffic worldwide, and Cloudflare was down for 27 minutes
     (<a href="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/">post-mortem</a>).
-    hangproof finds that kind of regex, proves the hang by timing Python's own&nbsp;<code>re</code>, and tests its fix.</p>
+    hangproof finds that kind of regex, proves the hang by timing Python's own&nbsp;<code>re</code>, and tests its fix.
+    For Cloudflare's own regex the best rewrite it finds is only partial (it still hangs on a much longer input), so the result shown first is Stack Overflow's 2016 outage, which gets a verified fix.</p>
 
   <form id="form">
     <div class="try" id="chips"><span>Try a real incident:</span></div>
@@ -147,7 +150,7 @@
   </section>
 
   <footer>
-    On this server "hangs" means a run of CPython's <code>re</code> took over 1 s, measured live; "safe" means the analysis found no way to hang and a measured sweep of generic attacks found no growth either. One check runs at a time, so a proof can take up to half a minute; a check this small server cannot finish in time is marked unfinished, with the command that finishes it on your machine.
+    On this server "hangs" means a run of CPython's <code>re</code> took over 1 s, measured live; "safe" means the analysis found no way to hang and a measured sweep of generic attacks found no growth either. One check runs at a time and the others wait their turn, so a proof can take up to half a minute; a check this small server cannot finish in time is marked unfinished, with the command that finishes it on your machine.
     The command-line tool runs the same checks on your machine, with no rate limit: <a href="https://github.com/ToukoUrsin/hangproof">github.com/ToukoUrsin/hangproof</a>. Made by Touko Ursin.
   </footer>
 </main>
@@ -309,16 +312,55 @@ function visibleChar(ch) {
   return { " ": "\u2423", "\n": "\\n", "\t": "\\t", "\r": "\\r" }[ch] || ch;
 }
 
+const MAX_FRAGMENT_CHARS = 16;
+
+// The loops, each once: (.*?,){11} lists the same loop eleven times.
+function distinctLoops(why) {
+  return why.loops.filter((loop, i) => why.loops.findIndex(other => other[0] === loop[0] && other[1] === loop[1]) === i);
+}
+
+function spanText(why, span) {
+  return codePoints(why.pattern).slice(span[0], span[1]).join("");
+}
+
+// A loop too long to show in a reading's small cell (Cloudflare's 79 characters read as
+// "(?:"|'|\]|\}|\\…"), or written exactly like another loop (its two .*), is named
+// by a number shown on the pattern above.
+function numberedLoops(why) {
+  const loops = distinctLoops(why), texts = loops.map(loop => spanText(why, loop));
+  return loops.map((loop, k) => texts[k].length > MAX_FRAGMENT_CHARS || texts.indexOf(texts[k]) !== texts.lastIndexOf(texts[k]));
+}
+
 function fragment(why, span) {
-  const text = codePoints(why.pattern).slice(span[0], span[1]).join("");
-  return text.length > 16 ? text.slice(0, 15) + "\u2026" : text;
+  const text = spanText(why, span);
+  const loops = distinctLoops(why), numbered = numberedLoops(why);
+  const same = loops.findIndex(([start, end]) => start === span[0] && end === span[1]);
+  if (same >= 0 && numbered[same]) return "loop " + (same + 1);
+  if (text.length <= MAX_FRAGMENT_CHARS) return text;
+  const inside = loops.findIndex(([start, end]) => start <= span[0] && span[1] <= end);
+  return inside >= 0 ? "in loop " + (inside + 1) : text.slice(0, MAX_FRAGMENT_CHARS - 1) + "\u2026";
+}
+
+// Readings that read every character at the same place look identical on the page,
+// so they are shown once, with the ways they stand for.
+function distinctReadings(why) {
+  const groups = new Map();
+  why.readings.forEach((reading, k) => {
+    const key = JSON.stringify([reading.spans, reading.restarts]);
+    if (!groups.has(key)) groups.set(key, { reading, ways: [] });
+    groups.get(key).ways.push(k + 1);
+  });
+  return [...groups.values()];
 }
 
 function highlightedPattern(why) {
   const chars = codePoints(why.pattern);
   const marks = chars.map(() => new Set());
   for (const [start, end] of why.loops) for (let i = start; i < Math.min(end, chars.length); i++) marks[i].add("loop");
-  why.readings.forEach((reading, k) => {
+  // Number the loops that readings name by number (see fragment).
+  const numbered = new Map(), named = numberedLoops(why);
+  distinctLoops(why).forEach(([start], k) => { if (named[k]) numbered.set(start, k + 1); });
+  distinctReadings(why).forEach(({ reading }, k) => {
     for (const span of reading.spans) {
       if (span) for (let i = span[0]; i < Math.min(span[1], chars.length); i++) marks[i].add("r" + Math.min(k, 3));
     }
@@ -334,6 +376,13 @@ function highlightedPattern(why) {
   };
   chars.forEach((ch, i) => {
     const next = [...marks[i]].sort().join(" ");
+    if (numbered.has(i)) {
+      flush(); key = next; text = "";
+      const number = document.createElement("sup");
+      number.className = "loopno";
+      number.textContent = "loop " + numbered.get(i);
+      pieces.push(number);
+    }
     if (next !== key) { flush(); key = next; text = ""; }
     text += ch;
   });
@@ -341,12 +390,19 @@ function highlightedPattern(why) {
   return pieces;
 }
 
-function readingRow(why, reading, k) {
+function waysLabel(ways) {
+  if (ways.length === 1) return "Way " + ways[0];
+  const runOn = ways.every((way, i) => i === 0 || way === ways[i - 1] + 1);
+  return "Ways " + (runOn ? ways[0] + "\u2013" + ways[ways.length - 1] : ways.join(", "));
+}
+
+function readingRow(why, group, k) {
+  const { reading, ways } = group;
   const row = document.createElement("li");
   row.className = "reading r" + Math.min(k, 3);
   const label = document.createElement("span");
   label.className = "label";
-  label.textContent = "Way " + (k + 1) + ":";
+  label.textContent = waysLabel(ways) + ":";
   row.append(label);
   const words = [];
   codePoints(why.pump).slice(0, MAX_WHY_CHARS).forEach((ch, i) => {
@@ -367,7 +423,19 @@ function readingRow(why, reading, k) {
     words.push(pyRepr(ch) + " " + reader + (restart ? ", starting a new round of " + fragment(why, restart) : ""));
   });
   if (codePoints(why.pump).length > MAX_WHY_CHARS) row.append("\u2026");
-  row.setAttribute("aria-label", "Way " + (k + 1) + ": " + words.join("; "));
+  let same = "";
+  if (ways.length > 1) {
+    // A chain of copies of one loop ((.*?,){11}) reads the pump the same way in each
+    // copy; two ways of one loop that look alike differ only where nothing is read.
+    same = why.loops.length > 1
+      ? ways.length + " loops read it the same way"
+      : "these " + ways.length + " ways read every character at the same place; the sentence above says how they differ";
+    const note = document.createElement("span");
+    note.className = "same";
+    note.textContent = "(" + same + ")";
+    row.append(note);
+  }
+  row.setAttribute("aria-label", waysLabel(ways) + ": " + words.join("; ") + (same ? "; " + same : ""));
   return row;
 }
 
@@ -392,7 +460,7 @@ function renderWhy(r) {
   $("whyCaption").hidden = !why.as_parsed;
   $("whyPattern").replaceChildren(...highlightedPattern(why));
   $("whyPattern").setAttribute("aria-label", "The pattern " + why.pattern + ", with its loop highlighted");
-  $("whyReadings").replaceChildren(...why.readings.map((reading, k) => readingRow(why, reading, k)));
+  $("whyReadings").replaceChildren(...distinctReadings(why).map((group, k) => readingRow(why, group, k)));
 }
 
 function render(r, cachedNote) {
@@ -610,9 +678,9 @@ async function runCheck(event, fromHistory = false) {
     if ((quick.verdict === "hangs-proven" || quick.verdict === "can-hang") && !quick.unfinished) {
       $("fixBlock").hidden = false;
       placeFixBody(false);
-      $("fix").textContent = "Searching for a rewrite and testing it...";
       $("fixline").textContent = "";
       $("fixCopy").hidden = true;
+      const stopFixTicker = ticker(seconds => { $("fix").textContent = "Searching for a rewrite and testing it... " + seconds + " s so far"; });
       try {
         const full = await post(request);
         // The measured verdict above stands if the fix request ran out of time.
@@ -623,6 +691,8 @@ async function runCheck(event, fromHistory = false) {
         // The verdict above was measured and stays; only the fix search failed.
         $("fix").textContent = "";
         $("fixline").textContent = "The fix search could not run on the demo server just now (" + fixErr.message + ") The verdict above stands; the command-line tool runs the fix search on your machine.";
+      } finally {
+        stopFixTicker();
       }
     }
   } catch (err) {
@@ -641,6 +711,15 @@ async function runCheck(event, fromHistory = false) {
 // While a check runs, the previous pattern's result is hidden, never left under
 // the new input: the card says which pattern is being measured and for how long.
 let progressTimer = null;
+
+// Calls show with the whole seconds since now, at once and every second; returns the stop.
+function ticker(show) {
+  const started = Date.now();
+  const tick = () => show(Math.round((Date.now() - started) / 1000));
+  tick();
+  const id = setInterval(tick, 1000);
+  return () => clearInterval(id);
+}
 
 function showProgress(pattern) {
   $("result").hidden = true;
@@ -708,16 +787,24 @@ async function init() {
   window.addEventListener("popstate", () => {
     const state = stateFromHash();
     if (state) showState(state, examples);
-    else if (examples.length) showExample(examples[0], true);
+    else if (examples.length) showExample(landingExample(examples), true);
   });
   const saved = stateFromHash();
   if (saved) {
     showState(saved, examples);
   } else if (examples.length && $("pattern").value === "") {
     // Do not overwrite anything the visitor typed while the examples were loading.
-    showExample(examples[0], true);
+    showExample(landingExample(examples), true);
   }
 }
+// The first result a visitor sees: a real outage whose fix is verified, with the
+// before and after timing. Cloudflare's, the story above, gets only a partial rewrite.
+const LANDING_EXAMPLE = "Stack Overflow, 20 Jul 2016";
+
+function landingExample(examples) {
+  return examples.find(ex => ex.label === LANDING_EXAMPLE) || examples[0];
+}
+
 function embeddedExamples() {
   try { return JSON.parse($("examplesData").textContent); } catch { return null; }
 }

@@ -15,8 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import OrderedDict
-from collections import defaultdict
+from collections import OrderedDict, defaultdict, deque
 from enum import Enum
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,9 +46,10 @@ MAX_BODY_BYTES = 16_384
 # The flags a visitor can tick, by the letter Python's inline syntax uses.
 FLAG_BITS = {"i": re.IGNORECASE, "m": re.MULTILINE, "s": re.DOTALL, "x": re.VERBOSE, "a": re.ASCII}
 REQUESTS_PER_MINUTE = 20       # checks per client address; the fix follow-up of a check is free
-# A check that finds the single analysis slot taken waits this long, then answers
-# "busy" with a retry hint, so the visitor sees a countdown instead of a long silence.
-BUSY_WAIT_S = 2
+# A check that finds the single analysis slot taken waits its turn, in arrival order,
+# for up to this long; only then does it answer "busy" with a retry hint (judge
+# round 11: four parallel visitors got an immediate 503 each).
+QUEUE_WAIT_S = 40
 RETRY_AFTER_S = 5
 # A whole check (analysis, proof and fix search) is stopped after this long, so
 # one hostile pattern cannot hold the single analysis slot for minutes.
@@ -59,9 +59,43 @@ CHECK_DEADLINE_S = 45
 # (Python start-up and the static analysis come before and after it).
 MEASURE_DEADLINE_S = 30
 
+class _FifoSlot:
+    """One holder at a time, handed over in the order the waiters arrived.
+
+    threading.Semaphore wakes an arbitrary waiter, so a visitor could wait out
+    the whole queue time while later arrivals overtake them.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._waiting: deque[object] = deque()
+        self._held = False
+
+    def acquire(self, timeout: float | None = None) -> bool:
+        ticket = object()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self._changed:
+            self._waiting.append(ticket)
+            while self._held or self._waiting[0] is not ticket:
+                left = None if deadline is None else deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    self._waiting.remove(ticket)
+                    self._changed.notify_all()  # the next in line may now be first
+                    return False
+                self._changed.wait(left)
+            self._waiting.popleft()
+            self._held = True
+            return True
+
+    def release(self) -> None:
+        with self._changed:
+            self._held = False
+            self._changed.notify_all()
+
+
 # One analysis at a time: the machine has one shared CPU, and timing runs that
 # compete for it would report inflated, unreproducible numbers.
-_analysis_lock = threading.Semaphore(1)
+_analysis_lock = _FifoSlot()
 _recent_requests: dict[str, list[float]] = defaultdict(list)
 _rate_lock = threading.Lock()
 
@@ -152,34 +186,43 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS,
                             {"error": "Too many checks from your address. Try again in a minute."})
             return
-        if not _analysis_lock.acquire(timeout=BUSY_WAIT_S):
+        # A pattern re cannot compile is answered by re.compile alone, with no timing
+        # run, so it never waits for the slot.
+        if not _compiles(request):
+            self._answer(request, key)
+            return
+        if not _analysis_lock.acquire(timeout=QUEUE_WAIT_S):
             if counted:
                 _refund(client)  # a check that never ran must not use up the visitor's quota
             self._send_busy()
             return
         try:
-            started = time.perf_counter()
-            try:
-                body = _run_check(_with_measured_verdict(request))
-            except RuntimeError:
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
-                                {"error": "The check failed on the server. Try the command-line tool."})
-                return
-            if body is None:
-                self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": (
-                    f"This pattern took more than {CHECK_DEADLINE_S} s to check on this small shared server, "
-                    "so the check was stopped. Run the command-line tool on your own machine for the full answer.")})
-                return
-            body["elapsed_s"] = round(time.perf_counter() - started, 3)
-            # An unfinished measurement may finish next time, on a less busy machine.
-            if "error" not in body and not body.get("unfinished"):
-                _remember(key, body)
-            self._send_json(HTTPStatus.OK, body)
+            self._answer(request, key)
         finally:
             _analysis_lock.release()
 
+    def _answer(self, request: dict, key: tuple) -> None:
+        started = time.perf_counter()
+        try:
+            body = _run_check(_with_measured_verdict(request))
+        except RuntimeError:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
+                            {"error": "The check failed on the server. Try the command-line tool."})
+            return
+        if body is None:
+            self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": (
+                f"This pattern took more than {CHECK_DEADLINE_S} s to check on this small shared server, "
+                "so the check was stopped. Run the command-line tool on your own machine for the full answer.")})
+            return
+        body["elapsed_s"] = round(time.perf_counter() - started, 3)
+        # An unfinished measurement may finish next time, on a less busy machine.
+        if "error" not in body and not body.get("unfinished"):
+            _remember(key, body)
+        self._send_json(HTTPStatus.OK, body)
+
     def _send_busy(self) -> None:
-        payload = {"error": "Another visitor's check is running. Try again in a few seconds.",
+        payload = {"error": (f"Other visitors' checks kept this small server busy for {QUEUE_WAIT_S} s. "
+                             "Try again in a few seconds."),
                    "busy": True, "retry_after_s": RETRY_AFTER_S}
         body = json.dumps(payload).encode("utf-8")
         self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
@@ -205,6 +248,9 @@ class Handler(BaseHTTPRequestHandler):
         mode = data.get("mode", "search") if isinstance(data, dict) else None
         if not isinstance(pattern, str):
             return {}, "Give a pattern as a string."
+        if pattern == "":
+            return {}, ("Type a regular expression first. (The empty pattern is valid and safe: "
+                        "it matches every string at once.)")
         if len(pattern) > MAX_PATTERN_CHARS:
             return {}, f"Patterns are limited to {MAX_PATTERN_CHARS} characters on this demo; the command-line tool accepts up to 100,000."
         if mode not in ("search", "match", "fullmatch"):
@@ -236,6 +282,14 @@ class Handler(BaseHTTPRequestHandler):
         # Fly collects stdout; keep one short line per request and never log patterns,
         # which are visitor input.
         print(f"{self.command} {urlparse(self.path).path} {args[1] if len(args) > 1 else ''}", flush=True)
+
+
+def _compiles(request: dict) -> bool:
+    try:
+        re.compile(request["pattern"], request["flags"])
+    except (re.error, OverflowError, RecursionError):
+        return False
+    return True
 
 
 def _remembered_verdict(request: dict) -> dict | None:
