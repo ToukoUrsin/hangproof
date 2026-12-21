@@ -1,7 +1,7 @@
 {
   "command": "python3 -m bench.fuzz --patterns 5000 --seed 20261219 --workers 8 --sample 50000",
   "python": "3.12.3",
-  "seconds": 1276.1,
+  "seconds": 1055.2,
   "complete": true,
   "counts": {
     "patterns": 5000,
@@ -14,10 +14,10 @@
     "budget_stops": 21,
     "safe_patterns_attacked": 3297,
     "generic_attacks_run": 1897792,
-    "fixes_suggested": 608,
-    "fixes_checked": 552,
-    "fix_strings_compared": 27103810,
-    "fix_strings_undecided": 1164,
+    "fixes_suggested": 634,
+    "fixes_checked": 489,
+    "fix_strings_compared": 24089374,
+    "fix_strings_undecided": 748,
     "static_misses_after_sweep": {
       "hangs-proven": 4
     },

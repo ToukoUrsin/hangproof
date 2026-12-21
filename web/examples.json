@@ -2,7 +2,7 @@
  {
   "label": "Cloudflare, 2 Jul 2019",
   "source": "https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "(?:(?:\\\"|'|\\]|\\}|\\\\|\\d|(?:nan|infinity|true|false|null|undefined|symbol|math)|\\`|\\-|\\+)+[)]*;?((?:\\s|-|~|!|{}|\\|\\||\\+)*.*(?:.*=.*)))",
    "flags": 0,
@@ -88,58 +88,62 @@
     "curve": [
      [
       2,
-      4.400000000000237e-05
+      5.0990000000014635e-06
      ],
      [
       3,
-      2.5999999999998247e-05
+      0.0
      ],
      [
       5,
-      5.6000000000000494e-05
+      0.0
      ],
      [
       9,
-      5.1999999999996493e-05
+      0.0
      ],
      [
       17,
-      0.00012899999999999023
+      0.0
      ],
      [
       33,
-      0.0004880000000000023
+      0.0
      ],
      [
       65,
-      0.004233999999999988
+      0.0
      ],
      [
       129,
-      0.043717000000000006
+      0.017373116999999997
      ],
      [
       257,
-      0.537994
+      0.25926195
      ],
      [
-      385,
-      2.4734979999999993
+      363,
+      0.894134422
+     ],
+     [
+      513,
+      3.4026869349999997
      ]
     ],
     "proven": true,
     "growth": "~n^3.7",
     "stopped": false,
-    "spent_s": 10.426345
+    "spent_s": 4.575907712
    },
    "fix": {
     "pattern": "(?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++\\)*+;?+((?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+.*=.*+)",
     "how": "single-character alternatives: \"|'|\\]|\\}|\\\\|\\d -> [\"'\\]\\}\\\\\\d] (each consumes the same one character, so one class tries it once); single-character alternatives: `|\\-|\\+ -> [`\\-\\+] (each consumes the same one character, so one class tries it once); single-character alternatives: \\s|\\-|\\~|! -> [\\s\\-\\~!] (each consumes the same one character, so one class tries it once); adjacent repeats: .*.* -> .* (two repeats of one class match what one repeat of both counts does); search start: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?<![\"'\\]\\}\\\\\\d`\\-\\+])(?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])+ -> (?:[\"'\\]\\}\\\\\\d]|(?:nan|infinity|true|false|null|undefined|symbol|math)|[`\\-\\+])++ (what follows still matches from the end of the full run); possessive: \\)* -> \\)*+ (what follows still matches from the end of the full run); possessive: ;? -> ;?+ (what follows still matches from the end of the full run); possessive: (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)* -> (?:[\\s\\-\\~!]|\\{\\}|\\|\\||\\+)*+ (what follows still matches from the end of the full run); possessive: .* -> .*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
-    "attack_seconds_after": 5.9000000000003494e-05,
+    "attack_seconds_after": 0.0,
     "agreed": 5982,
     "disagreed": 0,
     "counterexample": null,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
+    "residual": "static: polynomial, degree 2; measured growth ~n^2.1 (over 0.5 s at 50,000 chars)",
     "verified_for": [
      "search",
      "match",
@@ -228,7 +232,7 @@
  {
   "label": "Stack Overflow, 20 Jul 2016",
   "source": "https://stackstatus.tumblr.com/post/147710624694/outage-postmortem-july-20-2016",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "^[\\s\\u200c]+|[\\s\\u200c]+$",
    "flags": 0,
@@ -278,74 +282,74 @@
     "curve": [
      [
       3,
-      4.900000000000043e-05
+      5.031999999998565e-06
      ],
      [
       4,
-      2.2999999999995246e-05
+      0.0
      ],
      [
       6,
-      1.9999999999999185e-05
+      0.0
      ],
      [
       10,
-      1.8999999999998185e-05
+      0.0
      ],
      [
       18,
-      2.1000000000000185e-05
+      0.0
      ],
      [
       34,
-      3.399999999999931e-05
+      0.0
      ],
      [
       66,
-      9.299999999999586e-05
+      0.0
      ],
      [
       130,
-      0.00022900000000000004
+      0.0
      ],
      [
       258,
-      0.0005989999999999954
+      0.0
      ],
      [
       514,
-      0.0023949999999999944
+      0.0
      ],
      [
       1026,
-      0.009225999999999998
+      0.0023818230000000017
      ],
      [
       2050,
-      0.03608600000000001
+      0.014152026999999998
      ],
      [
       4098,
-      0.14487
+      0.05838057
      ],
      [
       8194,
-      0.639086
+      0.252124138
      ],
      [
       16386,
-      2.308648
+      1.031362175
      ]
     ],
     "proven": true,
-    "growth": "~n^2.0",
+    "growth": "~n^2.1",
     "stopped": false,
-    "spent_s": 3.1500699999999986
+    "spent_s": 1.3610306989999996
    },
    "fix": {
     "pattern": "^[\\s\\u200c]+|(?<![\\s\\u200c])[\\s\\u200c]+$",
     "how": "search start: [\\s\\u200c]+ -> (?<![\\s\\u200c])[\\s\\u200c]+ (a match that starts just after a whole round of the loop also starts one round earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
-    "attack_seconds_after": 0.0013089999999999977,
+    "attack_seconds_after": 5.257000000001566e-06,
     "agreed": 5000,
     "disagreed": 0,
     "counterexample": null,
@@ -375,7 +379,7 @@
  {
   "label": "Nested repeat ^(\\w+\\s?)*$",
   "source": "",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "^(\\w+\\s?)*$",
    "flags": 0,
@@ -439,102 +443,106 @@
     "curve": [
      [
       3,
-      4.099999999999937e-05
+      5.074000000000745e-06
      ],
      [
       4,
-      2.4999999999997247e-05
+      0.0
      ],
      [
       5,
-      3.300000000000525e-05
+      0.0
      ],
      [
       6,
-      3.100000000000325e-05
+      0.0
      ],
      [
       7,
-      3.099999999999631e-05
+      0.0
      ],
      [
       8,
-      3.300000000000525e-05
+      0.0
      ],
      [
       9,
-      4.900000000000043e-05
+      0.0
      ],
      [
       10,
-      0.0001759999999999956
+      0.0
      ],
      [
       11,
-      0.0002370000000000011
+      0.0
      ],
      [
       12,
-      0.0004109999999999947
+      0.0
      ],
      [
       13,
-      0.000777999999999994
+      0.0
      ],
      [
       14,
-      0.0014870000000000022
+      0.0005309619999999994
      ],
      [
       15,
-      0.003007999999999997
+      0.0
      ],
      [
       16,
-      0.005971999999999991
+      0.0
      ],
      [
       17,
-      0.011893
+      0.0037427790000000016
      ],
      [
       18,
-      0.023738999999999996
+      0.007122396
      ],
      [
       19,
-      0.04803500000000001
+      0.014285165000000002
      ],
      [
       20,
-      0.09573199999999998
+      0.032422731
      ],
      [
       21,
-      0.18991200000000003
+      0.06894853
      ],
      [
       22,
-      0.381464
+      0.15785772
      ],
      [
       23,
-      0.756608
+      0.275062244
      ],
      [
       24,
-      1.5170029999999999
+      0.5490902049999999
+     ],
+     [
+      25,
+      1.1295749769999999
      ]
     ],
     "proven": true,
-    "growth": "x2.0 per +1 chars",
+    "growth": "x1.9 per +1 chars",
     "stopped": false,
-    "spent_s": 3.0463869999999993
+    "spent_s": 2.242351276
    },
    "fix": {
     "pattern": "^(?>(\\w+\\s?))*$",
     "how": "atomic group: (\\w+\\s?)* -> (?>(\\w+\\s?))* (a round can only end inside its runs, where neither another round nor what follows can start)",
-    "attack_seconds_after": 5.000000000000143e-05,
+    "attack_seconds_after": 4.983000000000071e-06,
     "agreed": 5000,
     "disagreed": 0,
     "counterexample": null,
@@ -567,7 +575,7 @@
  {
   "label": "Python only: the Kelvin sign",
   "source": "",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "(?i)^(?:\\u212ab|kb)+$",
    "flags": 0,
@@ -635,102 +643,106 @@
     "curve": [
      [
       5,
-      4.399999999999543e-05
+      5.236999999998215e-06
      ],
      [
       7,
-      1.8000000000004124e-05
+      0.0
      ],
      [
       9,
-      1.8999999999998185e-05
+      0.0
      ],
      [
       11,
-      2.2000000000001185e-05
+      0.0
      ],
      [
       13,
-      4.400000000000237e-05
+      0.0
      ],
      [
       15,
-      6.899999999999962e-05
+      0.0
      ],
      [
       17,
-      6.600000000000356e-05
+      0.0
      ],
      [
       19,
-      8.89999999999988e-05
+      0.0
      ],
      [
       21,
-      0.00015600000000000336
+      0.0
      ],
      [
       23,
-      0.0003929999999999975
+      0.0
      ],
      [
       25,
-      0.0008420000000000025
+      0.0
      ],
      [
       27,
-      0.001565999999999998
+      0.0
      ],
      [
       29,
-      0.002822999999999992
+      0.0
      ],
      [
       31,
-      0.0055639999999999995
+      0.0008865909999999991
      ],
      [
       33,
-      0.011313000000000004
+      0.002493066999999998
      ],
      [
       35,
-      0.02253100000000001
+      0.006001737
      ],
      [
       37,
-      0.04482699999999999
+      0.021312078000000005
      ],
      [
       39,
-      0.089509
+      0.03861823500000001
      ],
      [
       41,
-      0.179677
+      0.06761661599999999
      ],
      [
       43,
-      0.385545
+      0.136673186
      ],
      [
       45,
-      0.7188979999999999
+      0.27317568499999995
      ],
      [
       47,
-      1.511123
+      0.5707591630000001
+     ],
+     [
+      49,
+      1.121563761
      ]
     ],
     "proven": true,
     "growth": "x2.0 per +2 chars",
     "stopped": false,
-    "spent_s": 2.9841979999999992
+    "spent_s": 2.2429351279999996
    },
    "fix": {
     "pattern": "(?i)^(?:\\u212ab)+$",
     "how": "covered alternative: kb -> (dropped) (\\u212ab in later rounds match the same text first)",
-    "attack_seconds_after": 4.499999999999643e-05,
+    "attack_seconds_after": 5.332999999999727e-06,
     "agreed": 5836,
     "disagreed": 0,
     "counterexample": null,
@@ -763,7 +775,7 @@
  {
   "label": "Python only: (\\d|\\w)+ is safe",
   "source": "",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "^(\\d|\\w)+$",
    "flags": 0,
@@ -781,7 +793,7 @@
  {
   "label": "A safe regex",
   "source": "",
-  "measured_at": "20 Dec 2026, CPython 3.12.8",
+  "measured_at": "21 Dec 2026, CPython 3.12.3",
   "result": {
    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
    "flags": 0,

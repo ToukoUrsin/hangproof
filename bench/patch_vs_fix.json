@@ -5,12 +5,12 @@
   "errors": 0,
   "patch_changes_results": 14,
   "patch_changes_results_share": 0.824,
-  "hangproof_fix_found": 11,
-  "hangproof_fix_verified": 11,
+  "hangproof_fix_found": 12,
+  "hangproof_fix_verified": 7,
   "hangproof_fix_changes_results_on_these_strings": 0,
   "hangproof_verified_fix_changes_results_on_these_strings": 0,
-  "hangproof_fix_fast_on_original_attack": 11,
-  "hangproof_fix_attack_measured": 11
+  "hangproof_fix_fast_on_original_attack": 12,
+  "hangproof_fix_attack_measured": 12
  },
  "fast_seconds": 0.01,
  "seed": "patch-vs-fix",
@@ -41,7 +41,7 @@
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000195,
+     "seconds": 0.000177,
      "killed": false,
      "fast": true
     }
@@ -73,11 +73,11 @@
    "mode": "search",
    "original": "\\((?!.*\\()(.*)\\)$",
    "original_verdict": "hangs-proven",
-   "attack_chars": 99999,
+   "attack_chars": 100000,
    "published_patch": {
     "pattern": "\\(([^\\(]*)\\)$",
-    "strings": 2402,
-    "differ": 20,
+    "strings": 2400,
+    "differ": 21,
     "example": "(\n)",
     "original_gives": null,
     "other_gives": [
@@ -108,12 +108,12 @@
    "hangproof_fix": {
     "strings": 2868,
     "differ": 0,
-    "pattern": "^\\#+\\ (?>\\.?[\\dixv]+)*\\s*(?:$|\\x0a\\s*)",
-    "how": "atomic group: (?:\\.?[\\dixv]+)* -> (?>\\.?[\\dixv]+)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
+    "pattern": "(?<!^\\#)^\\#++\\ (?>\\.?+[\\dixv]+)*\\s*(?:$|\\x0a\\s*+)",
+    "how": "search start: ^\\#+ -> (?<!^\\#)^\\#+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: \\#+ -> \\#++ (nothing after it can start with a character it matches); possessive: \\.? -> \\.?+ (nothing after it can start with a character it matches); possessive: \\s* -> \\s*+ (nothing after it can start with a character it matches); atomic group: (?:\\.?+[\\dixv]+)* -> (?>\\.?+[\\dixv]+)* (a round can only end inside its runs, where neither another round nor what follows can start)",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 4e-06,
+     "seconds": 3e-06,
      "killed": false,
      "fast": true
     }
@@ -142,10 +142,10 @@
     "differ": 0,
     "pattern": "^(\\^)?([1-9][0-9]*(?>.[1-9][0-9]*)*)(?=(?:\\ |$))",
     "how": "atomic group: (?:.[1-9][0-9]*)* -> (?>.[1-9][0-9]*)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
-    "verified": true,
+    "verified": false,
     "residual": "static: polynomial, degree 2; measured growth ~n^2.0 (over 0.5 s at 50,000 chars)",
     "on_attack": {
-     "seconds": 1.1e-05,
+     "seconds": 7e-06,
      "killed": false,
      "fast": true
     }
@@ -160,18 +160,18 @@
    "attack_chars": 91,
    "published_patch": {
     "pattern": "^[a-zA-Z_$][a-zA-Z_$0-9]*(\\[([1-9]\\d*\\b)*\\])*$",
-    "strings": 2409,
+    "strings": 2865,
     "differ": 0
    },
    "hangproof_fix": {
-    "strings": 2409,
+    "strings": 2865,
     "differ": 0,
-    "pattern": "^[a-zA-Z_\\$][a-zA-Z_\\$0-9]*(\\[(?>([1-9]\\d*))*\\])*$",
-    "how": "atomic group: ([1-9]\\d*)* -> (?>([1-9]\\d*))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
+    "pattern": "^[a-zA-Z_\\$][a-zA-Z_\\$0-9]*(\\[([1-9]\\d*)?\\])*$",
+    "how": "one round: ([1-9]\\d*)* -> ([1-9]\\d*)? (one round ends wherever several rounds can, and is tried first)",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 9e-06,
+     "seconds": 1e-05,
      "killed": false,
      "fast": true
     }
@@ -203,10 +203,10 @@
     "differ": 0,
     "pattern": "\\-\\*\\-\\s*+([^\\x0d\\x0a]*?)\\s*+\\-\\*\\-",
     "how": "possessive: \\s* -> \\s*+ (what follows still matches from the end of the full run); possessive: \\s* -> \\s*+ (nothing after it can start with a character it matches)",
-    "verified": true,
+    "verified": false,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 6e-06,
      "killed": false,
      "fast": true
     }
@@ -221,8 +221,8 @@
    "attack_chars": 44,
    "published_patch": {
     "pattern": "(?:^|,)[ \t]*([^ \t,]+)[ \t]+realm=([\"']?)([^\"']*)\\2",
-    "strings": 2499,
-    "differ": 1511,
+    "strings": 2987,
+    "differ": 1711,
     "example": "\u000bm \trEALm=",
     "original_gives": null,
     "other_gives": [
@@ -230,7 +230,19 @@
      10
     ]
    },
-   "hangproof_fix": null
+   "hangproof_fix": {
+    "strings": 2987,
+    "differ": 0,
+    "pattern": "(?:.*,)?[\\ \\x09]*([^\\ \\x09]+)[\\ \\x09]+realm=([\"'])(.*?)(?:\\2)",
+    "how": "one round: (?:.*,)* -> (?:.*,)? (one round ends wherever several rounds can, and is tried first)",
+    "verified": false,
+    "residual": "static: polynomial, degree 3; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
+    "on_attack": {
+     "seconds": 0.000182,
+     "killed": false,
+     "fast": true
+    }
+   }
   },
   {
    "id": "cleo-table-cell-tag-cve-2022-42966",
@@ -261,9 +273,9 @@
    "attack_chars": 53,
    "published_patch": {
     "pattern": "^(?P<local>[^@]*[^@.])@(?P<server>[^@\\.]+(?:\\.[^@\\.]+)*)$",
-    "strings": 2872,
-    "differ": 259,
-    "example": "\t@Ω.",
+    "strings": 2983,
+    "differ": 241,
+    "example": "!@!.",
     "original_gives": [
      0,
      4
@@ -271,14 +283,14 @@
     "other_gives": null
    },
    "hangproof_fix": {
-    "strings": 2872,
+    "strings": 2983,
     "differ": 0,
-    "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?>\\.[^@]+)*)$",
-    "how": "atomic group: (?:\\.[^@]+)* -> (?>\\.[^@]+)* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
-    "verified": true,
-    "residual": "static: polynomial, degree 2; measured growth ~n^2.2 (350 ms at 50,000 chars)",
+    "pattern": "^(?P<local>[^@]*[^@\\.])@(?P<server>[^@]+(?:\\.[^@]+)?)$",
+    "how": "one round: (?:\\.[^@]+)* -> (?:\\.[^@]+)? (one round ends wherever several rounds can, and is tried first); fix search stopped at its work limit (150,000 strings run): rewrites not yet checked were not tried",
+    "verified": false,
+    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 7e-06,
+     "seconds": 1.3e-05,
      "killed": false,
      "fast": true
     }
@@ -307,10 +319,10 @@
     "differ": 0,
     "pattern": "^(?P<namever>(?P<name>.[^\\-\\x0a]*+)\\-(?P<ver>.+?))(\\-(?P<build>\\d[^\\-]*))?\\-(?P<pyver>.[^\\-\\x0a]*+)\\-(?P<abi>.[^\\-\\x0a]*+)\\-(?P<plat>.+?)\\.whl$",
     "how": "first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first); first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first); first delimiter: .+? -> .[^\\-\\x0a]*+ (what follows cannot match after a later \\- unless it matches after the first)",
-    "verified": true,
+    "verified": false,
     "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
     "on_attack": {
-     "seconds": 9.9e-05,
+     "seconds": 8.1e-05,
      "killed": false,
      "fast": true
     }
@@ -360,9 +372,9 @@
     "pattern": "^(?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))*$",
     "how": "atomic group: ((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\)))* -> (?>((?:[\\-/:,\\#%\\.'\"\\s!\\w]|\\w\\-\\w|'[\\s\\w]+'\\s*|\"[\\s\\w]+\"|\\([\\d,%\\.\\s]+\\))))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
     "verified": true,
-    "residual": "static: exponential; its attack measured 4.19 ms at 50,000 chars, too fast to fit a growth",
+    "residual": "static: exponential; its attack measured 3.54 ms at 50,000 chars, too fast to fit a growth",
     "on_attack": {
-     "seconds": 1.1e-05,
+     "seconds": 1e-05,
      "killed": false,
      "fast": true
     }
@@ -377,18 +389,18 @@
    "attack_chars": 25,
    "published_patch": {
     "pattern": "[+-]?\\d*\\.\\d+%?",
-    "strings": 2723,
+    "strings": 2743,
     "differ": 0
    },
    "hangproof_fix": {
-    "strings": 2723,
+    "strings": 2743,
     "differ": 0,
-    "pattern": "[\\+\\-]?(?>(\\d+))*\\.\\d+%?",
-    "how": "atomic group: (\\d+)* -> (?>(\\d+))* (tested, not proven: it keeps meaning only if no later part of the pattern needs another way to match a round)",
+    "pattern": "(?:(?<!\\d)|(?=[\\+\\-]))[\\+\\-]?+(\\d+)?\\.\\d++%?+",
+    "how": "one round: (\\d+)* -> (\\d+)? (one round ends wherever several rounds can, and is tried first); search start: [\\+\\-]? -> (?:(?<!\\d)|(?=[\\+\\-]))[\\+\\-]? (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: [\\+\\-]? -> [\\+\\-]?+ (nothing after it can start with a character it matches); possessive: \\d+ -> \\d++ (nothing after it can start with a character it matches); possessive: %? -> %?+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch: not a drop-in for finditer/findall/sub/split, a search from a later pos, a match from a later pos, a fullmatch from a later pos",
     "verified": true,
-    "residual": "static: polynomial, degree 2; the rewrite still runs its attack for over 0.5 s at 50,000 chars, no growth fitted",
+    "residual": "safe",
     "on_attack": {
-     "seconds": 6e-06,
+     "seconds": 4e-06,
      "killed": false,
      "fast": true
     }
@@ -410,11 +422,11 @@
     "strings": 2420,
     "differ": 0,
     "pattern": "((?<!\\w)\\w+):((?:\\w+|\"[^\"]+\"|'[^']+'))",
-    "how": "search start: \\w+ -> (?<!\\w)\\w+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
+    "how": "search start: \\w+ -> (?<!\\w)\\w+ (a match that starts just after a whole round of the loop also starts one round earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000549,
+     "seconds": 0.000596,
      "killed": false,
      "fast": true
     }
@@ -429,8 +441,8 @@
    "attack_chars": 16385,
    "published_patch": {
     "pattern": "(\\d+)",
-    "strings": 2950,
-    "differ": 2765,
+    "strings": 2890,
+    "differ": 2702,
     "example": "\u00000",
     "original_gives": [
      0,
@@ -442,14 +454,14 @@
     ]
    },
    "hangproof_fix": {
-    "strings": 2950,
+    "strings": 2890,
     "differ": 0,
-    "pattern": "(?<![^\\d])[^\\d]*+(?:(\\d+)[^\\d]*+)+",
-    "how": "hoist: (?:[^\\d]*(\\d+)[^\\d]*)+ -> [^\\d]*(?:(\\d+)[^\\d]*)+ (the next round cannot start inside the run, so one star is enough); search start: [^\\d]* -> (?<![^\\d])[^\\d]* (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); possessive: [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); possessive: [^\\d]* -> [^\\d]*+ (nothing after it can start with a character it matches); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos",
+    "pattern": "(?<![^\\d])(?:[^\\d]*(\\d+)[^\\d]*)+",
+    "how": "search start: (?:[^\\d]*(\\d+)[^\\d]*)+ -> (?<![^\\d])(?:[^\\d]*(\\d+)[^\\d]*)+ (a match that starts inside the run also starts one character earlier, and re.search reports the leftmost); same results only for re.search, re.match, re.fullmatch, finditer/findall/sub/split: not a drop-in for a search from a later pos, a match from a later pos, a fullmatch from a later pos",
     "verified": true,
     "residual": "safe",
     "on_attack": {
-     "seconds": 0.000372,
+     "seconds": 0.000688,
      "killed": false,
      "fast": true
     }
